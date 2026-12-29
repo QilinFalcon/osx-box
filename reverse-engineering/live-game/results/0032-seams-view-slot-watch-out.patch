@@ -1,0 +1,282 @@
+diff -ruN a32/apps/winmac/src/seams_pass_host.rs b32/apps/winmac/src/seams_pass_host.rs
+--- a32/apps/winmac/src/seams_pass_host.rs	2026-12-24 06:11:00
++++ b32/apps/winmac/src/seams_pass_host.rs	2026-12-24 06:21:09
+@@ -57,7 +57,6 @@
+     fn keep_before_the_hosts_pass(&self, list: ListObject, results: &'static ResultWords) -> KeptByTheHost {
+         // Whether anything was kept is this host's to know: it compares nothing without (`compare_pass`).
+         results.changes_in_place_are_counted_in(host::count_of_changes_in_place());
+-        results.changes_of_views_in_place_are_counted_in(host::count_of_watched_view_slots_changed_in_place());
+         host::compare_keep(list.0, results.address() as u64);
+         KeptByTheHost(OfTheHost::new(()))
+     }
+@@ -557,7 +556,6 @@
+         lists_closed_with_a_pass_open_on_another_thread: counts.lists_closed_with_a_pass_open_on_another_thread,
+         pipelines_declared_writing_whose_code_does_not: counts.pipelines_declared_writing_whose_code_does_not,
+         changes_in_place_of_what_the_gpu_reads: counts.changes_in_place,
+-        changes_in_place_of_views_a_compared_pass_reads: counts.watched_view_slots_changed_in_place,
+         pipelines_by_what_their_programs_write: counts.pipelines_by_what_their_programs_write,
+     }
+ }
+diff -ruN a32/crates/winmac-gpu/src/descriptor/metal.rs b32/crates/winmac-gpu/src/descriptor/metal.rs
+--- a32/crates/winmac-gpu/src/descriptor/metal.rs	2026-12-24 06:00:04
++++ b32/crates/winmac-gpu/src/descriptor/metal.rs	2026-12-24 06:21:09
+@@ -1706,11 +1706,6 @@
+         let is_late = (self.late_bits[i >> 6].load(Ordering::Acquire) & bit) != 0;
+         let deferred_forget = (self.deferred_forget_bits[i >> 6].load(Ordering::Acquire) & bit) != 0;
+         if !late && !is_late && !deferred_forget {
+-            if VIEW_SLOT_WATCH_COUNT.load(Ordering::Acquire) != 0 {
+-                // SAFETY: inside our entries; a racing writer of the slot gives a torn entry at worst, for a count.
+-                let old = unsafe { self.entries.add(i).read_volatile() };
+-                note_a_view_slot_written_in_place(self, index, old, entry);
+-            }
+             // SAFETY: inside our entries.
+             unsafe { write_entry(self.entries.add(i), entry) };
+             if let Some((words, stride_val)) = aux {
+@@ -2239,87 +2234,6 @@
+     Option<([u32; 4], u32)>,
+     Option<Arc<crate::metal::texture::MetalTexture>>,
+ );
+-
+-/// The view slots a pass reads through its tables, for [`watch_view_slots`].
+-pub(crate) enum ViewSlots {
+-    /// Not known beforehand: a program takes views from the heap itself at indices it computes, has no
+-    /// translation to ask, or reads a table that lies in no heap of this host.
+-    Any,
+-    /// These, each as the twin's address and the slot's index.
+-    These(Vec<(usize, u32)>),
+-}
+-
+-/// Entries of view slots written in place ([`MetalHeap::set_slot`], not the late ones, which the GPU writes
+-/// in the order of the command buffers) with another value than they held, while a watch was on them
+-/// ([`watch_view_slots`]): GPU work in flight sees such a change from the moment it is written.
+-pub(crate) static WATCHED_VIEW_SLOTS_CHANGED_IN_PLACE: AtomicU64 = AtomicU64::new(0);
+-
+-/// The watches that are on: for every watched slot how many name it, and how many watch any slot.
+-#[derive(Default)]
+-struct ViewSlotWatches {
+-    on_a_slot: HashMap<(usize, u32), u32>,
+-    on_any_slot: u32,
+-}
+-
+-static VIEW_SLOT_WATCHES: Mutex<Option<ViewSlotWatches>> = Mutex::new(None);
+-/// How many watches are on; 0 keeps [`MetalHeap::set_slot`] from looking.
+-static VIEW_SLOT_WATCH_COUNT: AtomicU64 = AtomicU64::new(0);
+-
+-/// A watch on view slots, on until it is dropped.
+-pub(crate) struct ViewSlotsWatched(ViewSlots);
+-
+-/// Watches `slots`: from now until the watch is dropped, an entry of one of them that is written in place
+-/// with another value is counted ([`WATCHED_VIEW_SLOTS_CHANGED_IN_PLACE`]). A watch on [`ViewSlots::Any`]
+-/// counts every slot whose entry was a view the title had written and becomes another; a slot the title
+-/// writes for the first time is not counted for it, since nothing in flight can name it by a number.
+-pub(crate) fn watch_view_slots(slots: ViewSlots) -> ViewSlotsWatched {
+-    let mut watches = VIEW_SLOT_WATCHES.lock().unwrap_or_else(|e| e.into_inner());
+-    let watches_on = watches.get_or_insert_with(ViewSlotWatches::default);
+-    match &slots {
+-        ViewSlots::Any => watches_on.on_any_slot += 1,
+-        ViewSlots::These(these) => {
+-            for &slot in these {
+-                *watches_on.on_a_slot.entry(slot).or_default() += 1;
+-            }
+-        }
+-    }
+-    VIEW_SLOT_WATCH_COUNT.fetch_add(1, Ordering::Release);
+-    ViewSlotsWatched(slots)
+-}
+-
+-impl Drop for ViewSlotsWatched {
+-    fn drop(&mut self) {
+-        VIEW_SLOT_WATCH_COUNT.fetch_sub(1, Ordering::Release);
+-        let mut watches = VIEW_SLOT_WATCHES.lock().unwrap_or_else(|e| e.into_inner());
+-        let Some(watches_on) = watches.as_mut() else { return };
+-        match &self.0 {
+-            ViewSlots::Any => watches_on.on_any_slot = watches_on.on_any_slot.saturating_sub(1),
+-            ViewSlots::These(these) => {
+-                for slot in these {
+-                    if let Some(count) = watches_on.on_a_slot.get_mut(slot) {
+-                        *count -= 1;
+-                        if *count == 0 {
+-                            watches_on.on_a_slot.remove(slot);
+-                        }
+-                    }
+-                }
+-            }
+-        }
+-    }
+-}
+-
+-/// Counts an entry about to be written in place over `old`, if a watch is on it ([`watch_view_slots`]).
+-fn note_a_view_slot_written_in_place(heap: &MetalHeap, index: u32, old: Entry, new: Entry) {
+-    if old == new {
+-        return;
+-    }
+-    let watches = VIEW_SLOT_WATCHES.lock().unwrap_or_else(|e| e.into_inner());
+-    let Some(watches_on) = watches.as_ref() else { return };
+-    let was_a_view_of_the_title = old != unwritten(heap.sampler);
+-    if watches_on.on_a_slot.contains_key(&(std::ptr::from_ref(heap) as usize, index)) || (watches_on.on_any_slot != 0 && was_a_view_of_the_title) {
+-        WATCHED_VIEW_SLOTS_CHANGED_IN_PLACE.fetch_add(1, Ordering::Release);
+-    }
+-}
+ 
+ /// Entries for the GPU to write ([`MetalHeap::set_slot`]): heap, slot, entry,
+ /// optional `(addresses, stride)` aux update, and the texture the slot viewed.
+diff -ruN a32/crates/winmac-gpu/src/list/metal/seams_pass.rs b32/crates/winmac-gpu/src/list/metal/seams_pass.rs
+--- a32/crates/winmac-gpu/src/list/metal/seams_pass.rs	2026-12-24 06:11:00
++++ b32/crates/winmac-gpu/src/list/metal/seams_pass.rs	2026-12-24 06:21:09
+@@ -7,7 +7,6 @@
+ 
+ use super::bindings::Bindings;
+ use super::{ArgFixes, Root, with_for_a_pass_of_the_sga_layer};
+-use crate::descriptor::metal::ViewSlots;
+ use crate::metal::stream::ArgFix;
+ use crate::metal::texture::MetalTexture;
+ use crate::object::This;
+@@ -36,8 +35,6 @@
+     /// For the layer's check of a pass, while it is asked for ([`crate::seams_pass::keep_what_stages_read`]):
+     /// the title's resources the stage reads through the views its tables hold.
+     resources_read: ResourcesRead,
+-    /// For the same check: the view slots the stage reads through its tables.
+-    view_slots_read: ViewSlots,
+     /// For the layer's checks: the bytes that hold an address of this host's ray tracing (`Bindings::structure_bytes`).
+     structure_bytes: Vec<usize>,
+ }
+@@ -104,31 +101,6 @@
+     ResourcesRead::These(read)
+ }
+ 
+-/// The view slots `stage_index` of `p` reads through the tables bound now: one for every view, sampler and
+-/// buffer its program takes from a table.
+-fn view_slots_read(bindings: &Bindings, p: &MetalPipeline, signature: usize, stage_index: usize) -> ViewSlots {
+-    use winmac_shader::native::RootType;
+-    let Some(translated) = p.stages[stage_index].0.translated() else { return ViewSlots::Any };
+-    if translated.host.heap {
+-        return ViewSlots::Any;
+-    }
+-    let mut slots = Vec::new();
+-    for used in translated.used.iter().filter(|used| used.root == RootType::Table) {
+-        // Where the title bound no table, a root view or constants, no slot is read.
+-        let Some(&Root::Table(table)) = bindings.roots[signature].get(usize::from(used.slot)) else { continue };
+-        if table == 0 {
+-            continue;
+-        }
+-        let slot = table + u64::from(used.table_offset_dwords) * 4;
+-        let heap = crate::descriptor::shader_heap_holding(slot);
+-        match heap.and_then(|heap| Some((std::ptr::from_ref(heap.metal()?) as usize, heap.index(slot)?))) {
+-            Some(slot) => slots.push(slot),
+-            None => return ViewSlots::Any,
+-        }
+-    }
+-    ViewSlots::These(slots)
+-}
+-
+ /// A texture handed out as a target of a pass, owned by whoever asked for it.
+ pub struct TargetOfAPass {
+     texture: Arc<MetalTexture>,
+@@ -415,18 +387,8 @@
+             true => resources_read(&bindings, p, signature, stage_index),
+             false => ResourcesRead::NotKnown(ReadsNotKnown::NotKept),
+         };
+-        let view_slots_read = match crate::seams_pass::what_stages_read_is_kept() {
+-            true => view_slots_read(&bindings, p, signature, stage_index),
+-            false => ViewSlots::Any,
+-        };
+         let staged = made.then(|| Staged {
+-            bytes: StagedBytes {
+-                late_fills,
+-                depth_uses,
+-                resources_read,
+-                view_slots_read,
+-                structure_bytes: std::mem::take(&mut bindings.structure_bytes),
+-            },
++            bytes: StagedBytes { late_fills, depth_uses, resources_read, structure_bytes: std::mem::take(&mut bindings.structure_bytes) },
+             heap_addresses: bindings.heap_addresses(),
+             names_depth_textures: a_depth_texture_awaits_a_copy,
+         });
+@@ -603,17 +565,6 @@
+     tag: u32,
+     results: u64,
+ ) -> bool {
+-    // What the pass reads through view slots, of all its stages together.
+-    let mut view_slots = ViewSlots::These(Vec::new());
+-    for (bytes, _) in &placed {
+-        view_slots = match (view_slots, &bytes.view_slots_read) {
+-            (ViewSlots::These(mut all), ViewSlots::These(of_the_stage)) => {
+-                all.extend_from_slice(of_the_stage);
+-                ViewSlots::These(all)
+-            }
+-            _ => ViewSlots::Any,
+-        };
+-    }
+     let late_fills = late_fills_placed(placed);
+     let mut recorded = false;
+     with_for_a_pass_of_the_sga_layer(list as This, |r| {
+@@ -628,11 +579,6 @@
+         r.current.stream.fix_bytes(&late_fills);
+         r.current.stream.fix_seams_words(words_unit, &late_words);
+         recorded = true;
+-    });
+-    // The watch is on before the segment can be submitted, and off when the GPU has run it.
+-    let watch = recorded.then(|| crate::descriptor::metal::watch_view_slots(view_slots));
+-    with_for_a_pass_of_the_sga_layer(list as This, |r| {
+-        r.current.view_slots_watched.extend(watch);
+     });
+     recorded
+ }
+diff -ruN a32/crates/winmac-gpu/src/list/metal.rs b32/crates/winmac-gpu/src/list/metal.rs
+--- a32/crates/winmac-gpu/src/list/metal.rs	2026-12-24 06:00:04
++++ b32/crates/winmac-gpu/src/list/metal.rs	2026-12-24 06:21:09
+@@ -206,9 +206,6 @@
+     /// segment and its comparison has not been recorded yet. Another segment is another command buffer, and
+     /// nothing is compared across two.
+     pub(crate) kept_for_the_sga_layers_check: bool,
+-    /// The sga layer's check of a pass: the watches on the view slots its compared passes read
+-    /// (`crate::descriptor::metal::watch_view_slots`), on until the GPU has run the segment.
+-    pub(crate) view_slots_watched: Vec<crate::descriptor::metal::ViewSlotsWatched>,
+     /// The waits at its start.
+     pub(crate) waits: Vec<ValueWait>,
+     /// Bottom-of-pipe writes and query values, stored once the GPU has run it.
+diff -ruN a32/crates/winmac-gpu/src/seams_pass.rs b32/crates/winmac-gpu/src/seams_pass.rs
+--- a32/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 06:11:00
++++ b32/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 06:21:09
+@@ -499,8 +499,6 @@
+     pub pipelines_declared_writing_whose_code_does_not: u64,
+     /// [`count_of_changes_in_place`] now.
+     pub changes_in_place: u64,
+-    /// [`count_of_watched_view_slots_changed_in_place`] now.
+-    pub watched_view_slots_changed_in_place: u64,
+     /// Render pipelines the layer asked for, each once, by what the instructions of the title's code write:
+     /// first of the programs before the fragment program, then of the fragment program; each indexed by
+     /// [`ProgramsWrite`].
+@@ -517,7 +515,7 @@
+ /// it is written, so two passes of one command buffer may read different memory at the same address.
+ ///
+ /// Not in it: the entries of the title's own view slots, which this host also writes in place when the title
+-/// writes a view ([`count_of_watched_view_slots_changed_in_place`]).
++/// writes a view.
+ pub fn count_of_changes_in_place() -> &'static AtomicU64 {
+     &crate::metal::pages::CHANGES_IN_PLACE
+ }
+@@ -541,15 +539,6 @@
+     }
+ }
+ 
+-/// The word in which this host counts the entries of the title's view slots it writes in place with another
+-/// value (at every `ExecuteCommandLists`, for what the title wrote into its heaps), narrowed to the slots a
+-/// compared pass in flight reads: those of the tables bound to it, from the recording of its comparison until
+-/// the GPU has run its command buffer. For a pass whose program takes views from the heap by a number it
+-/// computes, every slot that held a view of the title and gets another. It only grows.
+-pub fn count_of_watched_view_slots_changed_in_place() -> &'static AtomicU64 {
+-    &crate::descriptor::metal::WATCHED_VIEW_SLOTS_CHANGED_IN_PLACE
+-}
+-
+ pub fn counts() -> Counts {
+     let of = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+     Counts {
+@@ -567,7 +556,6 @@
+         lists_closed_with_a_pass_open_on_another_thread: of(&COUNTS.lists_closed_with_a_pass_open_on_another_thread),
+         pipelines_declared_writing_whose_code_does_not: of(&COUNTS.pipelines_declared_writing_whose_code_does_not),
+         changes_in_place: of(count_of_changes_in_place()),
+-        watched_view_slots_changed_in_place: of(count_of_watched_view_slots_changed_in_place()),
+         pipelines_by_what_their_programs_write: [0, 1].map(|group: usize| {
+             [0, 1, 2, 3].map(|what: usize| of(&COUNTS.pipelines_by_what_their_programs_write[group][what]))
+         }),

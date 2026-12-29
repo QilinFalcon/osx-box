@@ -1,0 +1,24 @@
+[workspace]
+resolver = "3"
+members = [
+    "asset-converter",
+    "graphics-layer",
+    "graphics-layer/metal",
+    "launcher",
+    "launcher/splash-screen",
+    "own-shaders",
+    "xbox-host",
+    "xbox-host/ahead",
+    "xbox-host/native",
+    "xbox-host/trial",
+    "xbox-host/xma",
+]
+# A workspace of its own: what the converted programs are kept under depends on its files.
+exclude = ["shader-translator"]
+
+[profile.release]
+opt-level = 3
+debug = "full"
+
+[profile.dev]
+opt-level = 1

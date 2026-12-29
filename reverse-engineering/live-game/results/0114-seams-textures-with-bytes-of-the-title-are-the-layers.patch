@@ -1,0 +1,469 @@
+diff -ruN a114/apps/winmac/src/run.rs b114/apps/winmac/src/run.rs
+--- a114/apps/winmac/src/run.rs	2026-12-24 16:13:47
++++ b114/apps/winmac/src/run.rs	2026-12-24 16:26:19
+@@ -210,7 +210,8 @@
+                 commit_buffer_adoption: Some(crate::seams_pass_host::COMMIT_BUFFER_ADOPTION),
+                 lists_of_their_own: Some(&crate::seams_pass_host::PASS_HOST),
+                 sample_counts: Some(&crate::seams_pass_host::PASS_HOST),
+-                streamed_textures: Some(&crate::seams_pass_host::PASS_HOST),
++                // Made by the layer's own native library.
++                streamed_textures: None,
+                 samplers: Some(crate::seams_pass_host::SAMPLERS),
+                 views: Some(crate::seams_pass_host::VIEWS),
+             },
+@@ -224,7 +225,6 @@
+                 work_checks: Some(crate::seams_pass_host::WORK_CHECKS),
+                 target_texture_checks: Some(crate::seams_pass_host::TARGET_TEXTURE_CHECKS),
+                 resource_checks: Some(crate::seams_pass_host::RESOURCE_CHECKS),
+-                streamed_textures: Some(&crate::seams_pass_host::PASS_HOST),
+             },
+             // The loader shows the system an empty import directory; the layer finds imports by name in the real one.
+             import_directory_of_the_game: (prepared.import_directory_rva != 0).then_some(prepared.import_directory_rva),
+diff -ruN a114/apps/winmac/src/seams_pass_host.rs b114/apps/winmac/src/seams_pass_host.rs
+--- a114/apps/winmac/src/seams_pass_host.rs	2026-12-24 16:13:47
++++ b114/apps/winmac/src/seams_pass_host.rs	2026-12-24 16:26:19
+@@ -27,14 +27,12 @@
+     CompareFunction, CullMode, DepthClip, DepthStencilDescription, FillMode, StencilFace, StencilOperation,
+     TextureHandle, Winding,
+ };
+-use seams_metal4::streamed_textures_of_the_layer as streamed;
+ use winmac_gpu::seams_pass as host;
+ 
+ #[derive(Debug)]
+ pub(crate) struct WinMac;
+ 
+ pub(crate) static PASS_HOST: WinMac = WinMac;
+-const STREAMED_PAGE_KIBIBYTE_COUNT: u32 = seams_metal4::streamed_texture::STREAMED_TEXTURE_PAGE_SIZE.kibibyte_count();
+ 
+ pub(crate) const PASS_CHECKS: PassChecks = PassChecks {
+     the_layer_is_making,
+@@ -158,53 +156,6 @@
+     }
+ }
+ 
+-impl seams_metal4::streamed_textures_of_the_layer::StreamedTextureMaker for WinMac {
+-    fn tile_measures(&self) -> Option<(bool, u64)> {
+-        host::streamed_tile_measures(STREAMED_PAGE_KIBIBYTE_COUNT)
+-    }
+-
+-    fn memory_of_the_device(&self) -> Option<streamed::DeviceMemory> {
+-        let (allocated, recommended_working_set) = host::memory_of_the_device()?;
+-        Some(streamed::DeviceMemory { allocated, recommended_working_set })
+-    }
+-
+-    fn texture(&self, description: seams_metal4::streamed_texture::StreamedTextureDescription) -> Option<streamed::MadeTexture> {
+-        let (handle, first_level_in_the_tail, tile_counts) = host::streamed_texture_of_the_layer(description.words(), STREAMED_PAGE_KIBIBYTE_COUNT)?;
+-        Some(streamed::MadeTexture { handle: TextureHandle(handle), first_level_in_the_tail, tile_counts })
+-    }
+-
+-    fn let_a_texture_go(&self, texture: TextureHandle) {
+-        host::let_go_of_the_layers(texture.0);
+-    }
+-
+-    fn view_from(&self, texture: TextureHandle, first_level: u32) -> Option<streamed::MadeView> {
+-        let (handle, resource_id) = host::streamed_view_of_the_layer(texture.0, first_level)?;
+-        Some(streamed::MadeView { handle: TextureHandle(handle), resource_id })
+-    }
+-
+-    fn heap(&self, tile_count: u32) -> Option<streamed::HeapHandle> {
+-        host::streamed_tile_heap(tile_count, STREAMED_PAGE_KIBIBYTE_COUNT).map(streamed::HeapHandle)
+-    }
+-
+-    fn let_a_heap_go(&self, heap: streamed::HeapHandle) {
+-        host::let_go_of_the_layers(heap.0);
+-    }
+-
+-    fn change_the_tiles(&self, texture: TextureHandle, heap: Option<streamed::HeapHandle>, gives: &[streamed::TilesOfALevel], taken_levels: &[u32]) {
+-        let gives: Vec<u32> = gives.iter().flat_map(|give| [give.level, give.first_tile]).collect();
+-        host::change_streamed_tiles(texture.0, heap.map(|heap| heap.0), STREAMED_PAGE_KIBIBYTE_COUNT, &gives, taken_levels);
+-    }
+-
+-    fn staging(&self, byte_count: usize) -> Option<streamed::Staging> {
+-        let (handle, address) = host::staging_for_the_layer(byte_count)?;
+-        Some(streamed::Staging { buffer: seams_metal4::list::BufferHandle(handle), bytes: std::ptr::NonNull::new(address as *mut u8)? })
+-    }
+-
+-    fn let_a_staging_go(&self, staging: seams_metal4::list::BufferHandle) {
+-        host::let_go_of_the_layers(staging.0);
+-    }
+-}
+-
+ impl seams_metal4::samplers_of_the_layer::SamplerMaker for WinMac {
+     fn sampler(&self, words: [u64; seams_metal4::sampler::SAMPLER_WORD_COUNT]) -> Result<u64, seams_metal4::sampler::SamplerStatus> {
+         use seams_metal4::sampler::SamplerStatus;
+@@ -329,27 +280,6 @@
+         }
+     },
+ };
+-
+-impl seams::live::host_checks::StreamedTexturesOfTheHost for WinMac {
+-    fn keep(&self, texture: ObjectOfTheHost) -> Option<seams::live::host_checks::KeptOfTheHost> {
+-        let kept = host::keep_the_streamed_texture_of(texture.0)?;
+-        Some(seams::live::host_checks::KeptOfTheHost {
+-            texture: TextureHandle(kept.texture),
+-            pixel_format_metal_number: kept.pixel_format,
+-            first_level: kept.first_level,
+-            level_count: kept.level_count,
+-            levels_uploaded: kept.levels_uploaded,
+-        })
+-    }
+-
+-    fn let_go(&self, texture: TextureHandle) {
+-        host::let_the_streamed_texture_go(texture.0);
+-    }
+-
+-    fn frame(&self) -> u64 {
+-        host::frame_now()
+-    }
+-}
+ 
+ impl seams::pass::list_of_its_own_host::ListOfItsOwnHost for WinMac {
+     fn commit(&self, finished: &RecordedList) -> Option<seams::submission::owed::CommitNumber> {
+diff -ruN a114/crates/winmac-gpu/src/descriptor/host.rs b114/crates/winmac-gpu/src/descriptor/host.rs
+--- a114/crates/winmac-gpu/src/descriptor/host.rs	2026-12-24 16:13:47
++++ b114/crates/winmac-gpu/src/descriptor/host.rs	2026-12-24 16:26:19
+@@ -2990,6 +2990,12 @@
+     if resource[0] == BUFFER {
+         return None;
+     }
++    // A texture whose bytes the title wrote into that memory is the seams layer's, shown by that layer's own heap
++    // of views: this host makes none for it and uploads nothing. What it still draws itself reads a view over
++    // nothing there.
++    if !*unordered && !crate::resource::the_gpu_writes(resource) {
++        return None;
++    }
+     let address = u64::from(desc[10]) | u64::from(desc[11]) << 32;
+     let texture = crate::resource::texture_at(address, resource)?;
+     let view_desc = desc[..10].try_into().ok();
+diff -ruN a114/crates/winmac-gpu/src/metal/bridge.rs b114/crates/winmac-gpu/src/metal/bridge.rs
+--- a114/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 16:13:47
++++ b114/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 16:26:19
+@@ -62,7 +62,6 @@
+     SeamsCommitBuffer = 31,
+     SeamsCommitReleased = 32,
+     SeamsCommitCounts = 33,
+-    SeamsStreamedTextures = 34,
+     SeamsSampler = 35,
+     SeamsHeapTexture = 36,
+     SeamsDepthStencilState = 37,
+@@ -123,18 +122,6 @@
+     pub(crate) ok: u64,
+     pub(crate) status: u64,
+     pub(crate) resource_id: u64,
+-}
+-
+-/// Entry 36 (`seams_streamed_textures`, ABI 68): what the device and the queue do for the streamed textures
+-/// of the seams layer, by that layer's native code. `what` and the meaning of `words` and `answers` are in
+-/// tools/macos/metal-bridge.sh at the entry.
+-#[repr(C)]
+-#[derive(Default, Clone, Copy, Debug)]
+-pub(crate) struct SeamsStreamedTexturesArgs {
+-    pub(crate) what: u64,
+-    pub(crate) words: [u64; 7],
+-    pub(crate) ok: u64,
+-    pub(crate) answers: [u64; 19],
+ }
+ 
+ /// Entry 33 (`seams_commit_buffer`, ABI 62; since ABI 64 not resident until entry 17 is called for it): the
+diff -ruN a114/crates/winmac-gpu/src/metal/mod.rs b114/crates/winmac-gpu/src/metal/mod.rs
+--- a114/crates/winmac-gpu/src/metal/mod.rs	2026-12-24 16:13:47
++++ b114/crates/winmac-gpu/src/metal/mod.rs	2026-12-24 16:26:19
+@@ -881,15 +881,6 @@
+         (a.ok != 0).then_some(a.words)
+     }
+ 
+-    /// Entry 36: one question to the seams layer's native code for its streamed textures; the answers, or
+-    /// nothing where it made or changed nothing.
+-    pub(crate) fn seams_streamed_textures(&self, what: u64, words: [u64; 7]) -> Option<[u64; 19]> {
+-        let mut a = bridge::SeamsStreamedTexturesArgs { what, words, ..Default::default() };
+-        // SAFETY: the entry's struct; the addresses among the words are the caller's to keep alive.
+-        unsafe { self.bridge.call(Call::SeamsStreamedTextures, &mut a) };
+-        (a.ok != 0).then_some(a.answers)
+-    }
+-
+     /// Entry 37: a sampler of the seams layer's words; its resource id, or that layer's word for why none
+     /// was made. Nothing where the entry did not answer.
+     pub(crate) fn seams_sampler(&self, words: [u64; 12]) -> Option<Result<u64, u64>> {
+diff -ruN a114/crates/winmac-gpu/src/metal/texture.rs b114/crates/winmac-gpu/src/metal/texture.rs
+--- a114/crates/winmac-gpu/src/metal/texture.rs	2026-12-24 12:55:26
++++ b114/crates/winmac-gpu/src/metal/texture.rs	2026-12-24 16:26:19
+@@ -1902,28 +1902,6 @@
+ }
+ 
+ /// The Metal texture for title texture `resource`, made on first use.
+-/// The texture there is now for `resource`, for a check of the seams layer: looked up as [`texture`] keys it,
+-/// and nothing made, resized or marked as used.
+-pub(crate) fn texture_there_is(resource: This) -> Option<Arc<MetalTexture>> {
+-    let (memory, desc) = crate::resource::texture_memory(resource)?;
+-    let class = match pixel(&desc) {
+-        f if format::compressed(f) => format::view_class(f),
+-        _ => 0,
+-    };
+-    let key = (crate::resource::memory_key(memory as u64, &desc)?, class);
+-    let shard = shard(memory as usize).0.read().unwrap_or_else(|e| e.into_inner());
+-    shard.map.get(&key).cloned()
+-}
+-
+-impl MetalTexture {
+-    /// A bit for each level of the title's, of the first slice, that bytes were given to an upload for or that
+-    /// was found all zeros (which a fresh texture holds).
+-    pub(crate) fn levels_uploaded(&self) -> u32 {
+-        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+-        (0..self.mips.min(32)).filter(|level| state.hashes.get(*level as usize).is_some_and(|hash| *hash != 0)).fold(0, |bits, level| bits | 1 << level)
+-    }
+-}
+-
+ pub(crate) fn texture(resource: This) -> Option<Arc<MetalTexture>> {
+     let (memory, desc) = crate::resource::texture_memory(resource)?;
+     texture_of(memory as usize, &desc, None)
+diff -ruN a114/crates/winmac-gpu/src/resource.rs b114/crates/winmac-gpu/src/resource.rs
+--- a114/crates/winmac-gpu/src/resource.rs	2026-12-24 02:21:35
++++ b114/crates/winmac-gpu/src/resource.rs	2026-12-24 16:26:19
+@@ -3063,6 +3063,14 @@
+     (d.width, d.height, d.mip_levels, d.format)
+ }
+ 
++/// Whether the description `desc` (as words) says the GPU writes the texture: a render target, a depth target or
++/// one written by programs.
++pub(crate) fn the_gpu_writes(desc: &[u32; 14]) -> bool {
++    // SAFETY: 56 bytes in the description's layout.
++    let d = unsafe { desc.as_ptr().cast::<ResourceDesc>().read_unaligned() };
++    d.flags & (RENDER_TARGET | DEPTH | UNORDERED) != 0
++}
++
+ /// The resource for a texture placed at `address` with the resource
+ /// description `desc` (as words), made on first use.
+ #[cfg(windows)]
+diff -ruN a114/crates/winmac-gpu/src/seams_pass.rs b114/crates/winmac-gpu/src/seams_pass.rs
+--- a114/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 16:13:47
++++ b114/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 16:26:19
+@@ -441,14 +441,6 @@
+     }
+ }
+ 
+-/// What the device has allocated and the working set the system recommends for it, in bytes; nothing before
+-/// the device is up.
+-#[cfg(windows)]
+-pub fn memory_of_the_device() -> Option<(u64, u64)> {
+-    let memory = crate::metal::made()?.memory(0, false);
+-    Some((memory.allocated, memory.working_set))
+-}
+-
+ /// The last serial the GPU has finished, of all this host committed; 0 before the device is up.
+ #[cfg(windows)]
+ pub fn lists_of_their_own_finished() -> u64 {
+@@ -608,116 +600,6 @@
+ pub fn programs_read_views() -> Option<(u32, u32, u32)> {
+     use winmac_shader::emit::{HEAP_VIEWS, NULL_BUFFER_VIEW};
+     crate::metal::made().map(|_| (HEAP_VIEWS, NULL_BUFFER_VIEW, NULL_BUFFER_VIEW - 1))
+-}
+-
+-/// What the device says of tiles at pages of `page_kibibyte_count`, for the streamed textures of the seams
+-/// layer: whether it gives pages of a heap to a texture, and the bytes of a tile. Nothing before the device
+-/// is up. This and the five words below only pass on to that layer's native code (bridge entry 36) and to
+-/// this host's shared buffers; nothing of them is kept here. They go with this host's device and queue.
+-#[cfg(windows)]
+-pub fn streamed_tile_measures(page_kibibyte_count: u32) -> Option<(bool, u64)> {
+-    let answers = crate::metal::made()?.seams_streamed_textures(0, [u64::from(page_kibibyte_count), 0, 0, 0, 0, 0, 0])?;
+-    Some((answers[0] != 0, answers[1]))
+-}
+-
+-/// A streamed texture of the layer's making: its handle, the first level in its tail (the count of levels
+-/// where it has none) and the tiles of each level.
+-#[cfg(windows)]
+-pub fn streamed_texture_of_the_layer(description: [u64; 5], page_kibibyte_count: u32) -> Option<(u64, u32, Vec<u32>)> {
+-    let [format, width, height, level_count, layer_count] = description;
+-    let words = [format, width, height, level_count, layer_count, u64::from(page_kibibyte_count), 0];
+-    let answers = crate::metal::made()?.seams_streamed_textures(1, words)?;
+-    let tile_counts = answers[2..].iter().take(level_count as usize).map(|count| *count as u32).collect();
+-    Some((answers[0], answers[1] as u32, tile_counts))
+-}
+-
+-/// A view of such a texture that shows the levels from `first_level` on: its handle, released as the
+-/// texture's is, and the id an entry of a heap names it by (ABI 70).
+-#[cfg(windows)]
+-pub fn streamed_view_of_the_layer(texture: u64, first_level: u32) -> Option<(u64, u64)> {
+-    let answers = crate::metal::made()?.seams_streamed_textures(4, [texture, u64::from(first_level), 0, 0, 0, 0, 0])?;
+-    Some((answers[0], answers[1]))
+-}
+-
+-/// A heap of `tile_count` tiles for such textures.
+-#[cfg(windows)]
+-pub fn streamed_tile_heap(tile_count: u32, page_kibibyte_count: u32) -> Option<u64> {
+-    let words = [u64::from(tile_count), u64::from(page_kibibyte_count), 0, 0, 0, 0, 0];
+-    Some(crate::metal::made()?.seams_streamed_textures(2, words)?[0])
+-}
+-
+-/// One change of the pages of `texture`, between two commits of this host: `gives` are pairs of a level and
+-/// the first of its tiles in `heap`, `taken_levels` lose theirs.
+-#[cfg(windows)]
+-pub fn change_streamed_tiles(texture: u64, heap: Option<u64>, page_kibibyte_count: u32, gives: &[u32], taken_levels: &[u32]) {
+-    let words = [
+-        texture,
+-        heap.unwrap_or(0),
+-        u64::from(page_kibibyte_count),
+-        gives.as_ptr() as u64,
+-        gives.len() as u64 / 2,
+-        taken_levels.as_ptr() as u64,
+-        taken_levels.len() as u64,
+-    ];
+-    if let Some(metal) = crate::metal::made() {
+-        metal.seams_streamed_textures(3, words);
+-    }
+-}
+-
+-/// Shared memory of `byte_count` bytes a list of the layer's names as a buffer: its handle and where the
+-/// layer writes it.
+-#[cfg(windows)]
+-pub fn staging_for_the_layer(byte_count: usize) -> Option<(u64, usize)> {
+-    let buffer = crate::metal::made()?.new_buffer(byte_count.max(1))?;
+-    Some((buffer.handle, buffer.cpu))
+-}
+-
+-/// Releases a texture, a heap or a staging of the five words above once no list of this host names it.
+-#[cfg(windows)]
+-pub fn let_go_of_the_layers(handle: u64) {
+-    crate::metal::memory::bury(handle);
+-}
+-
+-/// This host's own texture for a texture resource of a title, kept for a check of the seams layer that reads it
+-/// back: its handle, Metal's pixel format, the level of the title's that is its level 0, the levels the title's
+-/// texture has, and a bit for each level of the title's that has been given to an upload.
+-#[derive(Clone, Copy, Debug)]
+-pub struct StreamedTextureKept {
+-    pub texture: u64,
+-    pub pixel_format: u64,
+-    pub first_level: u32,
+-    pub level_count: u32,
+-    pub levels_uploaded: u32,
+-}
+-
+-static STREAMED_TEXTURES_KEPT: Mutex<Vec<std::sync::Arc<crate::metal::texture::MetalTexture>>> = Mutex::new(Vec::new());
+-
+-/// The texture there is now for `resource`, kept alive until [`let_the_streamed_texture_go`] is called for it.
+-/// Makes nothing and changes nothing of the texture. Goes with the layer's check.
+-pub fn keep_the_streamed_texture_of(resource: usize) -> Option<StreamedTextureKept> {
+-    let texture = crate::metal::texture::texture_there_is(resource as crate::object::This)?;
+-    let kept = StreamedTextureKept {
+-        texture: texture.handle,
+-        pixel_format: texture.format,
+-        first_level: texture.drop,
+-        level_count: texture.mips,
+-        levels_uploaded: texture.levels_uploaded(),
+-    };
+-    STREAMED_TEXTURES_KEPT.lock().unwrap_or_else(|e| e.into_inner()).push(texture);
+-    Some(kept)
+-}
+-
+-/// Ends one keeping of [`keep_the_streamed_texture_of`].
+-pub fn let_the_streamed_texture_go(texture: u64) {
+-    let mut kept = STREAMED_TEXTURES_KEPT.lock().unwrap_or_else(|e| e.into_inner());
+-    if let Some(place) = kept.iter().position(|one| one.handle == texture) {
+-        kept.swap_remove(place);
+-    }
+-}
+-
+-/// The number of the frame this host is in.
+-pub fn frame_now() -> u64 {
+-    crate::frame::current()
+ }
+ 
+ /// A Metal texture the GPU writes, as this host is about to ask the library for it: Metal's numbers, and the
+diff -ruN a114/tools/macos/metal-bridge.sh b114/tools/macos/metal-bridge.sh
+--- a114/tools/macos/metal-bridge.sh	2026-12-24 16:13:47
++++ b114/tools/macos/metal-bridge.sh	2026-12-24 16:26:19
+@@ -91,7 +91,7 @@
+ seams_native="$(cd "$(dirname "$0")/../../.." && pwd)/gta6-ports/binja/seams/metal4/native"
+ seams_flags=
+ if [ -f "$seams_native/metal4_pass_encoder.m" ]; then
+-    seams_flags="-mmacosx-version-min=$(sw_vers -productVersion | cut -d. -f1).0 -DWINMAC_SEAMS=1 -I$seams_native $seams_native/metal4_encoder.m $seams_native/metal4_texture_copies.m $seams_native/metal4_buffer_copies.m $seams_native/metal4_copy_compare.m $seams_native/metal4_pass_encoder.m $seams_native/metal4_pass_steps.m $seams_native/metal4_ray_structures.m $seams_native/metal4_sample_counts.m $seams_native/metal4_pass_targets.m $seams_native/metal4_pass_compare.m $seams_native/metal4_target_textures.m $seams_native/metal4_commit_buffers.m $seams_native/metal4_streamed_textures.m $seams_native/metal4_tile_heaps.m $seams_native/metal4_samplers.m $seams_native/metal4_heap_textures.m $seams_native/metal4_depth_stencil.m"
++    seams_flags="-mmacosx-version-min=$(sw_vers -productVersion | cut -d. -f1).0 -DWINMAC_SEAMS=1 -I$seams_native $seams_native/metal4_encoder.m $seams_native/metal4_texture_copies.m $seams_native/metal4_buffer_copies.m $seams_native/metal4_copy_compare.m $seams_native/metal4_pass_encoder.m $seams_native/metal4_pass_steps.m $seams_native/metal4_ray_structures.m $seams_native/metal4_sample_counts.m $seams_native/metal4_pass_targets.m $seams_native/metal4_pass_compare.m $seams_native/metal4_target_textures.m $seams_native/metal4_commit_buffers.m $seams_native/metal4_samplers.m $seams_native/metal4_heap_textures.m $seams_native/metal4_depth_stencil.m"
+ fi
+ 
+ # The launcher needs the same family before the title chooses its output size.
+@@ -8014,74 +8014,8 @@
+     return 0;
+ }
+ 
+-// 36 (WINMAC_SEAMS, ABI 68): what this library's device and queue do for the streamed textures of the seams
+-// layer, all of it by that layer's own native code (metal4_streamed_textures.h, metal4_tile_heaps.h). This
+-// library takes what is made among its objects as it takes one of its own (resident, handed out; released by
+-// call 3) and keeps nothing of it. `what`:
+-// 0: what the device says of tiles. words: page KiB. answers: gives pages of a heap, the bytes of a tile.
+-// 1: a texture. words: the five of its description (ABI 72: its layers the fifth), page KiB. answers: handle,
+-//    the first level in the tail (the count of levels where there is none), then the tiles of each level.
+-// 2: a heap. words: tiles, page KiB. answers: handle.
+-// 3: one change of the pages of a texture, between two commits. words: texture, heap or 0, page KiB, the
+-//    address and the count of pairs of u32 (level, first tile), the address and the count of u32 levels that
+-//    lose their pages. answers: how many levels changed.
+-// 4 (ABI 70): a view of a texture of call 1 from a level to its last. words: texture, first level. answers:
+-//    handle (released by call 3 as the texture is), the id an entry of a heap names it by.
+-enum { SEAMS_STREAMED_MOST_LEVELS = 17 };
+-struct seams_streamed_textures_args { u64 what, words[7], ok, answers[2 + SEAMS_STREAMED_MOST_LEVELS]; };
+-#if WINMAC_SEAMS
+-#import "metal4_streamed_textures.h"
+-#import "metal4_tile_heaps.h"
+-#endif
+-static NTSTATUS seams_streamed_textures(void *p)
+-{
+-    struct seams_streamed_textures_args *a = p;
+-    a->ok = 0;
+-#if WINMAC_SEAMS
+-    @autoreleasepool {
+-        const u64 *w = a->words;
+-        if (a->what == 0) {
+-            SeamsTileMeasures measures = seamsTileMeasuresOf(device, (uint32_t)w[0]);
+-            a->answers[0] = measures.givesPagesOfAHeap;
+-            a->answers[1] = measures.tileByteCount;
+-        } else if (a->what == 1) {
+-            SeamsStreamedTextureMadeAs made_as;
+-            id<MTLTexture> t = seamsMakeStreamedTexture(device, w, (uint32_t)w[SEAMS_STREAMED_TEXTURE_WORD_COUNT], &made_as);
+-            if (!t || t.mipmapLevelCount > SEAMS_STREAMED_MOST_LEVELS) return 0;
+-            make_resident(t);
+-            a->answers[0] = hand_out(t);
+-            a->answers[1] = made_as.isSparse ? made_as.firstLevelInTheTail : t.mipmapLevelCount;
+-            for (uint32_t level = 0; level < t.mipmapLevelCount; level++)
+-                a->answers[2 + level] = seamsTileCountOfALevel(t, &made_as, level);
+-        } else if (a->what == 2) {
+-            id<MTLHeap> heap = seamsMakeTileHeap(device, (uint32_t)w[0], (uint32_t)w[1]);
+-            if (!heap) return 0;
+-            make_resident(heap);
+-            a->answers[0] = hand_out(heap);
+-        } else if (a->what == 4) {
+-            id<MTLTexture> view = seamsViewOfAStreamedTextureFrom(OBJ(w[0]), (uint32_t)w[1]);
+-            if (!view) return 0;
+-            a->answers[0] = hand_out(view);
+-            a->answers[1] = view.gpuResourceID._impl;
+-        } else if (a->what == 3 && mtl4_queue && w[4] <= SEAMS_STREAMED_MOST_LEVELS) {
+-            id<MTLTexture> t = OBJ(w[0]);
+-            SeamsStreamedTextureMadeAs made_as = seamsHowAStreamedTextureWasMade(device, t, (uint32_t)w[2]);
+-            const uint32_t *pairs = (const uint32_t *)(uintptr_t)w[3];
+-            SeamsTilesOfALevel gives[SEAMS_STREAMED_MOST_LEVELS];
+-            for (u64 give = 0; give < w[4]; give++) gives[give] = (SeamsTilesOfALevel){ pairs[2 * give], pairs[2 * give + 1] };
+-            // In the order of the queue: no commit of this library runs beside it.
+-            pthread_mutex_lock(&submit_lock);
+-            a->answers[0] = seamsChangeTheTilesOfATexture((id<MTL4CommandQueue>)mtl4_queue, t, &made_as, w[1] ? OBJ(w[1]) : nil,
+-                                                          gives, (uint32_t)w[4], (const uint32_t *)(uintptr_t)w[5], (uint32_t)w[6]);
+-            pthread_mutex_unlock(&submit_lock);
+-        } else {
+-            return 0;
+-        }
+-        a->ok = 1;
+-    }
+-#endif
+-    return 0;
+-}
++// 36: gone. The streamed textures of the seams layer are made by that layer's own native library; the place in
++// the table stays, so that the numbers behind it do.
+ 
+ // 37 (WINMAC_SEAMS, ABI 69): a sampler of the seams layer, made by that layer's own native code
+ // (metal4_samplers.h) from its words. This library keeps the sampler for the life of the process, as the
+@@ -8616,7 +8550,7 @@
+     seams_commit_buffer,
+     seams_commit_released,
+     seams_commit_counts,
+-    seams_streamed_textures,
++    nop_ct,
+     seams_sampler,
+     seams_heap_texture,
+     seams_depth_stencil_state,

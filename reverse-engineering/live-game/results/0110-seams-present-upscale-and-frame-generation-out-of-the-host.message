@@ -1,0 +1,27 @@
+seams: present, upscale and frame generation out of the host (bridge ABI 77)
+
+The seams layer shows the title's frame itself, as a commit of its own Metal queue, makes the
+upscale there and the frames in between (seams/README.md, "The finished picture"). What this
+library did for them is deleted:
+
+- bridge entry 3 (present) with its 600 lines, entry 18 (panel) and the drawer of the panels;
+  the entries behind them move up (38 entries), ABI 77 on both sides;
+- tools/metal/bridge/mtl4-fx.h whole: the Metal 4 present, MetalFX scalers and frame
+  interpolation, the present list plumbing of the layer;
+- stream commands K_SPATIAL_UPSCALE (27), K_TEMPORAL_UPSCALE (28) and K_SEAMS_UPSCALE (55) in
+  both decoders, the snapshot for frame generation taken at the upscale, the split of the UI
+  and the pass capture in front of a pass of the Metal 4 path;
+- Rust: seams_present.rs, the glue of PresentHost and UpscaleHost, the upscale recorders
+  (external, list/metal, stream) and their five tests; ffxDispatch answers OK and records
+  nothing; Metal::present keeps the frame's times and the summary line and shows nothing.
+
+Not swept, unreachable now and compiled without a warning by the bridge's flags
+(-Wno-unused-function): hdr.h, layer-hud.h, frame-pace.h, fg-spacing.h, fg-pass-capture.h,
+fg-ui-split.h, the older MetalFX helpers in metal-bridge.sh (mfx_*, fg_*), the pass capture in
+the older decoder; in Rust overlay.rs, live.rs and frame_budget.rs lose their callers (dead-code
+warnings). A sweep deletes them when the lists are the base's.
+
+Gone with it for the user: the trainer menu and the settings panels (drawn by the host's
+present), the frame-rate counter, HDR output, the spatial present filter.
+
+Built in a scratch copy: the bridge for arm64, cargo check -p winmac for arm64ec. Not run.

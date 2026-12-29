@@ -1,0 +1,146 @@
+diff -ruN a22/apps/winmac/src/seams_pass_host.rs b22/apps/winmac/src/seams_pass_host.rs
+--- a22/apps/winmac/src/seams_pass_host.rs	2026-12-24 05:18:36
++++ b22/apps/winmac/src/seams_pass_host.rs	2026-12-24 05:36:08
+@@ -56,6 +56,7 @@
+ impl PassCompareHost for WinMac {
+     fn keep_before_the_hosts_pass(&self, list: ListObject, results: &'static ResultWords) -> KeptByTheHost {
+         // Whether anything was kept is this host's to know: it compares nothing without (`compare_pass`).
++        results.changes_in_place_are_counted_in(host::count_of_changes_in_place());
+         host::compare_keep(list.0, results.address() as u64);
+         KeptByTheHost(OfTheHost::new(()))
+     }
+@@ -490,6 +491,7 @@
+         ],
+         lists_closed_with_a_pass_open_on_another_thread: counts.lists_closed_with_a_pass_open_on_another_thread,
+         pipelines_declared_writing_whose_code_does_not: counts.pipelines_declared_writing_whose_code_does_not,
++        changes_in_place_of_what_the_gpu_reads: counts.changes_in_place,
+     }
+ }
+ 
+diff -ruN a22/crates/winmac-gpu/src/metal/pages.rs b22/crates/winmac-gpu/src/metal/pages.rs
+--- a22/crates/winmac-gpu/src/metal/pages.rs	2026-12-23 18:20:36
++++ b22/crates/winmac-gpu/src/metal/pages.rs	2026-12-24 05:36:40
+@@ -42,6 +42,13 @@
+ use super::Handle;
+ use crate::descriptor::metal::Entry;
+ 
++/// Entries of tables and pairs written in place since the start, with a value other than they held
++/// ([`Table::name`], [`Table::pair`]): what an address means to a shader changed, and GPU work in flight
++/// sees it from that moment, not in the order of the command buffers. The patches that go as copies in a
++/// command buffer ([`take_gpu_patches`]) are ordered there and are not counted. A new table's first filling
++/// is not counted either: nothing reads it yet.
++pub(crate) static CHANGES_IN_PLACE: AtomicU64 = AtomicU64::new(0);
++
+ /// Wraps a table can name.
+ pub(crate) const IDS: u32 = 1 << 18;
+ /// Entries a view heap's twin keeps after the title's slots: a pair per
+@@ -159,6 +166,13 @@
+     /// Entry `entry` (block × BLOCK + page) names wrap `id` at title
+     /// address `va`, or nothing.
+     fn name(&self, entry: usize, owner: Option<(u32, u64)>) {
++        if self.write_name(entry, owner) {
++            CHANGES_IN_PLACE.fetch_add(1, Ordering::Release);
++        }
++    }
++
++    /// [`Table::name`] without the count; whether the entry held another value.
++    fn write_name(&self, entry: usize, owner: Option<(u32, u64)>) -> bool {
+         let dword = LEVEL1 + 2 * entry;
+         debug_assert!(dword + 1 < TABLE_DWORDS && dword.is_multiple_of(2));
+         let packed = self.packed_entry(owner);
+@@ -166,13 +180,18 @@
+         // and `dword + 1 < TABLE_DWORDS`, so `at + dword * 4` is 8-byte aligned inside the table.
+         // A single 64-bit atomic store prevents concurrent GPU readers from observing a torn
+         // `(pair_index, low_va)` pair.
+-        unsafe {
+-            (&*(self.dwords.at.cast::<u32>().add(dword) as *const AtomicU64)).store(packed, Ordering::Release);
+-        }
++        unsafe { (&*(self.dwords.at.cast::<u32>().add(dword) as *const AtomicU64)).swap(packed, Ordering::AcqRel) != packed }
+     }
+ 
+     /// Id `id`'s pair: `len` bytes at GPU address `gpu` (0: null).
+     fn pair(&self, id: u32, gpu: u64, len: u64) {
++        if self.write_pair(id, gpu, len) {
++            CHANGES_IN_PLACE.fetch_add(1, Ordering::Release);
++        }
++    }
++
++    /// [`Table::pair`] without the count; whether the pair held another address or length.
++    fn write_pair(&self, id: u32, gpu: u64, len: u64) -> bool {
+         let view = crate::descriptor::metal::stand_in_default();
+         let e = if gpu == 0 {
+             Entry { gpu: 0, view, metadata: 0 }
+@@ -181,8 +200,10 @@
+         };
+         // SAFETY: the twin keeps PAIR_ENTRIES entries from `first`.
+         unsafe {
++            let changed = self.entries.add((self.first + 2 * id) as usize).read() != e;
+             crate::descriptor::metal::write_entry(self.entries.add((self.first + 2 * id) as usize), e);
+             crate::descriptor::metal::write_entry(self.entries.add((self.first + 2 * id + 1) as usize), e);
++            changed
+         }
+     }
+ }
+@@ -988,14 +1009,14 @@
+     let t = Arc::new(Table { dwords, entries, first });
+     let mut o = owners();
+     for entry in 0..(CAPACITY + 1) * BLOCK {
+-        t.name(entry, None);
++        t.write_name(entry, None);
+     }
+     for (region, &block) in o.level1.iter().enumerate() {
+         t.set(region, block);
+     }
+     for (id, named) in o.ids.iter().enumerate() {
+         let n = named.unwrap_or(Named { va: 0, gpu: 0, len: 0, exposed: false, retired: false, owned_span: false, lazy: None });
+-        t.pair(id as u32, n.gpu, n.len);
++        t.write_pair(id as u32, n.gpu, n.len);
+     }
+     for b in 0..o.blocks.len() {
+         for page in 0..BLOCK {
+@@ -1004,7 +1025,7 @@
+                 if let Some(Some(n)) = o.ids.get_mut(named.0 as usize) {
+                     n.expose();
+                 }
+-                t.name(entry, Some(named));
++                t.write_name(entry, Some(named));
+             }
+         }
+     }
+diff -ruN a22/crates/winmac-gpu/src/seams_pass.rs b22/crates/winmac-gpu/src/seams_pass.rs
+--- a22/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 05:18:36
++++ b22/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 05:36:08
+@@ -455,12 +455,25 @@
+     /// title made for writing, the marks of pages) while no instruction of their console code writes memory
+     /// of the title: the layer is told they do not write. Each pipeline once.
+     pub pipelines_declared_writing_whose_code_does_not: u64,
++    /// [`count_of_changes_in_place`] now.
++    pub changes_in_place: u64,
+ }
+ 
+ pub(crate) fn note_a_pipeline_declared_writing_whose_code_does_not() {
+     COUNTS.pipelines_declared_writing_whose_code_does_not.fetch_add(1, Ordering::Relaxed);
+ }
+ 
++/// The word in which this host counts what it changes in place of what the GPU reads without a command: the
++/// entries of its tables of the title's memory, which say what stands at an address a program computes
++/// (`metal::pages::CHANGES_IN_PLACE`). It only grows. GPU work in flight sees such a change from the moment
++/// it is written, so two passes of one command buffer may read different memory at the same address.
++///
++/// Not in it: the entries of the title's own view slots, which this host also writes in place when the title
++/// writes a view.
++pub fn count_of_changes_in_place() -> &'static AtomicU64 {
++    &crate::metal::pages::CHANGES_IN_PLACE
++}
++
+ pub fn counts() -> Counts {
+     let of = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+     Counts {
+@@ -477,6 +490,7 @@
+         list_functions_entered: [0, 1, 2].map(|during: usize| of(&COUNTS.list_functions_entered[during])),
+         lists_closed_with_a_pass_open_on_another_thread: of(&COUNTS.lists_closed_with_a_pass_open_on_another_thread),
+         pipelines_declared_writing_whose_code_does_not: of(&COUNTS.pipelines_declared_writing_whose_code_does_not),
++        changes_in_place: of(count_of_changes_in_place()),
+     }
+ }
+ 

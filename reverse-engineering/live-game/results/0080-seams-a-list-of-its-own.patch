@@ -1,0 +1,63 @@
+diff -ruN a80/apps/winmac/src/run.rs b80/apps/winmac/src/run.rs
+--- a80/apps/winmac/src/run.rs	2026-12-24 11:59:09
++++ b80/apps/winmac/src/run.rs	2026-12-24 11:59:09
+@@ -206,6 +206,7 @@
+                 upscale: Some(&crate::seams_pass_host::PASS_HOST),
+                 target_texture_adoption: Some(crate::seams_pass_host::TARGET_TEXTURE_ADOPTION),
+                 commit_buffer_adoption: Some(crate::seams_pass_host::COMMIT_BUFFER_ADOPTION),
++                lists_of_their_own: Some(&crate::seams_pass_host::PASS_HOST),
+             },
+             // What its checks hold it against: what this host did itself. Goes with the checks.
+             host_checks: seams::live::host_checks::HostChecks {
+diff -ruN a80/apps/winmac/src/seams_pass_host.rs b80/apps/winmac/src/seams_pass_host.rs
+--- a80/apps/winmac/src/seams_pass_host.rs	2026-12-24 11:59:09
++++ b80/apps/winmac/src/seams_pass_host.rs	2026-12-24 11:59:09
+@@ -178,6 +178,16 @@
+     }
+ }
+ 
++impl seams::pass::list_of_its_own_host::ListOfItsOwnHost for WinMac {
++    fn commit(&self, finished: &RecordedList) -> Option<seams::pass::list_of_its_own_host::CommitNumber> {
++        host::commit_a_list_of_its_own(finished.words(), finished.upload_bytes()).map(seams::pass::list_of_its_own_host::CommitNumber)
++    }
++
++    fn finished_up_to(&self) -> seams::pass::list_of_its_own_host::CommitNumber {
++        seams::pass::list_of_its_own_host::CommitNumber(host::lists_of_their_own_finished())
++    }
++}
++
+ impl CopyHost for WinMac {
+     fn texture_of(&self, texture: ObjectOfTheHost) -> Result<TextureHandle, NoTextureForACopy> {
+         host::texture_of(texture.0).map(TextureHandle).map_err(|why| match why {
+diff -ruN a80/crates/winmac-gpu/src/seams_pass.rs b80/crates/winmac-gpu/src/seams_pass.rs
+--- a80/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 11:59:09
++++ b80/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 11:59:09
+@@ -402,6 +402,28 @@
+     crate::list::metal::seams_pass::insert(list, words, upload_bytes, placed, late, records);
+ }
+ 
++/// A list of the layer that belongs to no list of the title's (`words`, as its recorder made them, with its own
++/// upload bytes): encoded into a command buffer of its own and committed now, behind everything this host has
++/// committed before, as this host's own uploads of textures are. It names no title memory, so nothing in it is
++/// resolved here. The serial [`lists_of_their_own_finished`] reaches when the GPU has finished it; nothing
++/// before the device is up, where the library encodes no list of the layer, or when it refused the stream.
++#[cfg(windows)]
++pub fn commit_a_list_of_its_own(words: &[u64], upload_bytes: &[u8]) -> Option<u64> {
++    if !lists_can_be_encoded() {
++        return None;
++    }
++    let metal = crate::metal::made()?;
++    let mut stream = crate::metal::stream::Stream::default();
++    stream.seams_list(words, upload_bytes);
++    metal.submit(&mut stream).ok()
++}
++
++/// The last serial the GPU has finished, of all this host committed; 0 before the device is up.
++#[cfg(windows)]
++pub fn lists_of_their_own_finished() -> u64 {
++    crate::metal::made().map_or(0, crate::metal::Metal::completed)
++}
++
+ /// A Metal texture the GPU writes, as this host is about to ask the library for it: Metal's numbers, and the
+ /// title memory this host knows the texture by. For a check of the layer, which describes such textures itself.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]

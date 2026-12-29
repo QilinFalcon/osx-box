@@ -1,0 +1,8 @@
+// Finds job graphs: objects whose +0x40 is an array of nodes that point back at +0x80. Looks from the exe's globals, then one level deeper.
+const {readAll,exe}=require('./probe.js');const parts=[];for(let a=0x1467e2000;a<0x14abce398;a+=0x1000000)parts.push([a,Math.min(0x1000000,0x14abce398-a)]);
+const heap=v=>v>0x10000n&&v<0x7f0000000000n&&(v&7n)===0n;let ptr=new Map;let i=0;for(const b of readAll(parts)){const s=parts[i++][0];for(let o=0;o+8<=b.length;o+=8){const v=b.readBigUInt64LE(o);if(heap(v)&&exe(v)===v&&!ptr.has(v))ptr.set(v,(s+o).toString(16))}}
+console.log('pointers',ptr.size);const found=new Map;
+function test(list,size){const next=new Map;for(let k=0;k<list.length;k+=20000){const part=list.slice(k,k+20000),bs=readAll(part.map(x=>[x[0],size]));const cand=[];bs.forEach((b,j)=>{const n=b.readUInt32LE(0x3c),c=b.readUInt32LE(0x38),a=b.readBigUInt64LE(0x40),a2=b.readBigUInt64LE(0x20);if(n>0&&n<=c&&c<8192&&heap(a))cand.push([part[j],a,n]);if(size>0x48)for(let o=0;o+8<=size;o+=8){const v=b.readBigUInt64LE(o);if(heap(v)&&exe(v)===v&&!ptr.has(v))next.set(v,part[j][1]+'+'+o.toString(16))}});
+ if(cand.length){const f=readAll(cand.map(c=>[c[1],8]));const n0=readAll(f.map(b=>[b.readBigUInt64LE(0)||0x140001000n,0x100]));cand.forEach((c,j)=>{if(n0[j].readBigUInt64LE(0x80)===c[0][0]&&!found.has(c[0][0])){found.set(c[0][0],[c[0][1],c[2]]);console.log('graph',c[0][0].toString(16),'from',c[0][1],'nodes',c[2])}})}}return next}
+const next=test([...ptr],0x200);console.log('second level',next.size);if(process.argv[2]!=='1')test([...next].slice(0,900000),0x48);
+require('fs').writeFileSync('graphs.json',JSON.stringify([...found].map(x=>[x[0].toString(16),...x[1]])));

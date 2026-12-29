@@ -1,0 +1,6 @@
+// fnprogs.js <log> <frame> <function address>: programs and targets of every command that went through one game function.
+const fs = require('fs'), { execFileSync } = require('child_process'); const [log, f, a] = process.argv.slice(2); const e = execFileSync('node', [__dirname + '/../code-analysis/fn.js', a]).toString().trim().split('\n').pop().split(' '); const lo = parseInt(e.at(-2), 16) - 0x140000000, hi = parseInt(e.at(-1), 16) - 0x140000000;
+const nm = {}; for (const m of fs.readFileSync(log, 'latin1').replace(/\x1b\[[0-9;]*m/g, '').matchAll(/program first seen stage="?\w+"? hash="?(\w+)"? program=(\S+)/g)) nm[m[1]] = m[2];
+const L = fs.readFileSync(f, 'latin1').split('\n'), ch = {}; for (const l of L) if (l.startsWith('chain ')) { const p = l.split(' '); ch[p[1]] = p.slice(2).map(y => parseInt(y, 16)); } const c = {}, t = {};
+for (const l of L) { const m = /@(\d+)$/.exec(l); if (!m || !ch[m[1]] || !ch[m[1]].some(x => x >= lo && x < hi)) continue; const k = [...l.matchAll(/(?:compute|vertex|pixel|mesh)=(\w{16})/g)].map(h => nm[h[1]] || h[1]).join('+'); if (k) c[k] = (c[k] || 0) + 1; if (l.startsWith('targets')) t[l.slice(8, 90)] = 1; }
+for (const [k, n] of Object.entries(c).sort((x, y) => y[1] - x[1])) console.log(String(n).padStart(5), k); console.log('targets:', Object.keys(t).join('\n         '));

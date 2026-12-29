@@ -1,0 +1,5 @@
+[package]
+name = "own-shaders"
+version = "0.1.0"
+edition = "2024"
+description = "Programs of the game written again by hand in Metal's language, each for one program of the console."

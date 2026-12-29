@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.15"
+edition = "2024"
+rust-version = "1.88"
+license = "GPL-3.0-or-later"
+publish = false
+
+[workspace.dependencies]
+thiserror = "2.0.21"
+windows-sys = "0.61.2"
+windows = "0.62.2"
+miniz_oxide = "0.9.1"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+
+[profile.dev.package."*"]
+# Dependencies (hashing, parsing) are hot paths when chewing through
+# gigabytes of game data; keep them fast even in debug builds.
+opt-level = 2

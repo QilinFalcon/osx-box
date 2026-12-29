@@ -1,0 +1,530 @@
+diff -ruN a99/apps/winmac/src/run.rs b99/apps/winmac/src/run.rs
+--- a99/apps/winmac/src/run.rs	2026-12-24 14:21:32
++++ b99/apps/winmac/src/run.rs	2026-12-24 14:27:32
+@@ -210,6 +210,7 @@
+                 sample_counts: Some(&crate::seams_pass_host::PASS_HOST),
+                 streamed_textures: Some(&crate::seams_pass_host::PASS_HOST),
+                 samplers: Some(crate::seams_pass_host::SAMPLERS),
++                views: Some(crate::seams_pass_host::VIEWS),
+             },
+             // What its checks hold it against: what this host did itself. Goes with the checks.
+             host_checks: seams::live::host_checks::HostChecks {
+@@ -223,6 +224,7 @@
+                 resource_checks: Some(crate::seams_pass_host::RESOURCE_CHECKS),
+                 streamed_textures: Some(&crate::seams_pass_host::PASS_HOST),
+                 sampler_checks: Some(crate::seams_pass_host::SAMPLER_CHECKS),
++                view_checks: Some(crate::seams_pass_host::VIEW_CHECKS),
+             },
+             // The loader shows the system an empty import directory; the layer finds imports by name in the real one.
+             import_directory_of_the_game: (prepared.import_directory_rva != 0).then_some(prepared.import_directory_rva),
+diff -ruN a99/apps/winmac/src/seams_pass_host.rs b99/apps/winmac/src/seams_pass_host.rs
+--- a99/apps/winmac/src/seams_pass_host.rs	2026-12-24 14:21:32
++++ b99/apps/winmac/src/seams_pass_host.rs	2026-12-24 14:28:23
+@@ -55,6 +55,10 @@
+ };
+ 
+ fn reads_the_target(bytes: &StagedBytes, target: &BoundTarget) -> TargetRead {
++    // Bytes the layer staged alone name buffers only: every table of theirs is clean in the layer's heap.
++    if bytes.leave_nothing_for_the_host() {
++        return TargetRead::No;
++    }
+     // Bytes of another host say nothing here.
+     let Some(bytes) = bytes.0.as_made::<host::StagedBytes>() else {
+         return TargetRead::NotKnown(ReadsNotKnown::NotKept);
+@@ -305,6 +309,79 @@
+     },
+ };
+ 
++impl seams_metal4::view_heap::ViewHeapMaker for WinMac {
++    fn memory(&self, byte_count: usize) -> Option<seams_metal4::view_heap::HeapMemory> {
++        let (address, gpu_address, buffer) = host::heap_memory_for_the_layer(byte_count)?;
++        Some(seams_metal4::view_heap::HeapMemory { bytes: std::ptr::NonNull::new(address as *mut u8)?, gpu_address: GpuAddress(gpu_address), buffer })
++    }
++
++    fn texture_of_nothing(&self) -> Result<u64, seams_metal4::view_heap::HeapTextureStatus> {
++        heap_texture(None)
++    }
++
++    fn texture_buffer_over(&self, memory: &seams_metal4::view_heap::HeapMemory, texel_count: usize) -> Result<u64, seams_metal4::view_heap::HeapTextureStatus> {
++        heap_texture(Some((memory.buffer, texel_count as u64)))
++    }
++}
++
++fn heap_texture(over: Option<(u64, u64)>) -> Result<u64, seams_metal4::view_heap::HeapTextureStatus> {
++    use seams_metal4::view_heap::HeapTextureStatus;
++    match host::heap_texture_of_the_layer(over) {
++        Some(Ok(resource_id)) => Ok(resource_id),
++        Some(Err(status)) => Err(HeapTextureStatus::of_word(status)),
++        None => Err(HeapTextureStatus::NotAnswered),
++    }
++}
++
++static RECORDS_TOLD_TO_THE_LAYER: OnceLock<seams::live::host::RecordsToldToTheLayer> = OnceLock::new();
++
++/// What the title said of a record, in the layer's words: the same words, and nothing made of them.
++fn record_said(said: &host::RecordSaid) -> seams::translation::view_entries::RecordSaid {
++    use seams::translation::view_entries::{ElementsSaid, RecordSaid};
++    match *said {
++        host::RecordSaid::Constants { address, byte_count } => RecordSaid::Constants { address, byte_count },
++        host::RecordSaid::BufferOfMemory { address, memory_byte_count, first, count, structure_byte_count, raw, format, written } => {
++            RecordSaid::BufferOfMemory { address, memory_byte_count, elements: ElementsSaid { first, count, structure_byte_count, raw, format }, written }
++        }
++        host::RecordSaid::BufferOfAResource { written } => RecordSaid::BufferOfAResource { written },
++        host::RecordSaid::Texture { written } => RecordSaid::Texture { written },
++        host::RecordSaid::NothingOfABuffer => RecordSaid::NothingOfABuffer,
++        host::RecordSaid::NothingOfATexture => RecordSaid::NothingOfATexture,
++        host::RecordSaid::SomethingElse => RecordSaid::SomethingElse,
++    }
++}
++
++/// What this host does for the layer's heap of views: the device, the one question to the translation, and
++/// passing on the title's calls that make and copy records.
++pub(crate) const VIEWS: seams::live::host::ViewsOfTheHost = seams::live::host::ViewsOfTheHost {
++    maker: &PASS_HOST,
++    programs_read_views: || {
++        let (heap_entry_count, null_buffer_for_reading, null_buffer_for_writing) = host::programs_read_views()?;
++        Some(seams_metal4::view_heap::ProgramsReadViews { heap_entry_count, null_buffer_for_reading, null_buffer_for_writing })
++    },
++    tell_of_records: |told| {
++        if RECORDS_TOLD_TO_THE_LAYER.set(told).is_ok() {
++            host::tell_of_records(host::RecordsTold {
++                made: |record, said, called_from| {
++                    if let Some(told) = RECORDS_TOLD_TO_THE_LAYER.get() {
++                        (told.made)(record, &record_said(said), called_from);
++                    }
++                },
++                copied: told.copied,
++                with_the_callers: told.with_the_callers,
++            });
++        }
++    },
++};
++
++/// For the layer's check of its heap of views against this host's; goes with the check.
++pub(crate) const VIEW_CHECKS: seams::live::views_against_the_host::ViewChecks = seams::live::views_against_the_host::ViewChecks {
++    entry_of_the_host_at: |slot| {
++        let (address, byte_count, stride_word) = host::entry_of_the_heap_of_views_at(slot)?;
++        Some(seams::live::views_against_the_host::EntryOfTheHost { address, byte_count, stride_word })
++    },
++};
++
+ /// For the layer's check of its samplers against this host's; goes with the check.
+ pub(crate) const SAMPLER_CHECKS: seams::live::samplers_against_the_host::SamplerChecks = seams::live::samplers_against_the_host::SamplerChecks {
+     last_made_on_this_thread: host::last_sampler_made_on_this_thread,
+@@ -724,8 +801,10 @@
+     made
+ }
+ 
++/// Bytes the layer staged alone leave nothing for this host and are not among these.
+ fn placed_for_the_host(placed: Vec<(StagedBytes, UploadOffset)>) -> Vec<(host::StagedBytes, usize)> {
+-    placed.into_iter().filter_map(|(bytes, at)| Some((made_here(bytes.0)?, at.0 as usize))).collect()
++    let of_this_host = placed.into_iter().filter(|(bytes, _)| !bytes.leave_nothing_for_the_host());
++    of_this_host.filter_map(|(bytes, at)| Some((made_here(bytes.0)?, at.0 as usize))).collect()
+ }
+ 
+ fn record_holds(holds: CountsInARecord) -> host::RecordHolds {
+@@ -1029,6 +1108,9 @@
+ }
+ 
+ fn late_fills_of(bytes: &StagedBytes) -> Vec<LateFill> {
++    if bytes.leave_nothing_for_the_host() {
++        return Vec::new();
++    }
+     let Some(bytes) = bytes.0.as_made::<host::StagedBytes>() else {
+         host::note_a_thing_of_another_host();
+         return Vec::new();
+diff -ruN a99/crates/winmac-gpu/src/descriptor/metal.rs b99/crates/winmac-gpu/src/descriptor/metal.rs
+--- a99/crates/winmac-gpu/src/descriptor/metal.rs	2026-12-24 14:21:32
++++ b99/crates/winmac-gpu/src/descriptor/metal.rs	2026-12-24 14:27:32
+@@ -844,6 +844,18 @@
+         self.memory.as_ref().map(|(_, a, _)| (a.handle(), u64::from(winmac_shader::emit::HEAP_VIEWS) * 16))
+     }
+ 
++    /// For a check of the seams layer, and gone with it: the address and the byte count of the entry at
++    /// `index` and its stride word; nothing for a slot no entry was made for.
++    pub(crate) fn entry_for_seams(&self, index: u32) -> Option<(u64, u64, u32)> {
++        if index >= self.count || self.keys[index as usize].load(Ordering::Relaxed) == 0 {
++            return None;
++        }
++        // SAFETY: `index` is below the count both were made for.
++        let entry = unsafe { self.entries.add(index as usize).read_volatile() };
++        let stride = self.strides.as_ref().map_or(0, |strides| unsafe { strides.at.cast::<u32>().add(index as usize).read_volatile() });
++        Some((entry.gpu, entry.metadata, stride))
++    }
++
+     /// A view heap's view-stride table (GPU address, the root SRV `t255`).
+     pub(crate) fn strides(&self) -> Option<u64> {
+         self.strides.as_ref().map(|s| s.gpu)
+diff -ruN a99/crates/winmac-gpu/src/descriptor.rs b99/crates/winmac-gpu/src/descriptor.rs
+--- a99/crates/winmac-gpu/src/descriptor.rs	2026-12-24 14:21:32
++++ b99/crates/winmac-gpu/src/descriptor.rs	2026-12-24 14:28:23
+@@ -1841,6 +1841,61 @@
+     ))
+ }
+ 
++/// Passes on to the seams layer what the title said of the record it had made at `handle`
++/// (`crate::seams_pass::tell_of_records`); nothing while nobody asked. `$said` is not worked out otherwise.
++/// A macro, so that the address asked of the stack is the one the device method was called from.
++macro_rules! tell_seams {
++    ($handle:expr, $said:expr) => {
++        if let Some(told) = crate::seams_pass::records_told()
++            && $handle != 0
++        {
++            let called_from = if told.with_the_callers { object::caller_address() } else { 0 };
++            (told.made)($handle, &$said, called_from);
++        }
++    };
++}
++
++/// What the title said with a view on a resource, for the seams layer: of a buffer where the description's
++/// dimension is a buffer's, else of a texture; nothing of either where it named no resource.
++fn said_of_a_resource(resource: This, desc: Option<&[u32; 10]>, written: bool) -> crate::seams_pass::RecordSaid {
++    use crate::seams_pass::RecordSaid;
++    const BUFFER: u32 = 1;
++    match (resource.is_null(), desc.map(|desc| desc[1])) {
++        (true, Some(BUFFER)) => RecordSaid::NothingOfABuffer,
++        (true, _) => RecordSaid::NothingOfATexture,
++        (false, Some(BUFFER)) => RecordSaid::BufferOfAResource { written },
++        (false, Some(_)) => RecordSaid::Texture { written },
++        (false, None) => RecordSaid::SomethingElse,
++    }
++}
++
++/// As [`said_of_a_resource`], for a view of memory the title placed itself.
++fn said_of_placed_memory(resource: &[u32; 14], desc: &[u32; 16], written: bool) -> crate::seams_pass::RecordSaid {
++    use crate::seams_pass::RecordSaid;
++    const BUFFER: u32 = 1;
++    const RAW: u32 = 1;
++    let address = u64::from(desc[10]) | u64::from(desc[11]) << 32;
++    match (resource[0] == BUFFER, desc[1] == BUFFER) {
++        (true, true) => {
++            // A read view has its elements at word 4, a written one at word 2; the flags are word 8 in both.
++            let at = if written { 2 } else { 4 };
++            RecordSaid::BufferOfMemory {
++                address,
++                memory_byte_count: u64::from(resource[4]) | u64::from(resource[5]) << 32,
++                first: u64::from(desc[at]) | u64::from(desc[at + 1]) << 32,
++                count: desc[at + 2],
++                structure_byte_count: desc[at + 3],
++                raw: desc[8] & RAW != 0,
++                format: desc[0],
++                written,
++            }
++        }
++        (true, false) => RecordSaid::SomethingElse,
++        (false, _) if address == 0 => RecordSaid::NothingOfATexture,
++        (false, _) => RecordSaid::Texture { written },
++    }
++}
++
+ /// A description of `N` words, if the title passes one.
+ fn words<const N: usize>(desc: *const [u32; N]) -> Option<[u32; N]> {
+     // SAFETY: the title passes a description or null.
+@@ -1853,14 +1908,12 @@
+ /// `CreateConstantBufferView` with a null description. Leaving the slot
+ /// untouched would keep a stale view active.
+ pub(crate) extern "system" fn create_cbv(_: This, desc: *const [u32; 4], handle: u64) {
+-    let view = match words(desc) {
+-        Some([lo, hi, size, _]) => {
+-            let address = u64::from(lo) | u64::from(hi) << 32;
+-            View::Constant(address, size)
+-        }
+-        None => View::Constant(0, 0),
++    let (address, byte_count) = match words(desc) {
++        Some([lo, hi, size, _]) => (u64::from(lo) | u64::from(hi) << 32, size),
++        None => (0, 0),
+     };
+-    record(handle, view);
++    record(handle, View::Constant(address, byte_count));
++    tell_seams!(handle, crate::seams_pass::RecordSaid::Constants { address, byte_count });
+ }
+ 
+ /// Device method.
+@@ -1870,7 +1923,9 @@
+     desc: *const [u32; 10],
+     handle: u64,
+ ) {
+-    record(handle, View::Shader(resource as usize, words(desc)));
++    let desc = words(desc);
++    record(handle, View::Shader(resource as usize, desc));
++    tell_seams!(handle, said_of_a_resource(resource, desc.as_ref(), false));
+ }
+ 
+ /// Device method.
+@@ -1881,8 +1936,10 @@
+     desc: *const [u32; 10],
+     handle: u64,
+ ) {
+-    let view = View::Unordered(resource as usize, counter as usize, words(desc));
++    let desc = words(desc);
++    let view = View::Unordered(resource as usize, counter as usize, desc);
+     record(handle, view);
++    tell_seams!(handle, said_of_a_resource(resource, desc.as_ref(), true));
+ }
+ 
+ /// Device methods 0x230 and 0x238: shader resource and unordered access
+@@ -1898,9 +1955,11 @@
+         // `WINMAC_MIPS_ON_CARD`: the method called with a mip
+         // handle, by a view writer the front end does not replace (counted).
+         if crate::mips::is_handle(u64::from(desc[10]) | u64::from(desc[11]) << 32) {
+-            return crate::mips::view_of(&resource, &desc, handle, true);
++            crate::mips::view_of(&resource, &desc, handle, true);
++        } else {
++            record(handle, View::Placed(false, resource, desc));
+         }
+-        record(handle, View::Placed(false, resource, desc));
++        tell_seams!(handle, said_of_placed_memory(&resource, &desc, false));
+     }
+ }
+ 
+@@ -1920,6 +1979,7 @@
+ ) {
+     if let (Some(resource), Some(desc)) = (words(resource), words(desc)) {
+         record(handle, View::Placed(true, resource, desc));
++        tell_seams!(handle, said_of_placed_memory(&resource, &desc, true));
+     }
+ }
+ 
+@@ -1961,6 +2021,12 @@
+         #[cfg(windows)]
+         for i in 0..u64::from(count) {
+             mirror(dst + i * step);
++        }
++        const VIEWS: u32 = 0;
++        if kind == VIEWS
++            && let Some(told) = crate::seams_pass::records_told()
++        {
++            (told.copied)(src, dst, count);
+         }
+     }
+ }
+diff -ruN a99/crates/winmac-gpu/src/metal/bridge.rs b99/crates/winmac-gpu/src/metal/bridge.rs
+--- a99/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 14:21:32
++++ b99/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 14:27:32
+@@ -21,7 +21,7 @@
+ 
+ /// The library's version of the entries, structs and stream commands;
+ /// raised with any change (tools/macos/metal-bridge.sh has the same).
+-pub(crate) const ABI: u64 = 72;
++pub(crate) const ABI: u64 = 73;
+ 
+ /// The library's entries, by their index in `__wine_unix_call_funcs`.
+ #[derive(Clone, Copy, Debug)]
+@@ -66,6 +66,21 @@
+     SeamsCommitCounts = 35,
+     SeamsStreamedTextures = 36,
+     SeamsSampler = 37,
++    SeamsHeapTexture = 38,
++}
++
++/// Entry 38 (`seams_heap_texture`, ABI 73): one of the two textures of the seams layer's heap of views, made
++/// by that layer's native code. `what` 0: the texture of one texel of zeros; 1: a texture buffer of
++/// `texel_count` texels over the first bytes of `buffer`. `ok`: the entry answered; `status`: that code's word.
++#[repr(C)]
++#[derive(Default, Clone, Copy, Debug)]
++pub(crate) struct SeamsHeapTextureArgs {
++    pub(crate) what: u64,
++    pub(crate) buffer: u64,
++    pub(crate) texel_count: u64,
++    pub(crate) ok: u64,
++    pub(crate) status: u64,
++    pub(crate) resource_id: u64,
+ }
+ 
+ /// Entry 37 (`seams_sampler`, ABI 69): a sampler of the seams layer, made by that layer's native code from
+diff -ruN a99/crates/winmac-gpu/src/metal/mod.rs b99/crates/winmac-gpu/src/metal/mod.rs
+--- a99/crates/winmac-gpu/src/metal/mod.rs	2026-12-24 14:21:32
++++ b99/crates/winmac-gpu/src/metal/mod.rs	2026-12-24 14:27:32
+@@ -899,6 +899,17 @@
+         (a.ok != 0).then_some(if a.status == 0 { Ok(a.resource_id) } else { Err(a.status) })
+     }
+ 
++    /// Entry 38: a texture of the seams layer's heap of views, of one texel of zeros, or with `over` a texture
++    /// buffer of that many texels over the first bytes of a buffer; its resource id, or that layer's word for
++    /// why none was made. Nothing where the entry did not answer.
++    pub(crate) fn seams_heap_texture(&self, over: Option<(Handle, u64)>) -> Option<Result<u64, u64>> {
++        let (buffer, texel_count) = over.unwrap_or_default();
++        let mut a = bridge::SeamsHeapTextureArgs { what: u64::from(over.is_some()), buffer, texel_count, ..Default::default() };
++        // SAFETY: the entry's struct.
++        unsafe { self.bridge.call(Call::SeamsHeapTexture, &mut a) };
++        (a.ok != 0).then_some(if a.status == 0 { Ok(a.resource_id) } else { Err(a.status) })
++    }
++
+     /// What the library's texture `texture` is, asked of the object itself. Changes nothing.
+     pub(crate) fn texture_described(&self, texture: Handle) -> Option<bridge::TextureDescribedArgs> {
+         let mut described = bridge::TextureDescribedArgs { texture, ..Default::default() };
+diff -ruN a99/crates/winmac-gpu/src/object.rs b99/crates/winmac-gpu/src/object.rs
+--- a99/crates/winmac-gpu/src/object.rs	2026-12-24 14:21:32
++++ b99/crates/winmac-gpu/src/object.rs	2026-12-24 14:27:32
+@@ -388,6 +388,21 @@
+     String::new()
+ }
+ 
++/// For the seams layer's count of who has records made (`crate::seams_pass::RecordsTold`), and gone with it:
++/// the return address of whoever called our caller; 0 where the stack does not say.
++#[inline(never)]
++pub(crate) fn caller_address() -> u64 {
++    #[cfg(windows)]
++    {
++        let mut frame = std::ptr::null_mut();
++        // SAFETY: room for one frame; skips this function and its caller.
++        if unsafe { windows_sys::Win32::System::Diagnostics::Debug::RtlCaptureStackBackTrace(2, 1, &mut frame, std::ptr::null_mut()) } == 1 {
++            return frame as u64;
++        }
++    }
++    0
++}
++
+ /// Accepts and ignores (debug-only settings).
+ pub(crate) extern "system" fn ignore() -> HRESULT {
+     S_OK
+diff -ruN a99/crates/winmac-gpu/src/seams_pass.rs b99/crates/winmac-gpu/src/seams_pass.rs
+--- a99/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 14:21:32
++++ b99/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 14:27:32
+@@ -542,6 +542,75 @@
+     crate::descriptor::metal::fixed_sampler_for_seams(words, compares)
+ }
+ 
++/// What the title said when it had a record of a heap of views made: its own words, and nothing this host
++/// made of them. For the seams layer's heap of views (`seams::live::host::RecordsToldToTheLayer`).
++#[derive(Clone, Copy, Debug)]
++pub enum RecordSaid {
++    Constants { address: u64, byte_count: u32 },
++    /// Elements of memory the title placed itself.
++    BufferOfMemory { address: u64, memory_byte_count: u64, first: u64, count: u32, structure_byte_count: u32, raw: bool, format: u32, written: bool },
++    BufferOfAResource { written: bool },
++    Texture { written: bool },
++    NothingOfABuffer,
++    NothingOfATexture,
++    SomethingElse,
++}
++
++/// Who hears of the records of the heaps of views, from the seams layer.
++#[derive(Clone, Copy, Debug)]
++pub struct RecordsTold {
++    /// The record at this address was made, with what the title said and where its call came from (0: not asked).
++    pub made: fn(u64, &RecordSaid, u64),
++    /// That many records were copied, from the first address to the second.
++    pub copied: fn(u64, u64, u32),
++    pub with_the_callers: bool,
++}
++
++static RECORDS_TOLD: OnceLock<RecordsTold> = OnceLock::new();
++
++/// From now on every call of the title that makes a record of a heap of views, and the two that copy such
++/// records, is passed on to `told` after this host has done its own for it. Goes when the seams layer answers
++/// the title's own functions that make views.
++pub fn tell_of_records(told: RecordsTold) {
++    let _ = RECORDS_TOLD.set(told);
++}
++
++pub(crate) fn records_told() -> Option<&'static RecordsTold> {
++    RECORDS_TOLD.get()
++}
++
++/// Zeroed shared memory as [`entries_memory_for_the_layer`], with the buffer's handle as well: for the seams
++/// layer's heap of views, whose lists copy into it and whose texture buffer over zeros is made over one.
++#[cfg(windows)]
++pub fn heap_memory_for_the_layer(byte_count: usize) -> Option<(usize, u64, u64)> {
++    let buffer = crate::metal::made()?.new_buffer(byte_count.max(1))?;
++    Some((buffer.cpu, buffer.gpu, buffer.handle))
++}
++
++/// A texture of the seams layer's heap of views, made by that layer's native code (bridge entry 38) and kept
++/// for the life of the process: of one texel of zeros, or with `over` a texture buffer of that many texels
++/// over the first bytes of a buffer of [`heap_memory_for_the_layer`]. Goes with this host's device.
++#[cfg(windows)]
++pub fn heap_texture_of_the_layer(over: Option<(u64, u64)>) -> Option<Result<u64, u64>> {
++    crate::metal::made()?.seams_heap_texture(over)
++}
++
++/// What the translated programs do with the heap of views, one answer for the whole translation: the count
++/// below which a program clamps an index, and the two slots it reads where a stride word says "no buffer
++/// here", for reading and for writing. Nothing before the device is up. Stays with the shader translation.
++#[cfg(windows)]
++pub fn programs_read_views() -> Option<(u32, u32, u32)> {
++    use winmac_shader::emit::{HEAP_VIEWS, NULL_BUFFER_VIEW};
++    crate::metal::made().map(|_| (HEAP_VIEWS, NULL_BUFFER_VIEW, NULL_BUFFER_VIEW - 1))
++}
++
++/// For a check of the seams layer, and gone with it: what this host's only heap of views holds at a slot it
++/// has made an entry for: the entry's address, its byte count, and the stride word.
++#[cfg(windows)]
++pub fn entry_of_the_heap_of_views_at(slot: u32) -> Option<(u64, u64, u32)> {
++    crate::descriptor::only_shader_heap(false)?.metal_made()?.entry_for_seams(slot)
++}
++
+ /// What the device says of tiles at pages of `page_kibibyte_count`, for the streamed textures of the seams
+ /// layer: whether it gives pages of a heap to a texture, and the bytes of a tile. Nothing before the device
+ /// is up. This and the five words below only pass on to that layer's native code (bridge entry 36) and to
+diff -ruN a99/tools/macos/metal-bridge.sh b99/tools/macos/metal-bridge.sh
+--- a99/tools/macos/metal-bridge.sh	2026-12-24 14:21:32
++++ b99/tools/macos/metal-bridge.sh	2026-12-24 14:27:32
+@@ -91,7 +91,7 @@
+ seams_native="$(cd "$(dirname "$0")/../../.." && pwd)/gta6-ports/binja/seams/metal4/native"
+ seams_flags=
+ if [ -f "$seams_native/metal4_pass_encoder.m" ]; then
+-    seams_flags="-mmacosx-version-min=$(sw_vers -productVersion | cut -d. -f1).0 -DWINMAC_SEAMS=1 -I$seams_native $seams_native/metal4_encoder.m $seams_native/metal4_texture_copies.m $seams_native/metal4_buffer_copies.m $seams_native/metal4_copy_compare.m $seams_native/metal4_pass_encoder.m $seams_native/metal4_pass_steps.m $seams_native/metal4_sample_counts.m $seams_native/metal4_pass_targets.m $seams_native/metal4_pass_compare.m $seams_native/metal4_present.m $seams_native/metal4_target_textures.m $seams_native/metal4_upscale.m $seams_native/metal4_commit_buffers.m $seams_native/metal4_streamed_textures.m $seams_native/metal4_tile_heaps.m $seams_native/metal4_samplers.m"
++    seams_flags="-mmacosx-version-min=$(sw_vers -productVersion | cut -d. -f1).0 -DWINMAC_SEAMS=1 -I$seams_native $seams_native/metal4_encoder.m $seams_native/metal4_texture_copies.m $seams_native/metal4_buffer_copies.m $seams_native/metal4_copy_compare.m $seams_native/metal4_pass_encoder.m $seams_native/metal4_pass_steps.m $seams_native/metal4_sample_counts.m $seams_native/metal4_pass_targets.m $seams_native/metal4_pass_compare.m $seams_native/metal4_present.m $seams_native/metal4_target_textures.m $seams_native/metal4_upscale.m $seams_native/metal4_commit_buffers.m $seams_native/metal4_streamed_textures.m $seams_native/metal4_tile_heaps.m $seams_native/metal4_samplers.m $seams_native/metal4_heap_textures.m"
+ fi
+ 
+ # The launcher needs the same family before the title chooses its output size.
+@@ -188,7 +188,7 @@
+ typedef uint64_t u64;
+ 
+ // Raised whenever an entry, an argument struct or a stream command changes.
+-#define ABI 72
++#define ABI 73
+ 
+ static id<MTLDevice> device;
+ static id<MTLCommandQueue> queue;
+@@ -9400,6 +9400,41 @@
+     return 0;
+ }
+ 
++// 38 (WINMAC_SEAMS, ABI 73): one of the two textures the seams layer's heap of views holds where the title
++// names nothing a program could read, made by that layer's own native code (metal4_heap_textures.h) and kept
++// for the life of the process. what 0: the texture of one texel of zeros. what 1: a texture buffer of
++// texel_count texels over the first bytes of the buffer `buffer`. status: that code's SeamsHeapTextureStatus.
++struct seams_heap_texture_args { u64 what, buffer, texel_count, ok, status, resource_id; };
++#if WINMAC_SEAMS
++#import "metal4_heap_textures.h"
++#endif
++static NTSTATUS seams_heap_texture(void *p)
++{
++    struct seams_heap_texture_args *a = p;
++    a->ok = 0;
++#if WINMAC_SEAMS
++    @autoreleasepool {
++        if (!device) return 0;
++        SeamsHeapTextureStatus status;
++        id<MTLTexture> t = nil;
++        if (a->what == 0) {
++            t = seamsMakeTextureOfNothing(device, &status);
++            if (t) make_resident(t);
++        } else {
++            id<MTLBuffer> b = OBJ(a->buffer);
++            if (!b) return 0;
++            t = seamsMakeTextureBufferOver(b, 0, a->texel_count, &status);
++        }
++        a->status = status;
++        a->ok = 1;
++        if (!t) return 0;
++        a->resource_id = t.gpuResourceID._impl;
++        hand_out(t);
++    }
++#endif
++    return 0;
++}
++
+ struct texture_described_args { u64 texture, ok, format, type, levels, slices, samples, is_view, parent_level, parent_slice, swizzle, usage, storage; };
+ static NTSTATUS texture_described(void *p)
+ {
+@@ -9822,6 +9857,7 @@
+     seams_commit_counts,
+     seams_streamed_textures,
+     seams_sampler,
++    seams_heap_texture,
+ };
+ OBJC
+ /usr/bin/clang -include "$out/winmac-family.h" -arch "$clang_arch" "$@" -O2 -g -fobjc-arc -fvisibility=hidden \

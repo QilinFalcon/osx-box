@@ -1,0 +1,22 @@
+[package]
+name = "graphics-layer"
+version = "0.1.0"
+edition = "2024"
+description = "Takes over rage::sga at seams it finds itself; nothing about the game image is written down here."
+
+[dependencies]
+# Metal's values (stage sets) and the back end; it knows nothing of this crate.
+graphics-layer-metal = { path = "metal" }
+rangemap = "1.10"
+iced-x86 = { version = "=1.22.0", default-features = false, features = ["std", "decoder", "instr_info"] }
+# The hands that untile streamed textures.
+rayon = "1.12"
+
+[features]
+# Passes on the back end's feature of the same name, for the tests here that run short,
+# bounded work on the GPU through its test host (macOS only).
+gpu-tests = ["graphics-layer-metal/gpu-tests"]
+
+[[bin]]
+name = "graphics-layer"
+path = "src/bin/graphics-layer/main.rs"

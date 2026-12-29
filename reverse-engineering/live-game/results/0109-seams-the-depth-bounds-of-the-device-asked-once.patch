@@ -1,0 +1,39 @@
+diff -ruN -x bench-logs a107/tools/macos/metal-bridge.sh b107/tools/macos/metal-bridge.sh
+--- a107/tools/macos/metal-bridge.sh	2026-12-24 15:03:17
++++ b107/tools/macos/metal-bridge.sh	2026-12-24 15:03:32
+@@ -6307,6 +6307,14 @@
+     dispatch_once(&once, ^{ upscaler = [[SeamsUpscaler alloc] initWithDevice:device]; });
+     return upscaler;
+ }
++// Whether the device has the depth bounds test, as the seams layer asks it: a fact of the device, asked once.
++static bool seams_gpu_tests_depth_bounds(void)
++{
++    static bool tests;
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{ tests = seams_metal4_gpu_has_depth_bounds_test(device); });
++    return tests;
++}
+ // The counts of samples a pass list of the seams layer may count into (that layer's metal4_sample_counts.h),
+ // made at the first asking, with the device up; nil if the device gives no buffer, and a list that counts is
+ // then refused.
+@@ -6334,7 +6342,7 @@
+             | 1ull << (K_SEAMS_COMPARE_KEEP_COPY_TARGET - K_SEAMS_LIST) | 1ull << (K_SEAMS_COMPARE_COPY - K_SEAMS_LIST)
+             | (seams_upscaler() ? 1ull << (K_SEAMS_UPSCALE - K_SEAMS_LIST) : 0)
+             | (seams_pass_steps() ? SEAMS_PASS_LISTS_RUN_STEPS | SEAMS_LISTS_OF_DISPATCHES_BOUND_RECORDS : 0)
+-            | (seams_metal4_gpu_has_depth_bounds_test(device) ? SEAMS_GPU_TESTS_DEPTH_BOUNDS : 0);
++            | (seams_gpu_tests_depth_bounds() ? SEAMS_GPU_TESTS_DEPTH_BOUNDS : 0);
+     }
+ #endif
+     return 0;
+diff -ruN -x bench-logs a107/tools/metal/bridge/mtl4-cmd-submit.h b107/tools/metal/bridge/mtl4-cmd-submit.h
+--- a107/tools/metal/bridge/mtl4-cmd-submit.h	2026-12-24 15:03:17
++++ b107/tools/metal/bridge/mtl4-cmd-submit.h	2026-12-24 15:03:32
+@@ -496,7 +496,7 @@
+     return (SeamsPassHost){
+         books, seams_texture_of_handle, seams_render_pipeline_of_handle, seams_depth_stencil_state_of_handle,
+         device, 31, { 0, 0, 0, 0 }, seams_pass_opened, seams_pass_ends,
+-        seams_metal4_gpu_has_depth_bounds_test(device),
++        seams_gpu_tests_depth_bounds(),
+         seams_pass_steps(),
+         seams_sample_counts(),
+     };

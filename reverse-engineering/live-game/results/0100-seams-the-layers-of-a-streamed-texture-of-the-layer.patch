@@ -1,0 +1,60 @@
+diff -ruN a98/crates/winmac-gpu/src/metal/bridge.rs b98/crates/winmac-gpu/src/metal/bridge.rs
+--- a98/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 13:47:28
++++ b98/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 13:57:29
+@@ -21,7 +21,7 @@
+ 
+ /// The library's version of the entries, structs and stream commands;
+ /// raised with any change (tools/macos/metal-bridge.sh has the same).
+-pub(crate) const ABI: u64 = 71;
++pub(crate) const ABI: u64 = 72;
+ 
+ /// The library's entries, by their index in `__wine_unix_call_funcs`.
+ #[derive(Clone, Copy, Debug)]
+diff -ruN a98/crates/winmac-gpu/src/seams_pass.rs b98/crates/winmac-gpu/src/seams_pass.rs
+--- a98/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 13:47:28
++++ b98/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 13:57:29
+@@ -547,9 +547,9 @@
+ /// A streamed texture of the layer's making: its handle, the first level in its tail (the count of levels
+ /// where it has none) and the tiles of each level.
+ #[cfg(windows)]
+-pub fn streamed_texture_of_the_layer(description: [u64; 4], page_kibibyte_count: u32) -> Option<(u64, u32, Vec<u32>)> {
+-    let [format, width, height, level_count] = description;
+-    let words = [format, width, height, level_count, u64::from(page_kibibyte_count), 0, 0];
++pub fn streamed_texture_of_the_layer(description: [u64; 5], page_kibibyte_count: u32) -> Option<(u64, u32, Vec<u32>)> {
++    let [format, width, height, level_count, layer_count] = description;
++    let words = [format, width, height, level_count, layer_count, u64::from(page_kibibyte_count), 0];
+     let answers = crate::metal::made()?.seams_streamed_textures(1, words)?;
+     let tile_counts = answers[2..].iter().take(level_count as usize).map(|count| *count as u32).collect();
+     Some((answers[0], answers[1] as u32, tile_counts))
+diff -ruN a98/tools/macos/metal-bridge.sh b98/tools/macos/metal-bridge.sh
+--- a98/tools/macos/metal-bridge.sh	2026-12-24 13:47:28
++++ b98/tools/macos/metal-bridge.sh	2026-12-24 13:57:29
+@@ -188,7 +188,7 @@
+ typedef uint64_t u64;
+ 
+ // Raised whenever an entry, an argument struct or a stream command changes.
+-#define ABI 71
++#define ABI 72
+ 
+ static id<MTLDevice> device;
+ static id<MTLCommandQueue> queue;
+@@ -9305,8 +9305,8 @@
+ // library takes what is made among its objects as it takes one of its own (resident, handed out; released by
+ // call 3) and keeps nothing of it. `what`:
+ // 0: what the device says of tiles. words: page KiB. answers: gives pages of a heap, the bytes of a tile.
+-// 1: a texture. words: the four of its description, page KiB. answers: handle, the first level in the tail
+-//    (the count of levels where there is none), then the tiles of each level.
++// 1: a texture. words: the five of its description (ABI 72: its layers the fifth), page KiB. answers: handle,
++//    the first level in the tail (the count of levels where there is none), then the tiles of each level.
+ // 2: a heap. words: tiles, page KiB. answers: handle.
+ // 3: one change of the pages of a texture, between two commits. words: texture, heap or 0, page KiB, the
+ //    address and the count of pairs of u32 (level, first tile), the address and the count of u32 levels that
+@@ -9332,7 +9332,7 @@
+             a->answers[1] = measures.tileByteCount;
+         } else if (a->what == 1) {
+             SeamsStreamedTextureMadeAs made_as;
+-            id<MTLTexture> t = seamsMakeStreamedTexture(device, w, (uint32_t)w[4], &made_as);
++            id<MTLTexture> t = seamsMakeStreamedTexture(device, w, (uint32_t)w[SEAMS_STREAMED_TEXTURE_WORD_COUNT], &made_as);
+             if (!t || t.mipmapLevelCount > SEAMS_STREAMED_MOST_LEVELS) return 0;
+             make_resident(t);
+             a->answers[0] = hand_out(t);

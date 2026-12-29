@@ -1,0 +1,16 @@
+seams: the layer's present without its check; the picture's place is the layer's
+
+The layer's list for the picture was held against this library's own draw of it
+by bytes (seams156: 620 frames, all equal). The check goes: no draw off screen
+beside this library's, no comparison at the end of the command buffer, no word
+of the layer for the frame.
+
+Where the picture lies in the drawable the layer's encoder now decides when it
+encodes the list, from the two textures. So this library no longer says after a
+frame what it was shown with, the layer's list is no longer made for a frame
+with given numbers, and a list is used for whatever frame it is given for: the
+first frame and the frame after a change of size are the layer's too.
+
+present_args loses list_tag, list_made_for, shown_known and shown; the values
+of list_draws are 1 (into the drawable) and 2 (a whole frame); the layer's
+result words go from 33 to 20: ABI 66. Needs seams with both changes.

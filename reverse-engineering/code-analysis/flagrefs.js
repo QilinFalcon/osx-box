@@ -1,0 +1,6 @@
+// flagrefs.js <address of a global>: every instruction that reads or writes it by distance from itself, with its function and label
+const fs=require('fs'),b=fs.readFileSync(__dirname+'/../game_scarlett_master.original.exe'),S=0x140001000,O=0x400,N=0x145f41000-S,T=parseInt(process.argv[2],16);
+const lab={};for(const l of fs.readFileSync(__dirname+'/../tables/function-names.tsv','utf8').split('\n')){const p=l.split('\t');lab[p[0].replace(/^0x/,'')]=p.slice(1).join(' ')}for(const l of fs.readFileSync(__dirname+'/../tables/engine-labels.tsv','utf8').split('\n')){const p=l.split('\t');(lab[p[0]]??='');lab[p[0]]+=' '+(p[1]||'')}
+const pe=b.readUInt32LE(0x3c),n=b.readUInt16LE(pe+6),sz=b.readUInt16LE(pe+20);let pd=null;for(let i=0;i<n;i++){const h=pe+24+sz+40*i;if(b.toString('latin1',h,h+6)=='.pdata')pd=[b.readUInt32LE(h+20),b.readUInt32LE(h+8)]}const F=[];for(let i=0;i<pd[1];i+=12)F.push([b.readUInt32LE(pd[0]+i),b.readUInt32LE(pd[0]+i+4)]);
+const fn=a=>{a-=0x140000000;let l=0,h=F.length-1;while(l<h){const m=(l+h+1)>>1;F[m][0]<=a?l=m:h=m-1}return F[l][0]<=a&&a<F[l][1]?(F[l][0]+0x140000000).toString(16):'?'};
+for(let i=O;i<O+N-4;i++){const at=S+i-O,d=b.readInt32LE(i);for(const k of [0,1,2,4])if(at+4+k+d===T){const m=b[i-1];if((m&0xc7)!==5)continue;const f=fn(at);console.log((at-3).toString(16),f,'bytes',b.toString('hex',i-4,i+4+k),lab[f]??'')}}

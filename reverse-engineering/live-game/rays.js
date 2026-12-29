@@ -1,0 +1,3 @@
+// rays.js <frame>: call chain (functions) of every ray structure build, copy and rehydrate, and the pass of the commands next to it in the same list.
+const f=process.argv[2];const{L,C,byFn,names,h}=require('./chains.js');const pass=l=>{const m=l.match(/ @(\d+)$/);const k=(C[m&&m[1]]||[]).find(a=>byFn.has(a));return k===undefined?'?':byFn.get(k)};
+L.forEach((l,i)=>{if(!/^(build|rehydrate|copy)_rays/.test(l))return;const c=C[l.match(/ @(\d+)$/)[1]]||[];let a='?',b='?';for(let k=i-1;k>0&&!L[k].startsWith('== list')&&a==='?';k--)a=pass(L[k]);for(let k=i+1;k<L.length&&!L[k].startsWith('== list')&&b==='?';k++)b=pass(L[k]);console.log(l,'| before pass',a,'after',b);console.log('   ',[...new Set(c)].map(x=>h(x)+(names.has(x)?':'+names.get(x):'')).join(' < '))});

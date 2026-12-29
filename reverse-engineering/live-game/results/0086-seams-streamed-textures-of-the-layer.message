@@ -1,0 +1,19 @@
+Seams: the device and the queue for the layer's streamed textures (ABI 68)
+
+Asked by the seams layer with its switch streamed_textures_of_the_layer; without it
+nothing changes here. One bridge entry (36) passes four questions on to that layer's
+own native code (metal4_streamed_textures.m, metal4_tile_heaps.m, built into the
+library with the rest of it): what the device says of tiles, a texture, a heap of
+tiles, and one change of a texture's pages. The library takes what is made among its
+objects (resident, handed out) and keeps nothing of it; the change of pages is given to
+the queue under the lock of the commits, so it stands between two of them. Staging is a
+shared buffer of this host's as it makes them already; a texture, a heap or a staging
+is released as any object of this host is, once no list names it.
+
+The lists that fill such textures are the layer's (0080: a list of its own); their
+copies name the textures and stagings by the handles given here.
+
+Temporary: the entry and the six words in seams_pass.rs go when the layer has its own
+device and queue.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

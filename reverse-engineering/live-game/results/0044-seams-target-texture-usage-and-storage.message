@@ -1,0 +1,20 @@
+seams: usage and storage of the texture this host attaches for a colour target (ABI 51)
+
+For the sga layer's check of the textures it would make for colour targets
+(`seams/src/live/comparing_target_textures.rs`). A check's word only: nothing here is used
+to draw, and asking changes nothing.
+
+- Bridge, ABI 50 -> 51: entry 31 `texture_described` also reads `usage` and `storageMode`
+  from the object (two words at the end of its struct).
+- `seams_pass::ColourTargetDescribed` carries them as `usage` and `storage_mode`.
+- `apps/winmac/src/seams_pass_host.rs` hands them to the layer in
+  `ColourTargetViewOfTheHost`.
+
+Needs the seams commit that adds `usage` and `storage_mode` to
+`ColourTargetViewOfTheHost`; apply both together.
+
+Made against the winmac-recorder tree as it stood on 24 Dec with bridge ABI 50
+(`diff -ruN a40 b40`, apply with `patch -p1`). The number 0044 is the next free one I saw;
+0040 and 0042 were not in the folder and are left to whoever holds them. Checked: `cargo
+check -p winmac-gpu -p winmac --target arm64ec-pc-windows-msvc` passes against that seams
+commit; `tools/macos/metal-bridge.sh` compiles the library for arm64. Nothing run, no GPU.

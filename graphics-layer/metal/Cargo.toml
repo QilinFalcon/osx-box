@@ -1,0 +1,12 @@
+[package]
+name = "graphics-layer-metal"
+version = "0.1.0"
+edition = "2024"
+description = "The Metal 4 back end of the seams layer: recorded lists, argument buffers, and the native encoder."
+
+[features]
+# Builds the native encoder with a small test host (macOS only) for the tests that run short,
+# bounded work on the GPU. Without it nothing native is built and no test touches the GPU.
+gpu-tests = []
+
+# A crate of its own on purpose: it must not be able to see the game image, discovery or sga.

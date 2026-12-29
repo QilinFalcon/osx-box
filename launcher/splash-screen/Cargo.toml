@@ -1,0 +1,10 @@
+[package]
+name = "splash-screen"
+version = "0.1.0"
+edition = "2024"
+description = "The game's splash with a bar below it, for the launcher's window and the game's."
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSBox", "NSCell", "NSColor", "NSControl", "NSFont", "NSFontDescriptor", "NSGraphics", "NSImage", "NSImageCell", "NSImageView", "NSProgressIndicator", "NSResponder", "NSText", "NSTextField", "NSView"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSGeometry", "NSString"] }

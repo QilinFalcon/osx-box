@@ -1,0 +1,32 @@
+seams: whether a program writes is read from the title's own code
+
+Against winmac-recorder 7a3412f; needs binja main with seams-record-after-writes (the count's
+field in PassCountsOfTheHost; without it apps/winmac does not build, and binja with the field
+does not build WinMac without this). Apply with `patch -p1`. winmac-shader is not touched: its
+SOURCE_HASH and every cache stay.
+
+- pipeline::stores_to_memory beside reads_formats: whether an instruction of console code
+  writes memory of the title, by the decoder's classes and names. Mubuf, Mtbuf, Flat, Global,
+  Smem: all but what the decoder names a load (stores, atomics, and the cache instructions with
+  them). Mimg: all but loads, samples, gathers, image_get_ and image_bvh. Ds on the global data
+  share, but ds_read. Not memory of the title: Exp, Scratch and s_scratch_, the local data
+  share, the classes on registers. Code that does not decode and an instruction without a name
+  count as writing. The match names every class of the decoder.
+- Translated::title_code_stores, found in with_resources over every console program of the
+  container (the container's bytes are given up after the translation, so not later). True also
+  for a container without console code and for a replaced program.
+- MetalPipeline::programs_write keeps the two answers for the layer, found at its first ask
+  (list/metal/seams_pass.rs, programs_write). A program without a translation writes.
+- The old answer (memory_writes, heap_writes, root_uavs, a Uav in used) is no longer asked: all
+  four are also set for a program that only loads (the mark of a missed page; a load through a
+  view the title declared for writing). A pipeline that wrote by the old answer and does not by
+  the new one is counted once: Counts::pipelines_declared_writing_whose_code_does_not, passed
+  on in apps/winmac/src/seams_pass_host.rs.
+- pipeline/metal.rs keeps the old expression for the wire overlay and the quiet queue.
+
+Checked in a scratch copy with binja's branch: cargo check for arm64ec-pc-windows-msvc of
+winmac-gpu (also --tests) and of winmac, no new warning. The new unit test was compiled, not
+run (winmac-gpu's tests do not build for the Mac: resource.rs, is_resource); the function was
+run on the Mac in a scratch crate against the decoder (buffer store and load, image store and
+load, ds_write without and with gds, ds_read with gds, an end alone, code that does not
+decode). Not run in the game.

@@ -1,0 +1,7 @@
+// passus.js <tag> [regex]: microseconds a render pass, by the first pipeline of the pass (a ceiling for what opening, loading and storing cost).
+const fs = require('fs'); const [tag, re = 'Deferred|OctaS|Cable|CascadeShadows'] = process.argv.slice(2);
+const log = fs.readFileSync(`${process.env.HOME}/Downloads/winmac-recorder/bench-logs/${tag}.log`, 'latin1').replace(/\x1b\[[0-9;]*m/g, ''); const name = {}, prog = {}, t = {};
+for (const m of log.matchAll(/program first seen stage="?\w+"? hash="?(\w+)"? program=(\S+)/g)) name[m[1]] = m[2].replace(/_[0-9a-f]{8}$/, '');
+for (const m of log.matchAll(/render pipeline made handle=(0x[0-9a-f]+) shaders=\[([^\]]*)\]/g)) prog[m[1]] = [...m[2].matchAll(/[0-9a-f]{16}/g)].map(x => name[x[0]] || x[0]).join('+');
+for (const m of log.matchAll(/render from pipeline (0x[0-9a-f]+): ([\d.]+) ms in (\d+) passes, (\d+) draws/g)) { const p = prog[m[1]] || '?'; if (!new RegExp(re).test(p)) continue; const r = t[p] ??= { ms: 0, passes: 0, draws: 0, min: 1e9 }; r.ms += +m[2]; r.passes += +m[3]; r.draws += +m[4]; if (+m[3] > 20) r.min = Math.min(r.min, m[2] * 1000 / m[3]); }
+for (const [p, r] of Object.entries(t).sort((a, b) => b[1].ms - a[1].ms).slice(0, 24)) console.log(`${(r.ms * 1000 / r.passes).toFixed(0).padStart(5)} us a pass (lowest 5 s: ${r.min === 1e9 ? '-' : r.min.toFixed(0)}), ${r.passes} passes, ${(r.draws / r.passes).toFixed(0)} draws a pass  ${p}`);

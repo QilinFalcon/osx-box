@@ -1,0 +1,294 @@
+diff -ruN a107/apps/winmac/src/run.rs b107/apps/winmac/src/run.rs
+--- a107/apps/winmac/src/run.rs	2026-12-24 14:34:17
++++ b107/apps/winmac/src/run.rs	2026-12-24 15:18:35
+@@ -209,6 +209,7 @@
+                 lists_of_their_own: Some(&crate::seams_pass_host::PASS_HOST),
+                 sample_counts: Some(&crate::seams_pass_host::PASS_HOST),
+                 streamed_textures: Some(&crate::seams_pass_host::PASS_HOST),
++                streamed_texture_answers: Some(crate::seams_pass_host::STREAMED_TEXTURE_ANSWERS),
+                 samplers: Some(crate::seams_pass_host::SAMPLERS),
+                 views: Some(crate::seams_pass_host::VIEWS),
+             },
+diff -ruN a107/apps/winmac/src/seams_pass_host.rs b107/apps/winmac/src/seams_pass_host.rs
+--- a107/apps/winmac/src/seams_pass_host.rs	2026-12-24 15:09:40
++++ b107/apps/winmac/src/seams_pass_host.rs	2026-12-24 15:18:35
+@@ -351,6 +351,24 @@
+     }
+ }
+ 
++/// How the layer's streamed textures come to stand in this host's heaps of views.
++pub(crate) const STREAMED_TEXTURE_ANSWERS: seams::live::host::StreamedTextureAnswers = seams::live::host::StreamedTextureAnswers {
++    ask_the_layer: |answered| {
++        if STREAMED_TEXTURES_ANSWERED.set(answered).is_ok() {
++            host::ask_for_streamed_textures(host::StreamedTextureAnswers {
++                texture_of_the_record: |record| (STREAMED_TEXTURES_ANSWERED.get()?.texture_of_the_record)(record),
++                entry_of: |texture| {
++                    let entry = (STREAMED_TEXTURES_ANSWERED.get()?.entry_of)(texture)?;
++                    Some((entry.view_id.get(), entry.least_level_bits))
++                },
++            });
++        }
++    },
++    make_the_slots_anew: host::make_the_slots_of_a_streamed_texture_anew,
++};
++
++static STREAMED_TEXTURES_ANSWERED: std::sync::OnceLock<seams::live::host::StreamedTexturesAnswered> = std::sync::OnceLock::new();
++
+ /// What this host does for the layer's heap of views: the device, the one question to the translation, and
+ /// passing on the title's calls that make and copy records.
+ pub(crate) const VIEWS: seams::live::host::ViewsOfTheHost = seams::live::host::ViewsOfTheHost {
+diff -ruN a107/crates/winmac-gpu/src/descriptor/host.rs b107/crates/winmac-gpu/src/descriptor/host.rs
+--- a107/crates/winmac-gpu/src/descriptor/host.rs	2026-12-23 07:00:15
++++ b107/crates/winmac-gpu/src/descriptor/host.rs	2026-12-24 15:19:02
+@@ -2919,6 +2919,7 @@
+                 buffer_srv(address, len, srv_desc(words), at)
+             }
+         }
++        View::OfTheLayer(..) => None,
+     }
+ }
+ 
+diff -ruN a107/crates/winmac-gpu/src/descriptor/metal.rs b107/crates/winmac-gpu/src/descriptor/metal.rs
+--- a107/crates/winmac-gpu/src/descriptor/metal.rs	2026-12-24 14:59:39
++++ b107/crates/winmac-gpu/src/descriptor/metal.rs	2026-12-24 15:19:02
+@@ -1363,6 +1363,12 @@
+             let handle = u64::from(desc[10]) | u64::from(desc[11]) << 32;
+             crate::metal::mipcard::slot_made(handle, self as *const MetalHeap as usize, index, key, resource, desc);
+         }
++        // A view of a streamed texture of the seams layer's is noted before its entry is asked for, under the
++        // stripe's lock: a change of the entry that comes meanwhile finds the slot and writes it again when
++        // this is done (`make_anew_for_the_layer`).
++        if let Some(View::OfTheLayer(texture, _)) = view.as_deref() {
++            super::streamed_of_the_layer::a_slot_shows(*texture, self as *const MetalHeap as usize, index, key);
++        }
+         let kinds_at = make_kinds_on().then(std::time::Instant::now);
+         let entry = match view.as_deref() {
+             Some(v) => entry(v, self.sampler, &mut meta),
+@@ -1841,6 +1847,26 @@
+         remade
+     }
+ 
++    /// Makes the entry of slot `index` again from the seams layer's answer of now, if the slot still shows the
++    /// view of `key` and that is one of a texture of the layer's; whether it did. Written at once: the layer
++    /// calls when a list already on the queue may read the new entry.
++    fn make_anew_for_the_layer(&self, index: u32, key: u64) -> bool {
++        if index >= self.count {
++            return false;
++        }
++        let i = index as usize;
++        let _stripe = self.slot_locks[(i >> 8) & (SLOT_LOCKS - 1)].lock().unwrap_or_else(|e| e.into_inner());
++        if self.keys[i].load(Ordering::Acquire) != key {
++            return false;
++        }
++        let Some(view) = super::view_at(key as u32, (key >> 32) as u32).filter(|view| matches!(**view, View::OfTheLayer(..))) else {
++            return false;
++        };
++        let made = entry(&view, self.sampler, &mut SlotMeta::default());
++        self.set(index, made, false, None);
++        true
++    }
++
+     /// Makes slot `index`'s entry from the title's record at `handle`.
+     pub(crate) fn mirror(&self, index: u32, handle: u64) {
+         if index >= self.count {
+@@ -2281,6 +2307,21 @@
+     HAS_LATE.load(Ordering::Acquire)
+ }
+ 
++/// Makes the entries of `slots` (heap, index, key) again from the seams layer's answer of now
++/// (`streamed_of_the_layer`); the slots that show their view no longer.
++pub(super) fn make_anew_for_the_layer(slots: &[(usize, u32, u64)]) -> Vec<(usize, u32)> {
++    let heaps: HashMap<usize, Arc<MetalHeap>> = {
++        let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
++        slots.iter().filter_map(|&(heap, ..)| Some((heap, live.as_ref()?.get(&heap)?.upgrade()?))).collect()
++    };
++    let _building = crate::metal::memory::BUILDING.read().unwrap_or_else(|e| e.into_inner());
++    slots
++        .iter()
++        .filter(|&&(heap, index, key)| !heaps.get(&heap).is_some_and(|heap| heap.make_anew_for_the_layer(index, key)))
++        .map(|&(heap, index, _)| (heap, index))
++        .collect()
++}
++
+ /// `WINMAC_MIPS_ON_CARD`: batched remake of mip-handle slots across heaps.
+ /// Resolves live heaps once, groups slot updates by `(heap, stripe)` so
+ /// `BUILDING.read()` and each stripe lock are acquired once per batch/group,
+@@ -2668,6 +2709,12 @@
+                 }
+             }
+         }
++        // A streamed texture of the seams layer's: the layer's entry, and nothing of this host's (no texture, no
++        // upload; never kept, it changes under the view). A view over nothing while the layer shows none.
++        View::OfTheLayer(texture, dimension) => match super::streamed_of_the_layer::entry_of(*texture) {
++            Some((view, metadata)) => Entry { gpu: 0, view, metadata },
++            None => null_view(Some(&[0, *dimension, 0, 0, 0, 0, 0, 0, 0, 0]), false),
++        },
+         View::Sampler(words) if sampler => {
+             meta.cache_sampler = true;
+             sampler_entry(*words)
+@@ -2846,6 +2893,7 @@
+                 8
+             }
+         }
++        Some(View::OfTheLayer(..)) => 9,
+     };
+     MAKE_N[k].fetch_add(1, Ordering::Relaxed);
+     MAKE_NS[k].fetch_add(ns, Ordering::Relaxed);
+diff -ruN a107/crates/winmac-gpu/src/descriptor/streamed_of_the_layer.rs b107/crates/winmac-gpu/src/descriptor/streamed_of_the_layer.rs
+--- a107/crates/winmac-gpu/src/descriptor/streamed_of_the_layer.rs	1970-01-01 05:30:00
++++ b107/crates/winmac-gpu/src/descriptor/streamed_of_the_layer.rs	2026-12-24 15:18:35
+@@ -0,0 +1,80 @@
++//! The streamed textures of the seams layer in this host's heaps of views
++//! (`seams::live::streamed_textures_answered`): the title draws with the layer's textures, and this host
++//! makes nothing for them.
++//!
++//! Where the title has a record made for a view of a texture in memory of its own, the layer is asked whose
++//! the record is. For one of the layer's the record names [`View::OfTheLayer`] in place of the memory, so no
++//! texture, upload or untiling of this host's is ever reached for it. The entry of a slot that shows such a
++//! record is the layer's answer at that moment; each slot is noted, and when the layer says its entry has
++//! changed every noted slot is written again before the call returns.
++//!
++//! Goes when the layer's own heap of views is what programs read.
++use super::View;
++use std::collections::HashMap;
++use std::sync::{Mutex, OnceLock};
++
++/// What the layer answers.
++#[derive(Clone, Copy)]
++pub struct Answers {
++    /// The layer's number of the texture whose view has its record at this address.
++    pub texture_of_the_record: fn(u64) -> Option<u64>,
++    /// The id of the view a slot showing the layer's texture holds now (never 0) and the bits of its least
++    /// level.
++    pub entry_of: fn(u64) -> Option<(u64, u64)>,
++}
++
++static ANSWERS: OnceLock<Answers> = OnceLock::new();
++
++/// From now on the layer is asked.
++pub fn ask(answers: Answers) {
++    let _ = ANSWERS.set(answers);
++}
++
++/// The view to record at `handle` in place of one of the memory, where the texture is the layer's.
++pub(super) fn view_of_the_record(handle: u64, resource: &[u32; 14], desc: &[u32; 16]) -> Option<View> {
++    const BUFFER: u32 = 1;
++    if resource[0] == BUFFER {
++        return None;
++    }
++    let texture = (ANSWERS.get()?.texture_of_the_record)(handle)?;
++    Some(View::OfTheLayer(texture, desc[1]))
++}
++
++pub(super) fn entry_of(texture: u64) -> Option<(u64, u64)> {
++    (ANSWERS.get()?.entry_of)(texture)
++}
++
++/// The slots (heap, index) that show each texture of the layer's, with the key of the view they show.
++static SLOTS: Mutex<Option<HashMap<u64, HashMap<(usize, u32), u64>>>> = Mutex::new(None);
++
++pub(super) fn a_slot_shows(texture: u64, heap: usize, index: u32, key: u64) {
++    let mut slots = SLOTS.lock().unwrap_or_else(|e| e.into_inner());
++    slots.get_or_insert_with(HashMap::new).entry(texture).or_default().insert((heap, index), key);
++}
++
++/// Every slot that shows the layer's texture `texture` has its entry made again from the layer's answer of
++/// now, before this returns. Slots that show another view since are forgotten.
++pub fn make_the_slots_anew(texture: u64) {
++    let showing: Vec<(usize, u32, u64)> = {
++        let slots = SLOTS.lock().unwrap_or_else(|e| e.into_inner());
++        let Some(of_the_texture) = slots.as_ref().and_then(|slots| slots.get(&texture)) else { return };
++        of_the_texture.iter().map(|(&(heap, index), &key)| (heap, index, key)).collect()
++    };
++    #[cfg(windows)]
++    let showing_no_longer = super::metal::make_anew_for_the_layer(&showing);
++    #[cfg(not(windows))]
++    let showing_no_longer: Vec<(usize, u32)> = showing.iter().map(|&(heap, index, _)| (heap, index)).collect();
++    let mut slots = SLOTS.lock().unwrap_or_else(|e| e.into_inner());
++    let Some(all) = slots.as_mut() else { return };
++    if let Some(of_the_texture) = all.get_mut(&texture) {
++        for (slot, key) in showing_no_longer.iter().filter_map(|slot| Some((slot, showing.iter().find(|s| (s.0, s.1) == *slot)?.2))) {
++            // Noted again with another key meanwhile: that noting stands.
++            if of_the_texture.get(slot) == Some(&key) {
++                of_the_texture.remove(slot);
++            }
++        }
++        if of_the_texture.is_empty() {
++            all.remove(&texture);
++        }
++    }
++}
+diff -ruN a107/crates/winmac-gpu/src/descriptor.rs b107/crates/winmac-gpu/src/descriptor.rs
+--- a107/crates/winmac-gpu/src/descriptor.rs	2026-12-24 15:09:40
++++ b107/crates/winmac-gpu/src/descriptor.rs	2026-12-24 15:19:02
+@@ -28,6 +28,8 @@
+ pub(crate) mod slots;
+ // mac: views named whole in their records (`WINMAC_VIEW_INLINE`).
+ mod inline;
++// The streamed textures of the seams layer in the heaps of views.
++pub(crate) mod streamed_of_the_layer;
+ 
+ const HEAP_IIDS: [Iid; 4] = [
+     guid(
+@@ -1248,6 +1250,9 @@
+     /// access, the resource description, then the view's (the plain one
+     /// followed by the memory address and console fields).
+     Placed(bool, [u32; 14], [u32; 16]),
++    /// A streamed texture of the seams layer's (`streamed_of_the_layer`): the layer's number of it, and the
++    /// dimension of the view as the title said it. This host makes nothing for it.
++    OfTheLayer(u64, u32),
+ }
+ 
+ /// Fixed-size slabs of 4,096 view entries so growth never reallocates or
+@@ -1801,7 +1806,7 @@
+                 let plain: [u32; 10] = desc[..10].try_into().ok()?;
+                 ([part(whole, resource[0] == 1, Some(&plain), *unordered), NONE], *unordered)
+             }
+-            View::Sampler(_) | View::ConsoleSampler(_) => ([NONE; 2], false),
++            View::Sampler(_) | View::ConsoleSampler(_) | View::OfTheLayer(..) => ([NONE; 2], false),
+         })
+     };
+     if inline::kind(generation) != 0 {
+@@ -1964,7 +1969,7 @@
+         if crate::mips::is_handle(u64::from(desc[10]) | u64::from(desc[11]) << 32) {
+             crate::mips::view_of(&resource, &desc, handle, true);
+         } else {
+-            record(handle, View::Placed(false, resource, desc));
++            record(handle, streamed_of_the_layer::view_of_the_record(handle, &resource, &desc).unwrap_or(View::Placed(false, resource, desc)));
+         }
+         tell_seams(handle, || said_of_placed_memory(&resource, &desc, false));
+     }
+diff -ruN a107/crates/winmac-gpu/src/draw/table_memo.rs b107/crates/winmac-gpu/src/draw/table_memo.rs
+--- a107/crates/winmac-gpu/src/draw/table_memo.rs	2026-12-23 07:00:15
++++ b107/crates/winmac-gpu/src/draw/table_memo.rs	2026-12-24 15:19:02
+@@ -200,6 +200,7 @@
+             Some(_) => None,
+             None => (!uav).then_some(buffers),
+         },
++        View::OfTheLayer(..) => None,
+     }
+ }
+ 
+diff -ruN a107/crates/winmac-gpu/src/native_metal.rs b107/crates/winmac-gpu/src/native_metal.rs
+--- a107/crates/winmac-gpu/src/native_metal.rs	2026-12-23 07:00:15
++++ b107/crates/winmac-gpu/src/native_metal.rs	2026-12-24 15:19:02
+@@ -1562,6 +1562,7 @@
+                     Err(_) => C::Other,
+                 }
+             }
++            View::OfTheLayer(..) => C::Texture,
+         }
+     }
+ 
+diff -ruN a107/crates/winmac-gpu/src/seams_pass.rs b107/crates/winmac-gpu/src/seams_pass.rs
+--- a107/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 15:09:40
++++ b107/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 15:18:35
+@@ -574,6 +574,8 @@
+     pub copied: fn(u64, u64, u32),
+ }
+ 
++pub use crate::descriptor::streamed_of_the_layer::{Answers as StreamedTextureAnswers, ask as ask_for_streamed_textures, make_the_slots_anew as make_the_slots_of_a_streamed_texture_anew};
++
+ static RECORDS_TOLD: OnceLock<RecordsTold> = OnceLock::new();
+ 
+ /// From now on every call of the title that makes a record of a heap of views, and the two that copy such

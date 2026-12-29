@@ -1,0 +1,5 @@
+// whoran.js <function addresses, comma separated> <frame file>...: commands per frame whose call chain passes through each function.
+const fs = require('fs'), { execFileSync } = require('child_process'); const W = process.argv[2].split(',').map(a => { const e = execFileSync('node', ['../code-analysis/fn.js', a]).toString().trim().split('\n').pop().split(' '); return [a, parseInt(e.at(-2), 16) - 0x140000000, parseInt(e.at(-1), 16) - 0x140000000, 0, new Set(), {}]; });
+for (const f of process.argv.slice(3)) { const L = fs.readFileSync(f, 'latin1').split('\n'), ch = {}; for (const l of L) if (l.startsWith('chain ')) { const p = l.split(' '); ch[p[1]] = p.slice(2).map(x => parseInt(x, 16)); }
+  for (const l of L) { const m = /^(\w+) .*@(\d+)$/.exec(l); if (!m || !ch[m[2]]) continue; for (const w of W) if (ch[m[2]].some(a => a >= w[1] && a < w[2])) { w[3]++; w[4].add(f); w[5][m[1]] = (w[5][m[1]] || 0) + 1; } } }
+for (const w of W) console.log(w[0], 'commands', w[3], 'in', w[4].size, 'captures', JSON.stringify(w[5]));

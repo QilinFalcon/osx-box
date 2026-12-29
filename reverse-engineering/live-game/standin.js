@@ -1,0 +1,3 @@
+// standin.js <tag> <unix from> <unix to>: median sga calls per frame from layer/standin.rs counts (frame = slot 37 of the graphics table, called once a frame).
+const fs=require('fs');const[tag,a,b]=process.argv.slice(2);const R=[];for(const l of fs.readFileSync(`data/${tag}.counts`,'utf8').split('\n')){const m=/^(\d+) (.*)/.exec(l);if(!m||+m[1]<+a||+m[1]>+b)continue;const o={};for(const x of m[2].split(' ')){const[k,v]=x.split('=');o[k]=+v}if(o.G37)R.push(o)}
+const K=new Set(R.flatMap(Object.keys)),med=v=>v.sort((x,y)=>x-y)[v.length>>1];const out=[...K].map(k=>[k,med(R.map(r=>(r[k]||0)/r.G37))]);console.log(R.length,'windows, frames per 5 s',med(R.map(r=>r.G37)));console.log(out.filter(([,v])=>v>=.5).map(([k,v])=>`${k} ${v.toFixed(v<10?1:0)}`).join('\n'));

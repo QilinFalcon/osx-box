@@ -1,0 +1,26 @@
+seams: what the programs of a pipeline write, textures and buffers apart, counted
+
+Against winmac-recorder 94326fd with 0022 applied; needs binja with
+seams-record-after-writes (the field PassCountsOfTheHost::pipelines_by_what_their_programs_write).
+Apply with `patch -p1`. winmac-shader is not touched. No behaviour changes: the layer gets the
+same two answers as since 0020.
+
+- pipeline.rs: stores_to_memory becomes written_by_code and says what is written
+  (WrittenByCode: images, by an Mimg instruction; buffers, by every other class that writes;
+  not_known for code that does not decode, an instruction without a name, a container without
+  console code, a replaced program). The classes are those of 0020. Translated::title_code_stores
+  becomes title_code_writes. The unit test tells a buffer store from an image store.
+- list/metal/seams_pass.rs, programs_write: the answers are WrittenByCode::anything of the two
+  groups of programs; each pipeline the layer asks for is counted once by what each group
+  writes (seams_pass::ProgramsWrite: nothing, images alone, buffers, not known).
+- seams_pass.rs: Counts::pipelines_by_what_their_programs_write, passed on in
+  apps/winmac/src/seams_pass_host.rs.
+
+Why: run seams61-stores showed that 0020 changed no pipeline's answer. Over the title's shader
+archive no mesh program writes and the writers are fragment programs, a third of them to
+textures alone; the report now says which of these the pipelines in a run are.
+
+Checked in a scratch copy with binja's branch: cargo check for arm64ec-pc-windows-msvc of
+winmac and of winmac-gpu --tests, no new warning. The unit test was compiled, not run
+(winmac-gpu's tests do not build for the Mac); its instruction words were decoded on the Mac
+in a scratch crate (image_store, image_load, buffer_store_dword). Not run in the title.

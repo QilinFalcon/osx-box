@@ -1,0 +1,103 @@
+diff -ruN a40/apps/winmac/src/seams_pass_host.rs b40/apps/winmac/src/seams_pass_host.rs
+--- a40/apps/winmac/src/seams_pass_host.rs	2026-12-24 07:43:53
++++ b40/apps/winmac/src/seams_pass_host.rs	2026-12-24 08:03:20
+@@ -290,6 +290,8 @@
+         level: described.level,
+         first_slice: described.first_slice,
+         slice_count: described.slice_count,
++        usage: described.usage,
++        storage_mode: described.storage_mode,
+     })
+ }
+ 
+diff -ruN a40/crates/winmac-gpu/src/list/metal/seams_pass.rs b40/crates/winmac-gpu/src/list/metal/seams_pass.rs
+--- a40/crates/winmac-gpu/src/list/metal/seams_pass.rs	2026-12-24 07:43:53
++++ b40/crates/winmac-gpu/src/list/metal/seams_pass.rs	2026-12-24 08:03:20
+@@ -327,6 +327,8 @@
+         level: u32::from(attached.level) + texture.parent_level as u32,
+         first_slice: u32::from(attached.slice) + texture.parent_slice as u32,
+         slice_count,
++        usage: texture.usage,
++        storage_mode: texture.storage,
+     })
+ }
+ 
+diff -ruN a40/crates/winmac-gpu/src/metal/bridge.rs b40/crates/winmac-gpu/src/metal/bridge.rs
+--- a40/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 07:42:15
++++ b40/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 08:03:20
+@@ -21,7 +21,7 @@
+ 
+ /// The library's version of the entries, structs and stream commands;
+ /// raised with any change (tools/macos/metal-bridge.sh has the same).
+-pub(crate) const ABI: u64 = 50;
++pub(crate) const ABI: u64 = 51;
+ 
+ /// The library's entries, by their index in `__wine_unix_call_funcs`.
+ #[derive(Clone, Copy, Debug)]
+@@ -293,7 +293,7 @@
+ }
+ 
+ /// Entry 31 (`texture_described`): what a texture of the library is, asked of the object: `MTLPixelFormat`,
+-/// `MTLTextureType`, levels, slices and samples; for a view of another texture, the level and slice of that
++/// `MTLTextureType`, levels, slices, samples, `MTLTextureUsage` and `MTLStorageMode`; for a view of another texture, the level and slice of that
+ /// texture it starts at and its swizzle (as [`ViewArgs::swizzle`]; 0: the format's own order).
+ #[repr(C)]
+ #[derive(Default, Clone, Copy, Debug)]
+@@ -309,6 +309,8 @@
+     pub(crate) parent_level: u64,
+     pub(crate) parent_slice: u64,
+     pub(crate) swizzle: u64,
++    pub(crate) usage: u64,
++    pub(crate) storage: u64,
+ }
+ 
+ #[repr(C)]
+diff -ruN a40/crates/winmac-gpu/src/seams_pass.rs b40/crates/winmac-gpu/src/seams_pass.rs
+--- a40/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 07:43:53
++++ b40/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 08:03:20
+@@ -268,6 +268,10 @@
+     /// The first slice, or the first depth plane of a 3D texture; counted in the title's texture.
+     pub first_slice: u32,
+     pub slice_count: u32,
++    /// `MTLTextureUsage` of the texture attached, read from the object.
++    pub usage: u64,
++    /// `MTLStorageMode` of the texture attached, read from the object.
++    pub storage_mode: u64,
+ }
+ 
+ /// What [`texture_of_target`] attaches for the colour view `view`, described. Nothing for a depth view and
+diff -ruN a40/tools/macos/metal-bridge.sh b40/tools/macos/metal-bridge.sh
+--- a40/tools/macos/metal-bridge.sh	2026-12-24 07:42:15
++++ b40/tools/macos/metal-bridge.sh	2026-12-24 08:03:26
+@@ -188,7 +188,7 @@
+ typedef uint64_t u64;
+ 
+ // Raised whenever an entry, an argument struct or a stream command changes.
+-#define ABI 50
++#define ABI 51
+ 
+ static id<MTLDevice> device;
+ static id<MTLCommandQueue> queue;
+@@ -9131,11 +9131,11 @@
+     return 0;
+ }
+ 
+-// 31 (ABI 50): what a texture of this library is, asked of the object itself: its format (MTLPixelFormat),
++// 31 (ABI 50; usage and storage since ABI 51): what a texture of this library is, asked of the object itself: its format (MTLPixelFormat),
+ // type (MTLTextureType), levels, slices and samples, and, where it is a view of another texture, the level and
+ // slice of that texture it starts at and its channel order (as `swizzle` of make_view; 0: the format's own).
+ // For a check of the seams layer; changes nothing.
+-struct texture_described_args { u64 texture, ok, format, type, levels, slices, samples, is_view, parent_level, parent_slice, swizzle; };
++struct texture_described_args { u64 texture, ok, format, type, levels, slices, samples, is_view, parent_level, parent_slice, swizzle, usage, storage; };
+ static NTSTATUS texture_described(void *p)
+ {
+     struct texture_described_args *a = p;
+@@ -9150,6 +9150,8 @@
+         a->is_view = t.parentTexture != nil;
+         a->parent_level = t.parentRelativeLevel;
+         a->parent_slice = t.parentRelativeSlice;
++        a->usage = t.usage;
++        a->storage = t.storageMode;
+         MTLTextureSwizzleChannels s = t.swizzle;
+         if (s.red != MTLTextureSwizzleRed || s.green != MTLTextureSwizzleGreen || s.blue != MTLTextureSwizzleBlue || s.alpha != MTLTextureSwizzleAlpha)
+             a->swizzle = (u64)s.red | (u64)s.green << 8 | (u64)s.blue << 16 | (u64)s.alpha << 24;

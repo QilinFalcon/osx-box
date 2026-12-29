@@ -1,0 +1,8 @@
+Seams: the check of the heap of views is told whether this host's entry is of the same record
+
+For the seams layer's check, gone with it: entry_of_the_heap_of_views_at takes
+the title's record of the slot and says where this host's entry was made of
+another record (the slot was handed out again and not mirrored since).
+address_of_bytes_for_the_gpu goes: no address was ever this host's own of the
+same bytes. No ABI change; needs the layer's ViewChecks with
+AtASlotOfTheHost.

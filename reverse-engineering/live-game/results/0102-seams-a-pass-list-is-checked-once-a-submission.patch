@@ -1,0 +1,32 @@
+diff -ruN -x bench-logs a102/tools/metal/bridge/mtl4-cmd-submit.h b102/tools/metal/bridge/mtl4-cmd-submit.h
+--- a102/tools/metal/bridge/mtl4-cmd-submit.h	2026-12-24 14:03:53
++++ b102/tools/metal/bridge/mtl4-cmd-submit.h	2026-12-24 14:32:47
+@@ -2565,14 +2565,16 @@
+                 const uint64_t *seams_words = seams_words_of_list(&seams_records, at, o[0]);
+                 struct seams_pass_books seams_books = { .trail = cur_trail, .fg_rev_z = -1 };
+                 const SeamsPassHost seams_host = seams_pass_host_with(&seams_books, device);
+-                MTL4RenderPassDescriptor *seams_targets = nil;
+-                SeamsListStatus seams_status = seams_metal4_describe_pass_list(
+-                    seams_words, (size_t)o[1], (size_t)o[3], &seams_host, &seams_targets);
++                // The list is checked here, once: what describes and encodes it takes the checked list.
++                SeamsCheckedPassList seams_checked;
++                SeamsListStatus seams_status = seams_metal4_check_pass_list(
++                    seams_words, (size_t)o[1], (size_t)o[3], &seams_host, &seams_checked);
+                 if (seams_status != SEAMS_LIST_OK) {
+                     fprintf(stderr, "winmac_metal: a seams pass list was refused (status %d): nothing of it was encoded\n", (int)seams_status);
+                     ok = 0;
+                     break;
+                 }
++                MTL4RenderPassDescriptor *seams_targets = seams_metal4_descriptor_of_pass_list(&seams_checked, &seams_host);
+                 M4_END_R4();
+                 {
+                     struct fg_pass_targets *ow_slot = NULL;
+@@ -2601,7 +2603,7 @@
+                 // promises the flush of caches only for a barrier with a visibility option.
+                 mtl4_need_queue_bar = 1;
+                 seams_status = seams_metal4_encode_pass_list(
+-                    cb4, seams_tables, seams_words, (size_t)o[1], seams_upload, &seams_host, &seams_left_out_here);
++                    cb4, seams_tables, &seams_checked, seams_upload.gpuAddress, &seams_host, &seams_left_out_here);
+                 mtl4_need_queue_bar = 1;
+                 seams_note_left_out("pass list", seams_left_out_here);
+                 seams_note_cut_draws();

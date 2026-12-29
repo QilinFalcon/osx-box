@@ -1,0 +1,3 @@
+// disprefs.js <address>...: instructions that address a table as image base + 32-bit offset, with their function.
+const fs=require('fs'),{execFileSync}=require('child_process');const b=fs.readFileSync(__dirname+'/../game_scarlett_master.original.exe');const S=0x140001000,O=0x400,E=O+0x145f41000-S;
+for(const x of process.argv.slice(2)){const d=Buffer.alloc(4);d.writeUInt32LE(parseInt(x,16)-0x140000000);for(let i=b.indexOf(d,O);i>=0&&i<E;i=b.indexOf(d,i+1)){const at=(S+i-O).toString(16);let f='';try{f=(execFileSync('node',[__dirname+'/fn.js',at]).toString().match(/14[0-9a-f]{7}/g)||[]).filter(y=>y!==at)[0]||''}catch(e){}console.log(x,'at',at,'fn',f,'op',b.subarray(i-4,i).toString('hex'))}}

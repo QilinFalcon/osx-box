@@ -1,0 +1,69 @@
+diff -ruN a108/crates/winmac-gpu/src/descriptor.rs b108/crates/winmac-gpu/src/descriptor.rs
+--- a108/crates/winmac-gpu/src/descriptor.rs	2026-12-24 14:59:39
++++ b108/crates/winmac-gpu/src/descriptor.rs	2026-12-24 15:05:35
+@@ -1852,39 +1852,50 @@
+ }
+ 
+ /// What the title said with a view on a resource, for the seams layer: of a buffer where the description's
+-/// dimension is a buffer's, else of a texture; nothing of either where it named no resource.
++/// dimension is a buffer's, else of a texture; nothing of either where it named no resource. A buffer that
++/// is a resource is said as the memory it has, like a view of memory the title placed.
+ fn said_of_a_resource(resource: This, desc: Option<&[u32; 10]>, written: bool) -> crate::seams_pass::RecordSaid {
+     use crate::seams_pass::RecordSaid;
+     const BUFFER: u32 = 1;
+     match (resource.is_null(), desc.map(|desc| desc[1])) {
+         (true, Some(BUFFER)) => RecordSaid::NothingOfABuffer,
+         (true, _) => RecordSaid::NothingOfATexture,
+-        (false, Some(BUFFER)) => RecordSaid::BufferOfAResource { written },
++        (false, Some(BUFFER)) => match (crate::resource::buffer_bytes(resource), desc) {
++            (Some((memory, memory_byte_count)), Some(desc)) => {
++                buffer_of_memory(memory as u64, memory_byte_count, desc[0], &desc[if written { 2 } else { 4 }..], desc[8], written)
++            }
++            _ => RecordSaid::BufferOfAResource { written },
++        },
+         (false, Some(_)) => RecordSaid::Texture { written },
+         (false, None) => RecordSaid::SomethingElse,
+     }
+ }
+ 
++/// A buffer view of memory, as its description says its elements: `elements` begins at the first element
++/// (a read view has them at word 4, a written one at word 2; the flags are word 8 in both).
++fn buffer_of_memory(address: u64, memory_byte_count: u64, format: u32, elements: &[u32], flags: u32, written: bool) -> crate::seams_pass::RecordSaid {
++    const RAW: u32 = 1;
++    crate::seams_pass::RecordSaid::BufferOfMemory {
++        address,
++        memory_byte_count,
++        first: u64::from(elements[0]) | u64::from(elements[1]) << 32,
++        count: elements[2],
++        structure_byte_count: elements[3],
++        raw: flags & RAW != 0,
++        format,
++        written,
++    }
++}
++
+ /// As [`said_of_a_resource`], for a view of memory the title placed itself.
+ fn said_of_placed_memory(resource: &[u32; 14], desc: &[u32; 16], written: bool) -> crate::seams_pass::RecordSaid {
+     use crate::seams_pass::RecordSaid;
+     const BUFFER: u32 = 1;
+-    const RAW: u32 = 1;
+     let address = u64::from(desc[10]) | u64::from(desc[11]) << 32;
+     match (resource[0] == BUFFER, desc[1] == BUFFER) {
+         (true, true) => {
+-            // A read view has its elements at word 4, a written one at word 2; the flags are word 8 in both.
+-            let at = if written { 2 } else { 4 };
+-            RecordSaid::BufferOfMemory {
+-                address,
+-                memory_byte_count: u64::from(resource[4]) | u64::from(resource[5]) << 32,
+-                first: u64::from(desc[at]) | u64::from(desc[at + 1]) << 32,
+-                count: desc[at + 2],
+-                structure_byte_count: desc[at + 3],
+-                raw: desc[8] & RAW != 0,
+-                format: desc[0],
+-                written,
+-            }
++            let memory_byte_count = u64::from(resource[4]) | u64::from(resource[5]) << 32;
++            buffer_of_memory(address, memory_byte_count, desc[0], &desc[if written { 2 } else { 4 }..], desc[8], written)
+         }
+         (true, false) => RecordSaid::SomethingElse,
+         (false, _) if address == 0 => RecordSaid::NothingOfATexture,

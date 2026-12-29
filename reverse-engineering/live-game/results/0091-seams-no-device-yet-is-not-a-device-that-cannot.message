@@ -1,0 +1,10 @@
+Seams: no device yet is not a device that cannot (no ABI change)
+
+StreamedTextureMaker::tile_measures gives nothing while this host has no device, where
+it said "no pages of a heap, a tile of 0 bytes" before: the layer asked at the start of
+the title, read that as a device that lacks sparse textures, and made none (seams176).
+The layer now asks at its first work and waits with what is noted until there is a device.
+
+Goes with 0086.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

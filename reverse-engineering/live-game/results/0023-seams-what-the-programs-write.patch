@@ -1,0 +1,342 @@
+diff -ruN b22/apps/winmac/src/seams_pass_host.rs b23/apps/winmac/src/seams_pass_host.rs
+--- b22/apps/winmac/src/seams_pass_host.rs	2026-12-24 05:36:08
++++ b23/apps/winmac/src/seams_pass_host.rs	2026-12-24 05:37:29
+@@ -492,6 +492,7 @@
+         lists_closed_with_a_pass_open_on_another_thread: counts.lists_closed_with_a_pass_open_on_another_thread,
+         pipelines_declared_writing_whose_code_does_not: counts.pipelines_declared_writing_whose_code_does_not,
+         changes_in_place_of_what_the_gpu_reads: counts.changes_in_place,
++        pipelines_by_what_their_programs_write: counts.pipelines_by_what_their_programs_write,
+     }
+ }
+ 
+diff -ruN b22/crates/winmac-gpu/src/draw.rs b23/crates/winmac-gpu/src/draw.rs
+--- b22/crates/winmac-gpu/src/draw.rs	2026-12-24 05:31:39
++++ b23/crates/winmac-gpu/src/draw.rs	2026-12-24 05:37:15
+@@ -5783,7 +5783,7 @@
+                 host: host_shader,
+                 used: used_entries,
+                 format: false,
+-                title_code_stores: false,
++                title_code_writes: Default::default(),
+             },
+         );
+         let hp = HostPipeline::new(&[shader], None).expect("compute host pipeline");
+diff -ruN b22/crates/winmac-gpu/src/list/metal/seams_pass.rs b23/crates/winmac-gpu/src/list/metal/seams_pass.rs
+--- b22/crates/winmac-gpu/src/list/metal/seams_pass.rs	2026-12-24 05:31:39
++++ b23/crates/winmac-gpu/src/list/metal/seams_pass.rs	2026-12-24 05:37:15
+@@ -219,32 +219,38 @@
+ 
+ /// Whether a program of `p` before the fragment program writes memory of the title (a buffer or a texture,
+ /// through whatever view or address), and whether the fragment program does: by the instructions of the
+-/// title's own code (`crate::pipeline::stores_to_memory`). A program without a translation may write.
++/// title's own code (`crate::pipeline::written_by_code`). A program without a translation may write.
+ ///
+ /// Not asked of the translation: it also calls a program writing that only loads, where the load goes
+ /// through a view the title made for writing (`HostShader::heap_writes`, `root_uavs`, an unordered view in
+ /// `Translated::used`) or reads memory at an address it computes (`HostShader::memory_writes`: the mark of a
+-/// page that is not there). Pipelines for which the two differ are counted.
++/// page that is not there). Pipelines for which the two differ are counted, and every pipeline by what its
++/// programs write.
+ fn programs_write(p: &MetalPipeline) -> [bool; 2] {
+-    type Says = fn(&crate::pipeline::Translated) -> bool;
+-    let code_stores: Says = |translated| translated.title_code_stores;
+-    let translation_declares: Says = |translated| {
++    use crate::pipeline::WrittenByCode;
++    let translation_declares = |translated: &crate::pipeline::Translated| {
+         translated.host.memory_writes
+             || translated.host.heap_writes
+             || !translated.host.root_uavs.is_empty()
+             || translated.used.iter().any(|used| used.kind == winmac_shader::native::ResourceType::Uav)
+     };
+-    let of_the_programs = |says: Says| {
+-        [false, true].map(|fragment| {
+-            p.stages
+-                .iter()
+-                .any(|(shader, visibility)| (*visibility == Visibility::Pixel) == fragment && shader.translated().is_none_or(says))
++    let of_the_group = |fragment: bool| p.stages.iter().filter(move |(_, visibility)| (*visibility == Visibility::Pixel) == fragment);
++    let written = [false, true].map(|fragment| {
++        of_the_group(fragment).fold(WrittenByCode::default(), |written, (shader, _)| {
++            written.with(shader.translated().map_or(WrittenByCode::NOT_KNOWN, |translated| translated.title_code_writes))
+         })
+-    };
+-    let write = of_the_programs(code_stores);
+-    if write == [false; 2] && of_the_programs(translation_declares) != [false; 2] {
++    });
++    let declared = [false, true].map(|fragment| of_the_group(fragment).any(|(shader, _)| shader.translated().is_none_or(translation_declares)));
++    let write = written.map(WrittenByCode::anything);
++    if write == [false; 2] && declared != [false; 2] {
+         crate::seams_pass::note_a_pipeline_declared_writing_whose_code_does_not();
+     }
++    crate::seams_pass::note_what_the_programs_of_a_pipeline_write(written.map(|written| match written {
++        WrittenByCode { not_known: true, .. } => crate::seams_pass::ProgramsWrite::NotKnown,
++        WrittenByCode { buffers: true, .. } => crate::seams_pass::ProgramsWrite::Buffers,
++        WrittenByCode { images: true, .. } => crate::seams_pass::ProgramsWrite::ImagesAlone,
++        _ => crate::seams_pass::ProgramsWrite::Nothing,
++    }));
+     write
+ }
+ 
+diff -ruN b22/crates/winmac-gpu/src/pipeline/depth_bounds_test.rs b23/crates/winmac-gpu/src/pipeline/depth_bounds_test.rs
+--- b22/crates/winmac-gpu/src/pipeline/depth_bounds_test.rs	2026-12-24 05:31:39
++++ b23/crates/winmac-gpu/src/pipeline/depth_bounds_test.rs	2026-12-24 05:37:15
+@@ -76,7 +76,7 @@
+         },
+         used: Vec::new(),
+         format: false,
+-        title_code_stores: false,
++        title_code_writes: Default::default(),
+     }));
+     shader
+ }
+diff -ruN b22/crates/winmac-gpu/src/pipeline/placed_uav_tests.rs b23/crates/winmac-gpu/src/pipeline/placed_uav_tests.rs
+--- b22/crates/winmac-gpu/src/pipeline/placed_uav_tests.rs	2026-12-24 05:31:39
++++ b23/crates/winmac-gpu/src/pipeline/placed_uav_tests.rs	2026-12-24 05:37:15
+@@ -86,7 +86,7 @@
+             host,
+             used: native.used,
+             format: false,
+-            title_code_stores: false,
++            title_code_writes: Default::default(),
+         })),
+         options: None,
+     })
+diff -ruN b22/crates/winmac-gpu/src/pipeline.rs b23/crates/winmac-gpu/src/pipeline.rs
+--- b22/crates/winmac-gpu/src/pipeline.rs	2026-12-24 05:31:39
++++ b23/crates/winmac-gpu/src/pipeline.rs	2026-12-24 05:37:15
+@@ -257,10 +257,10 @@
+     /// (`buffer_*_format_*`, `tbuffer_*`): the native copy would need the
+     /// typed view's texture, which the mirror does not give.
+     pub(crate) format: bool,
+-    /// Whether an instruction of its console code writes memory of the title ([`stores_to_memory`]), or it is
+-    /// not known that none does. A fact of the title's program: what the translation adds for this host's own
+-    /// bookkeeping (the marks of pages and views) is not in it.
+-    pub(crate) title_code_stores: bool,
++    /// What the instructions of its console code write of the title's memory ([`written_by_code`]). A fact
++    /// of the title's program: what the translation adds for this host's own bookkeeping (the marks of pages
++    /// and views) is not in it.
++    pub(crate) title_code_writes: WrittenByCode,
+ }
+ 
+ #[cfg(any(windows, target_os = "macos"))]
+@@ -587,7 +587,10 @@
+     };
+     // Every console program of the container, whichever of them the translation is of. A container without
+     // console code says nothing of what its program writes.
+-    let title_code_stores = programs.is_empty() || programs.iter().any(|p| stores_to_memory(&p.code, p.wave64));
++    let title_code_writes = match programs.as_slice() {
++        [] => WrittenByCode::NOT_KNOWN,
++        programs => programs.iter().fold(WrittenByCode::default(), |all, p| all.with(written_by_code(&p.code, p.wave64))),
++    };
+     let program = programs
+         .into_iter()
+         .find(|p| matches!(p.stage, HwStage::Vs | HwStage::Ps | HwStage::Ms | HwStage::Cs));
+@@ -611,7 +614,7 @@
+         );
+     }
+     let used = program.map(|p| p.used).unwrap_or_default();
+-    Ok(Translated { host, used, format, title_code_stores })
++    Ok(Translated { host, used, format, title_code_writes })
+ }
+ 
+ /// mac (`WINMAC_SHADER_REPLACE`): the shader `s` with its
+@@ -634,7 +637,7 @@
+         .or_insert_with(|| {
+             let (host, _) = crate::shader_replace::apply(&s.hash, s.stage, &translated.host)?;
+             // The replacement is other code than the title's: what it writes is not known here.
+-            Some(s.with_translation(Translated { host, used: translated.used.clone(), format: translated.format, title_code_stores: true }))
++            Some(s.with_translation(Translated { host, used: translated.used.clone(), format: translated.format, title_code_writes: WrittenByCode::NOT_KNOWN }))
+         })
+         .clone()
+ }
+@@ -649,7 +652,35 @@
+     })
+ }
+ 
+-/// Whether an instruction of console code writes memory of the title, by the decoder's classes
++/// What instructions of console code write of the title's memory.
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub(crate) struct WrittenByCode {
++    /// An image instruction writes: a texture.
++    pub(crate) images: bool,
++    /// An instruction on a buffer, on memory at an address or on the global data share writes.
++    pub(crate) buffers: bool,
++    /// Something of the code could not be read, or there is no console code: it may write anything.
++    pub(crate) not_known: bool,
++}
++
++impl WrittenByCode {
++    pub(crate) const NOT_KNOWN: Self = Self { images: false, buffers: false, not_known: true };
++
++    pub(crate) fn anything(self) -> bool {
++        self.images || self.buffers || self.not_known
++    }
++
++    /// What this and `other` write together.
++    pub(crate) fn with(self, other: Self) -> Self {
++        Self {
++            images: self.images || other.images,
++            buffers: self.buffers || other.buffers,
++            not_known: self.not_known || other.not_known,
++        }
++    }
++}
++
++/// What the instructions of console code write of the title's memory, by the decoder's classes
+ /// (`winmac_shader::gfx10::Encoding`) and its names:
+ ///
+ /// - `Mubuf`, `Mtbuf` (buffers, with and without a format), `Flat`, `Global` (memory at an address) and `Smem`
+@@ -662,14 +693,14 @@
+ /// Not memory of the title: exports (`Exp`), the wave's own scratch (`Scratch`, `s_scratch_…`), the local
+ /// data share (`Ds` without `gds`), and every class that works on registers alone.
+ ///
+-/// Code that does not decode and an instruction the decoder has no name for count as writing.
+-pub(crate) fn stores_to_memory(code: &[u8], wave64: bool) -> bool {
++/// Of code that does not decode, and of an instruction the decoder has no name for, nothing is known.
++pub(crate) fn written_by_code(code: &[u8], wave64: bool) -> WrittenByCode {
+     use winmac_shader::gfx10::{Encoding, Fields};
+-    let Ok(all) = winmac_shader::gfx10::decode(code) else { return true };
+-    all.iter().any(|i| {
+-        let Some(name) = i.name() else { return true };
++    let Ok(all) = winmac_shader::gfx10::decode(code) else { return WrittenByCode::NOT_KNOWN };
++    all.iter().fold(WrittenByCode::default(), |written, i| {
++        let Some(name) = i.name() else { return written.with(WrittenByCode::NOT_KNOWN) };
+         let loads = name.contains("_load");
+-        match i.encoding {
++        let writes = match i.encoding {
+             Encoding::Sop2
+             | Encoding::Sopk
+             | Encoding::Sop1
+@@ -693,7 +724,9 @@
+                 Fields::Ds { gds, .. } => gds && !name.starts_with("ds_read"),
+                 _ => true,
+             },
+-        }
++        };
++        let image = i.encoding == Encoding::Mimg;
++        if writes { written.with(WrittenByCode { images: image, buffers: !image, not_known: false }) } else { written }
+     })
+ }
+ 
+@@ -860,19 +893,19 @@
+             let metal_bytes = outputs.map(|o| o.metal_bytes());
+             let ms_used = ms.translated()?.used.clone();
+             let ms_format = ms.translated()?.format;
+-            let ms_stores = ms.translated()?.title_code_stores;
++            let ms_writes = ms.translated()?.title_code_writes;
+             let mesh = ms.with_translation(Translated {
+                 host: ms_host,
+                 used: ms_used,
+                 format: ms_format,
+-                title_code_stores: ms_stores,
++                title_code_writes: ms_writes,
+             });
+             let pixel = match (ps, ps_host) {
+                 (Some(p), Some(host)) => Some(p.with_translation(Translated {
+                     host,
+                     used: p.translated()?.used.clone(),
+                     format: p.translated()?.format,
+-                    title_code_stores: p.translated()?.title_code_stores,
++                    title_code_writes: p.translated()?.title_code_writes,
+                 })),
+                 _ => None,
+             };
+@@ -2196,18 +2229,27 @@
+         assert!(!super::reads_formats(&code(&[end])));
+     }
+ 
+-    /// A store to a buffer marks the code as writing memory of the title; a load, and code that only ends,
+-    /// do not; what does not decode counts as writing.
++    /// A store to a buffer and a store to an image are told apart; a load, and code that only ends, write
++    /// nothing; of code that does not decode nothing is known.
+     #[test]
+     fn stores_are_found_in_console_code() {
++        use super::WrittenByCode;
+         let code = |words: &[u32]| words.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
+         let end = 0xBF81_0000;
++        let written = |words: &[u32]| super::written_by_code(&code(words), false);
++        let buffers = WrittenByCode { buffers: true, ..Default::default() };
++        let images = WrittenByCode { images: true, ..Default::default() };
+         // buffer_store_dword v4, v0, s[8:11], 0 idxen
+-        assert!(super::stores_to_memory(&code(&[0xE070_2000, 0x8002_0400, end]), false));
++        assert_eq!(written(&[0xE070_2000, 0x8002_0400, end]), buffers);
+         // buffer_load_dword v4, v0, s[8:11], 0 idxen
+-        assert!(!super::stores_to_memory(&code(&[0xE030_2000, 0x8002_0400, end]), false));
+-        assert!(!super::stores_to_memory(&code(&[end]), false));
+-        assert!(super::stores_to_memory(&[0; 3], false));
++        assert_eq!(written(&[0xE030_2000, 0x8002_0400, end]), WrittenByCode::default());
++        // image_store and image_load v[4:7], v0, s[8:15]
++        assert_eq!(written(&[0xF020_0F00, 0x0002_0400, end]), images);
++        assert_eq!(written(&[0xF000_0F00, 0x0002_0400, end]), WrittenByCode::default());
++        assert_eq!(written(&[0xE070_2000, 0x8002_0400, 0xF020_0F00, 0x0002_0400, end]), buffers.with(images));
++        assert_eq!(written(&[end]), WrittenByCode::default());
++        assert_eq!(super::written_by_code(&[0; 3], false), WrittenByCode::NOT_KNOWN);
++        assert!(!WrittenByCode::default().anything() && images.anything());
+     }
+ }
+ 
+diff -ruN b22/crates/winmac-gpu/src/seams_pass.rs b23/crates/winmac-gpu/src/seams_pass.rs
+--- b22/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 05:36:08
++++ b23/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 05:37:29
+@@ -409,6 +409,7 @@
+     list_functions_entered: [AtomicU64; 3],
+     lists_closed_with_a_pass_open_on_another_thread: AtomicU64,
+     pipelines_declared_writing_whose_code_does_not: AtomicU64,
++    pipelines_by_what_their_programs_write: [[AtomicU64; 4]; 2],
+ }
+ 
+ static COUNTS: Counters = Counters {
+@@ -424,6 +425,7 @@
+     list_functions_entered: [AtomicU64::new(0), AtomicU64::new(0), AtomicU64::new(0)],
+     lists_closed_with_a_pass_open_on_another_thread: AtomicU64::new(0),
+     pipelines_declared_writing_whose_code_does_not: AtomicU64::new(0),
++    pipelines_by_what_their_programs_write: [const { [const { AtomicU64::new(0) }; 4] }; 2],
+ };
+ 
+ /// What was asked of this host for passes of the layer, since the process started.
+@@ -457,6 +459,10 @@
+     pub pipelines_declared_writing_whose_code_does_not: u64,
+     /// [`count_of_changes_in_place`] now.
+     pub changes_in_place: u64,
++    /// Render pipelines the layer asked for, each once, by what the instructions of the title's code write:
++    /// first of the programs before the fragment program, then of the fragment program; each indexed by
++    /// [`ProgramsWrite`].
++    pub pipelines_by_what_their_programs_write: [[u64; 4]; 2],
+ }
+ 
+ pub(crate) fn note_a_pipeline_declared_writing_whose_code_does_not() {
+@@ -474,6 +480,25 @@
+     &crate::metal::pages::CHANGES_IN_PLACE
+ }
+ 
++/// What the programs of one group of a pipeline (those before the fragment program, or the fragment program)
++/// write of the title's memory, by the instructions of the title's code.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum ProgramsWrite {
++    Nothing = 0,
++    /// Textures, through image instructions, and no buffer.
++    ImagesAlone = 1,
++    /// A buffer, memory at an address or the global data share; textures too or not.
++    Buffers = 2,
++    /// Code that could not be read, or a program without a translation.
++    NotKnown = 3,
++}
++
++pub(crate) fn note_what_the_programs_of_a_pipeline_write(groups: [ProgramsWrite; 2]) {
++    for (group, what) in groups.into_iter().enumerate() {
++        COUNTS.pipelines_by_what_their_programs_write[group][what as usize].fetch_add(1, Ordering::Relaxed);
++    }
++}
++
+ pub fn counts() -> Counts {
+     let of = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+     Counts {
+@@ -491,6 +516,9 @@
+         lists_closed_with_a_pass_open_on_another_thread: of(&COUNTS.lists_closed_with_a_pass_open_on_another_thread),
+         pipelines_declared_writing_whose_code_does_not: of(&COUNTS.pipelines_declared_writing_whose_code_does_not),
+         changes_in_place: of(count_of_changes_in_place()),
++        pipelines_by_what_their_programs_write: [0, 1].map(|group: usize| {
++            [0, 1, 2, 3].map(|what: usize| of(&COUNTS.pipelines_by_what_their_programs_write[group][what]))
++        }),
+     }
+ }
+ 

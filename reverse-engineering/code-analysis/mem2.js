@@ -1,0 +1,2 @@
+const fs=require('fs');const p='/Users/you/.claude/projects/-Users-you/memory/project_sga_native_layer.md';let m=fs.readFileSync(p,'utf8').trimEnd();
+m+="\n**Why the user cares about textures (said 2026-12-23):** at high driving speed, higher detail levels load late, even on the M6. Judge texture work by delay per texture, not average bandwidth. Leads and the running load test (`run/loadtest.sh`, logs load-a to load-d): `RENDER-PIPELINE.md` section 24.\n";fs.writeFileSync(p,m);

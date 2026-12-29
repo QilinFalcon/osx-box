@@ -1,0 +1,89 @@
+diff -ruN a106/apps/winmac/src/seams_pass_host.rs b106/apps/winmac/src/seams_pass_host.rs
+--- a106/apps/winmac/src/seams_pass_host.rs	2026-12-24 14:47:22
++++ b106/apps/winmac/src/seams_pass_host.rs	2026-12-24 14:57:17
+@@ -375,11 +375,15 @@
+ 
+ /// For the layer's check of its heap of views against this host's; goes with the check.
+ pub(crate) const VIEW_CHECKS: seams::live::views_against_the_host::ViewChecks = seams::live::views_against_the_host::ViewChecks {
+-    entry_of_the_host_at: |slot| {
+-        let (address, byte_count, stride_word) = host::entry_of_the_heap_of_views_at(slot)?;
+-        Some(seams::live::views_against_the_host::EntryOfTheHost { address, byte_count, stride_word })
++    entry_of_the_host_at: |slot, record| {
++        use seams::live::views_against_the_host::{AtASlotOfTheHost, EntryOfTheHost};
++        // SAFETY: the layer passes the title's record of the slot, of a table a stage names.
++        match unsafe { host::entry_of_the_heap_of_views_at(slot, record) } {
++            None => AtASlotOfTheHost::NoEntry,
++            Some(Err(())) => AtASlotOfTheHost::OfAnotherRecord,
++            Some(Ok((address, byte_count, stride_word))) => AtASlotOfTheHost::OfThisRecord(EntryOfTheHost { address, byte_count, stride_word }),
++        }
+     },
+-    address_of_the_host_for: host::address_of_bytes_for_the_gpu,
+ };
+ 
+ /// For the layer's check of its samplers against this host's; goes with the check.
+diff -ruN a106/crates/winmac-gpu/src/descriptor/metal.rs b106/crates/winmac-gpu/src/descriptor/metal.rs
+--- a106/crates/winmac-gpu/src/descriptor/metal.rs	2026-12-24 14:47:22
++++ b106/crates/winmac-gpu/src/descriptor/metal.rs	2026-12-24 14:57:17
+@@ -845,15 +845,29 @@
+     }
+ 
+     /// For a check of the seams layer, and gone with it: the address and the byte count of the entry at
+-    /// `index` and its stride word; nothing for a slot no entry was made for.
+-    pub(crate) fn entry_for_seams(&self, index: u32) -> Option<(u64, u64, u32)> {
+-        if index >= self.count || self.keys[index as usize].load(Ordering::Relaxed) == 0 {
++    /// `index` and its stride word; nothing for a slot no entry was made for. An error where the entry was
++    /// made of another record than the one at `handle` now (the slot was handed out again and not mirrored
++    /// since).
++    ///
++    /// # Safety
++    /// `handle` must be a mapped descriptor slot in title memory.
++    pub(crate) unsafe fn entry_for_seams(&self, index: u32, handle: u64) -> Option<Result<(u64, u64, u32), ()>> {
++        if index >= self.count {
+             return None;
+         }
++        let key = self.keys[index as usize].load(Ordering::Acquire);
++        if key == 0 {
++            return None;
++        }
++        // SAFETY: passed on from the caller.
++        let [tag, i, generation] = unsafe { (handle as *const [u32; 3]).read_unaligned() };
++        if tag != VIEW_TAG || key != (u64::from(generation) << 32 | u64::from(i)) {
++            return Some(Err(()));
++        }
+         // SAFETY: `index` is below the count both were made for.
+         let entry = unsafe { self.entries.add(index as usize).read_volatile() };
+         let stride = self.strides.as_ref().map_or(0, |strides| unsafe { strides.at.cast::<u32>().add(index as usize).read_volatile() });
+-        Some((entry.gpu, entry.metadata, stride))
++        Some(Ok((entry.gpu, entry.metadata, stride)))
+     }
+ 
+     /// A view heap's view-stride table (GPU address, the root SRV `t255`).
+diff -ruN a106/crates/winmac-gpu/src/seams_pass.rs b106/crates/winmac-gpu/src/seams_pass.rs
+--- a106/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 14:47:22
++++ b106/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 14:57:17
+@@ -604,17 +604,15 @@
+ }
+ 
+ /// For a check of the seams layer, and gone with it: what this host's only heap of views holds at a slot it
+-/// has made an entry for: the entry's address, its byte count, and the stride word.
++/// has made an entry for: the entry's address, its byte count, and the stride word. An error where that
++/// entry was made of another record than the one the title has at `record` now.
++///
++/// # Safety
++/// `record` must be the title's mapped record of the slot.
+ #[cfg(windows)]
+-pub fn entry_of_the_heap_of_views_at(slot: u32) -> Option<(u64, u64, u32)> {
+-    crate::descriptor::only_shader_heap(false)?.metal_made()?.entry_for_seams(slot)
+-}
+-
+-/// For the same check: where this host has `byte_count` bytes of the title at `address` for the GPU, as it
+-/// would write them into an entry; nothing where no buffer of its holds the first byte.
+-#[cfg(windows)]
+-pub fn address_of_bytes_for_the_gpu(address: u64, byte_count: u64) -> Option<u64> {
+-    crate::metal::memory::translate(address, byte_count).map(|place| place.gpu)
++pub unsafe fn entry_of_the_heap_of_views_at(slot: u32, record: u64) -> Option<Result<(u64, u64, u32), ()>> {
++    // SAFETY: passed on from the caller.
++    unsafe { crate::descriptor::only_shader_heap(false)?.metal_made()?.entry_for_seams(slot, record) }
+ }
+ 
+ /// What the device says of tiles at pages of `page_kibibyte_count`, for the streamed textures of the seams

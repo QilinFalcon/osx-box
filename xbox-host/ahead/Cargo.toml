@@ -1,0 +1,18 @@
+[package]
+name = "host-ahead"
+version = "0.1.0"
+edition = "2024"
+description = "Converts the game's programs before the game asks for them."
+
+[dependencies]
+hayt-shader = { path = "../../shader-translator/crates/hayt-shader" }
+host = { path = ".." }
+lexopt = "0.3"
+memchr = "2.7"
+miniz_oxide = "0.8"
+rayon = "1.12"
+thiserror = "2.0"
+
+
+[dev-dependencies]
+blake3 = { version = "1.8", default-features = false, features = ["std", "pure"] }

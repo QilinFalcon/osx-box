@@ -1,0 +1,15 @@
+Seams: a list of the layer that belongs to no list of the title's (no ABI change)
+
+Asked by the seams layer with its switch lists_of_their_own; without it nothing
+changes here. seams_pass::commit_a_list_of_its_own puts a list of the layer into a
+stream of its own and submits it at once, as this backend's own texture uploads are
+submitted; lists_of_their_own_finished gives the last serial the GPU finished. Made
+of what was there: Stream::seams_list and Metal::submit. The library is not touched,
+so the ABI number set aside for this (67) is not used.
+
+Why: the layer's streamed textures get their levels when the title calls its
+streaming code, outside every list.
+
+Temporary: both functions go when the queue and its order are the layer's.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

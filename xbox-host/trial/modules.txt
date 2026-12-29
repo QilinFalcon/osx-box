@@ -1,0 +1,6 @@
+# As ../modules.txt, for the trial alone: a function that is asked for by its number.
+trial_by_number @1 host.XMemAllocDefault
+# A program of the console, through the translator and Apple's converter.
+trial_by_number ConvertAProgram host.ConvertAProgram
+# Leads functions of the trial's to the host, as the game's are.
+trial_by_number TakeFunctionsOfTheTrial host.TakeFunctionsOfTheTrial

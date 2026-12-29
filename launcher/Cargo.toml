@@ -1,0 +1,16 @@
+[package]
+name = "host-launcher"
+version = "0.1.0"
+edition = "2024"
+description = "Starts the game in Wine with the host around it."
+
+[dependencies]
+lexopt = "0.3"
+object = { version = "0.41", default-features = false, features = ["pe", "read_core"] }
+serde = { version = "1.0", features = ["derive"] }
+splash-screen = { path = "splash-screen" }
+thiserror = "2.0"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSBezierPath", "NSBitmapImageRep", "NSBox", "NSColorSpace", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSResponder", "NSRunningApplication", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSData", "NSDate", "NSDictionary", "NSGeometry", "NSRunLoop", "NSString"] }
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }

@@ -1,0 +1,119 @@
+//! What the game is told a structure will need: the device's sizes for its shape, in the
+//! steps the game's memory for structures comes in.
+
+use super::base::Base;
+use super::builder::Rays;
+use super::builder_formats::{BuildOptions, Inputs, Level, geometries};
+use super::instances::TopLevelLayout;
+use super::memory::GameMemory;
+use super::refusal::Refusal;
+use super::triangle_copy::TriangleCopy;
+use graphics_layer_metal::ray_structures::{StructureShape, StructureSizes, StructureUsage};
+
+/// Scratch of two builds never shares a part of this many bytes.
+pub(super) const SCRATCH_STEP_BYTE_COUNT: u64 = 256;
+
+/// The game's memory for structures comes in steps of this many bytes.
+pub(super) const STRUCTURE_STEP_BYTE_COUNT: u64 = 256;
+
+/// Sizes remembered at most; then the device is asked again.
+const MOST_SIZES_REMEMBERED: usize = 4096;
+
+pub(super) fn usage_of(options: BuildOptions) -> StructureUsage {
+    let refit = if options.may_be_updated {
+        StructureUsage::REFIT
+    } else {
+        StructureUsage::NONE
+    };
+    let preference = if options.prefers_fast_build {
+        StructureUsage::PREFER_FAST_BUILD
+    } else if options.prefers_fast_trace {
+        StructureUsage::PREFER_FAST_INTERSECTION
+    } else {
+        StructureUsage::NONE
+    };
+    refit.with(preference)
+}
+
+impl Rays {
+    /// The sizes the game is told for the inputs at `inputs_address`: the structure's bytes
+    /// in the game's steps, scratch for a build, scratch for an update. Zeros for inputs the
+    /// layer builds nothing of, which the game takes as no structure.
+    pub fn sizes_asked(&mut self, base: &mut (impl Base + ?Sized), memory: &(impl GameMemory + ?Sized), inputs_address: u64) -> [u64; 3] {
+        self.counts.size_questions += 1;
+        let sizes = Inputs::read(memory, inputs_address).and_then(|inputs| {
+            let shape = match inputs.level {
+                Level::Top => StructureShape::Top {
+                    usage: usage_of(inputs.options),
+                    most_instance_count: TopLevelLayout::holding(inputs.count).capacity,
+                },
+                Level::Bottom => {
+                    let described = geometries(memory, &inputs)?;
+                    if described.is_empty() {
+                        return Err(Refusal::NoGeometry);
+                    }
+                    let copy = TriangleCopy::of(described.iter().map(|geometry| (geometry.triangle_count(), geometry.is_opaque)));
+                    StructureShape::Bottom {
+                        usage: usage_of(inputs.options),
+                        triangle_counts: copy.geometries.iter().map(|geometry| geometry.triangle_count).collect(),
+                    }
+                }
+            };
+            self.sizes_of(base, &shape)
+        });
+        match sizes {
+            Ok(sizes) => [
+                sizes.structure_byte_count.next_multiple_of(STRUCTURE_STEP_BYTE_COUNT),
+                sizes.build_scratch_byte_count.max(SCRATCH_STEP_BYTE_COUNT),
+                sizes.refit_scratch_byte_count,
+            ],
+            Err(refusal) => {
+                self.counts.refused[refusal.index()] += 1;
+                [0; 3]
+            }
+        }
+    }
+
+    pub(super) fn sizes_of(&mut self, base: &mut (impl Base + ?Sized), shape: &StructureShape) -> Result<StructureSizes, Refusal> {
+        if let Some(sizes) = self.sizes.get(shape) {
+            return Ok(*sizes);
+        }
+        if !shape.is_within_bounds() {
+            return Err(Refusal::TooMany);
+        }
+        let sizes = base.sizes_of(shape).ok_or(Refusal::NoMemory)?;
+        if self.sizes.len() >= MOST_SIZES_REMEMBERED {
+            self.sizes.clear();
+        }
+        self.sizes.insert(shape.clone(), sizes);
+        Ok(sizes)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use crate::rays::builder_formats::written;
+
+    use crate::rays::written_down::*;
+
+    #[test]
+    fn the_sizes_told_are_the_devices_in_the_games_steps_and_zeros_for_what_is_not_built() {
+        let (mut rays, mut base) = started();
+        let mut memory = scene();
+        memory.put(0x100, written::inputs(1, 0, 2, 0, 0x2000));
+        memory.put(0x200, written::inputs(0, 0, 100, 0, 0x9000));
+        memory.put(0x300, written::inputs(1, 0, 0, 0, 0x2000));
+        // Four triangles and one for the geometry without: five.
+        assert_eq!(rays.sizes_asked(&mut base, &memory, 0x100), [1536, 305, 100]);
+        assert_eq!(
+            rays.sizes_asked(&mut base, &memory, 0x200),
+            [(1000u64 + 100 * 128).next_multiple_of(256), 428, 100]
+        );
+        assert_eq!(rays.sizes_asked(&mut base, &memory, 0x300), [0; 3]);
+        assert_eq!(rays.sizes_asked(&mut base, &memory, 0x400), [0; 3]);
+        assert_eq!(rays.counts().refused[Refusal::NoGeometry.index()], 1);
+        assert_eq!(rays.counts().refused[Refusal::Unreadable.index()], 1);
+    }
+}

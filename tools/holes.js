@@ -1,0 +1,5 @@
+// holes.js <book> ...: where the GPU stands still inside a timed frame, and between which pieces
+const fs=require('fs');for(const f of process.argv.slice(2)){const p=[];let c;for(const l of fs.readFileSync(f,'utf8').split('\n')){let m=l.match(/^ {0,3}(\d+)  (compute|render pass|\S+)(?: from (\+0x[0-9a-f]+))?:/);if(m){c={n:+m[1],k:m[2]+' '+(m[3]||'-'),t:''};p.push(c);continue}if(!c)continue;m=l.match(/on the GPU from ([\d.]+) ms to ([\d.]+) ms/);if(m){c.a=+m[1];c.b=+m[2]}else c.t+=l.trim()+' '}
+const s=p.filter(x=>x.b!==undefined).sort((x,y)=>x.a-y.a);let end=s[0].a,last=null,h=[];for(const x of s){if(x.a>end&&last)h.push([x.a-end,last,x,end]);if(x.b>end){end=x.b;last=x}}
+const sum=h.reduce((t,x)=>t+x[0],0);console.log(`${f}: untimed ${p.length-s.length}, idle ${sum.toFixed(1)} ms in ${h.length} holes; under 0.05 ms: ${h.filter(x=>x[0]<.05).reduce((t,x)=>t+x[0],0).toFixed(2)} ms`);
+for(const[d,a,b,at]of h.sort((x,y)=>y[0]-x[0]).slice(0,10))console.log(d.toFixed(2).padStart(6),'at',at.toFixed(1).padStart(5),`#${a.n} ${a.k}  ->  #${b.n} ${b.k}`)}

@@ -1,0 +1,3 @@
+const fs=require('fs');const p='/Users/you/Downloads/gta6-ports/binja/RENDER-PIPELINE.md';let s=fs.readFileSync(p,'utf8');const a='What bits 13 to 15 mean is not known; bit 13 is tested alone.';if(s.split(a).length!==2)throw 1;
+s=s.replace(a,`Bit 13 says that the order value is valid; without it the order is stored as -1. Bits 14 and 15: not known.
+- Two table sets per view, 16 bytes per view (index = view +0x184): **0x148563B88** plain entries of 16 bytes (object, list, -1) and **0x148563F08** ordered entries of 24 bytes (drawable, object, list, order). Each header is capacity, count, pointer. [C]`);fs.writeFileSync(p,s);

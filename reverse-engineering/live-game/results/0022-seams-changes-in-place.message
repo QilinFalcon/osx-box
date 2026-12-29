@@ -1,0 +1,26 @@
+seams: the host counts what it changes in place of the title's memory map
+
+Against winmac-recorder 94326fd; needs binja with seams-record-after-writes (the field
+PassCountsOfTheHost::changes_in_place_of_what_the_gpu_reads and
+ResultWords::changes_in_place_are_counted_in; neither side builds without the other). Apply
+with `patch -p1`. The Metal library must be built again: the check's native part
+(seams/metal4/native/metal4_pass_compare.m, three more result words) is compiled into it.
+No stream command and no word of the library's interface changes (ABI stays 44).
+
+- metal/pages.rs: CHANGES_IN_PLACE, raised in Table::name and Table::pair when the entry is
+  written with another value than it held (name now swaps where it stored). A new table's
+  first filling goes through write_name and write_pair and is not counted; the patches sent as
+  K_COPY in a command buffer (take_gpu_patches) are ordered there and are not counted.
+- seams_pass.rs: count_of_changes_in_place() gives the word, Counts::changes_in_place its
+  value.
+- apps/winmac/src/seams_pass_host.rs: the word is named to the layer's result words at every
+  keep, and its value passed on with the counts.
+
+The layer's check reads the word when the targets of a pass are kept and when the GPU has
+finished its comparison, and counts the compared and the different passes during which it
+rose. Not counted: the entries of the title's own view slots, which are written in place
+too (descriptor/metal.rs, mirror).
+
+Checked in a scratch copy with binja's branch: cargo check of winmac for
+arm64ec-pc-windows-msvc, no new warning. Not run in the title. The layer's side has a case in
+its bounded GPU test (gpu_pass, a_change_in_place_during_a_pass_is_counted), run and passed.

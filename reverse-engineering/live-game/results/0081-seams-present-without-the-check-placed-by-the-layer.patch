@@ -1,0 +1,407 @@
+diff -ruN a82/apps/winmac/src/seams_pass_host.rs c82/apps/winmac/src/seams_pass_host.rs
+--- a82/apps/winmac/src/seams_pass_host.rs	2026-12-24 12:02:57
++++ c82/apps/winmac/src/seams_pass_host.rs	2026-12-24 12:02:57
+@@ -15,7 +15,7 @@
+ use seams::resources::row_copy::RowsOfTheGame;
+ use seams::pass::clear_pass::ClearedPlanes;
+ use seams::pass::copy_host::{CopyHost, NoTextureForACopy, ObjectOfTheHost};
+-use seams::pass::present_host::{ListDraws, ListOfAFrame, PresentHost, ShownFrame};
++use seams::pass::present_host::{ListDraws, ListOfAFrame, PresentHost};
+ use seams::pass::upscale_host::{EncodesUpscales, ObjectsOfAnUpscale, TexturesOfAnUpscale, UpscaleHost};
+ use seams::pass::host::{
+     BytesOfTheGame, CompletesRectangles, ComputePipeline, CountsInARecord, Heaps, LateAddress, ListObject, MemoryOfTheGame, NotSupplied, OfTheHost, PassHost, RenderPipeline, Staged, StagedBytes,
+@@ -118,28 +118,21 @@
+     }
+ }
+ 
+-static BEFORE_A_FRAME_OF_THE_LAYER: OnceLock<fn(Option<ShownFrame>) -> Option<ListOfAFrame>> = OnceLock::new();
++static BEFORE_A_FRAME_OF_THE_LAYER: OnceLock<fn() -> Option<ListOfAFrame>> = OnceLock::new();
+ 
+-fn shown_frame_of_the_layer(shown: host_present::ShownFrame) -> ShownFrame {
+-    ShownFrame { drawable_size: shown.drawable_size, fitted_into: shown.fitted_into.map(|(origin, size)| seams_metal4::render_pass::ScissorRectangle { origin, size }) }
+-}
+-
+-fn before_a_frame(shown_before: Option<host_present::ShownFrame>) -> Option<host_present::ListOfAFrame> {
+-    let list = BEFORE_A_FRAME_OF_THE_LAYER.get()?(shown_before.map(shown_frame_of_the_layer))?;
++fn before_a_frame() -> Option<host_present::ListOfAFrame> {
++    let list = BEFORE_A_FRAME_OF_THE_LAYER.get()?()?;
+     Some(host_present::ListOfAFrame {
+         words: list.list.words().to_vec(),
+-        made_for: host_present::ShownFrame { drawable_size: list.made_for.drawable_size, fitted_into: list.made_for.fitted_into.map(|part| (part.origin, part.size)) },
+         draws: match list.draws {
+-            ListDraws::OffScreenForTheCheck => host_present::ListDraws::OffScreenForTheCheck,
+             ListDraws::IntoTheDrawable => host_present::ListDraws::IntoTheDrawable,
+             ListDraws::AsAWholeFrame => host_present::ListDraws::AsAWholeFrame,
+         },
+-        tag: list.tag,
+     })
+ }
+ 
+ impl PresentHost for WinMac {
+-    fn tell_before_it_shows_a_frame(&self, before_a_frame_of_the_layer: fn(Option<ShownFrame>) -> Option<ListOfAFrame>, results: &'static seams_metal4::present::PresentResultWords) {
++    fn tell_before_it_shows_a_frame(&self, before_a_frame_of_the_layer: fn() -> Option<ListOfAFrame>, results: &'static seams_metal4::present::PresentResultWords) {
+         let _ = BEFORE_A_FRAME_OF_THE_LAYER.set(before_a_frame_of_the_layer);
+         host_present::tell_before_a_frame_is_shown(before_a_frame, results.address() as u64);
+     }
+diff -ruN a82/crates/winmac-gpu/src/metal/bridge.rs c82/crates/winmac-gpu/src/metal/bridge.rs
+--- a82/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 12:02:57
++++ c82/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 12:02:57
+@@ -21,7 +21,7 @@
+ 
+ /// The library's version of the entries, structs and stream commands;
+ /// raised with any change (tools/macos/metal-bridge.sh has the same).
+-pub(crate) const ABI: u64 = 65;
++pub(crate) const ABI: u64 = 66;
+ 
+ /// The library's entries, by their index in `__wine_unix_call_funcs`.
+ #[derive(Clone, Copy, Debug)]
+@@ -417,31 +417,12 @@
+     /// on the HDR10 layer; 0 for an SDR picture (`WINMAC_HDR`, `crate::hdr`).
+     pub(crate) pq: u64,
+     /// The sga layer's present list for this frame (`crate::seams_present`), unless `list_draws` is 0: its words
+-    /// and their count, where it draws (1: off screen for the check, 2: into the drawable), the address of the
+-    /// layer's result words, the layer's word for the frame, and the frame the list was made for.
++    /// and their count, where it draws (1: into the drawable, 2: as a whole frame), and the address of the
++    /// layer's result words.
+     pub(crate) list_words: u64,
+     pub(crate) list_word_count: u64,
+     pub(crate) list_draws: u64,
+     pub(crate) list_results: u64,
+-    pub(crate) list_tag: u64,
+-    pub(crate) list_made_for: PresentFrameFacts,
+-    /// Written by the library: 1 and what the frame was shown with, when its Metal 4 way showed it.
+-    pub(crate) shown_known: u64,
+-    pub(crate) shown: PresentFrameFacts,
+-}
+-
+-/// The library's `present_frame_facts`: the drawable's size and, when the picture is fitted into a part of the
+-/// drawable (`fitted` 1), that part.
+-#[repr(C)]
+-#[derive(Clone, Copy, Default)]
+-pub(crate) struct PresentFrameFacts {
+-    pub(crate) width: u64,
+-    pub(crate) height: u64,
+-    pub(crate) fitted: u64,
+-    pub(crate) fitted_x: u64,
+-    pub(crate) fitted_y: u64,
+-    pub(crate) fitted_width: u64,
+-    pub(crate) fitted_height: u64,
+ }
+ 
+ /// `hdr_display`'s (entry 30): what HDR10 output can show, in nits; `on` 0 for
+diff -ruN a82/crates/winmac-gpu/src/metal/mod.rs c82/crates/winmac-gpu/src/metal/mod.rs
+--- a82/crates/winmac-gpu/src/metal/mod.rs	2026-12-24 12:02:57
++++ c82/crates/winmac-gpu/src/metal/mod.rs	2026-12-24 12:02:57
+@@ -1229,7 +1229,6 @@
+         }
+         // SAFETY: the entry's struct.
+         unsafe { self.bridge.call(Call::Present, &mut args) };
+-        crate::seams_present::a_present_has_returned(&args);
+         let now = Instant::now();
+         LAST_PRESENT_NS.store(now.duration_since(epoch()).as_nanos().max(1) as u64, Ordering::Relaxed);
+         let since = *p.since.get_or_insert(now);
+diff -ruN a82/crates/winmac-gpu/src/seams_present.rs c82/crates/winmac-gpu/src/seams_present.rs
+--- a82/crates/winmac-gpu/src/seams_present.rs	2026-12-24 12:02:57
++++ c82/crates/winmac-gpu/src/seams_present.rs	2026-12-24 12:02:57
+@@ -1,39 +1,27 @@
+ //! The sga layer's list for the picture of a frame (`seams_metal4::present`): asked of the layer before each
+-//! present, handed to the native library with the present, which uses it only for the frame it was made for.
+-//! Plain values here; `apps/winmac/src/seams_pass_host.rs` turns them into the layer's.
+-use std::sync::{Mutex, OnceLock};
++//! present and handed to the native library with the present. Plain values here;
++//! `apps/winmac/src/seams_pass_host.rs` turns them into the layer's.
++use std::sync::OnceLock;
+ 
+-use crate::metal::bridge::{PresentArgs, PresentFrameFacts};
++use crate::metal::bridge::PresentArgs;
+ 
+-/// What a frame was shown with: the drawable's size and, when the picture was fitted into a part of it, that
+-/// part's origin and size.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+-pub struct ShownFrame {
+-    pub drawable_size: [u32; 2],
+-    pub fitted_into: Option<([u32; 2], [u32; 2])>,
+-}
+-
+-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum ListDraws {
+-    OffScreenForTheCheck,
+     IntoTheDrawable,
+     /// Into the drawable, as all the frame's command buffer holds; the layer's native side begins the buffer,
+     /// commits it and presents the drawable.
+     AsAWholeFrame,
+ }
+ 
+-/// The layer's list for one frame: its words, the frame it was made for, where it draws, the layer's word for
+-/// the frame.
++/// The layer's list for one frame: its words and where it draws.
+ #[derive(Clone, Debug)]
+ pub struct ListOfAFrame {
+     pub words: Vec<u64>,
+-    pub made_for: ShownFrame,
+     pub draws: ListDraws,
+-    pub tag: u64,
+ }
+ 
+-/// The layer's function that gives the list for the next frame, from what the frame before was shown with.
+-pub type BeforeAFrame = fn(Option<ShownFrame>) -> Option<ListOfAFrame>;
++/// The layer's function that gives the list for the next frame.
++pub type BeforeAFrame = fn() -> Option<ListOfAFrame>;
+ 
+ struct Told {
+     before_a_frame: BeforeAFrame,
+@@ -42,7 +30,6 @@
+ }
+ 
+ static TOLD: OnceLock<Told> = OnceLock::new();
+-static SHOWN_BEFORE: Mutex<Option<ShownFrame>> = Mutex::new(None);
+ 
+ /// From now on `before_a_frame` is called before every present, and the native library counts in the words at
+ /// `results`, which must live as long as the process, what became of each frame a list came back for.
+@@ -51,39 +38,13 @@
+ }
+ 
+ // The values of `list_draws` in the native library's `present_args`.
+-const LIST_OFF_SCREEN_FOR_THE_CHECK: u64 = 1;
+-const LIST_INTO_THE_DRAWABLE: u64 = 2;
+-const LIST_AS_A_WHOLE_FRAME: u64 = 3;
++const LIST_INTO_THE_DRAWABLE: u64 = 1;
++const LIST_AS_A_WHOLE_FRAME: u64 = 2;
+ 
+-fn facts_of(frame: ShownFrame) -> PresentFrameFacts {
+-    let (origin, size) = frame.fitted_into.unwrap_or_default();
+-    PresentFrameFacts {
+-        width: u64::from(frame.drawable_size[0]),
+-        height: u64::from(frame.drawable_size[1]),
+-        fitted: u64::from(frame.fitted_into.is_some()),
+-        fitted_x: u64::from(origin[0]),
+-        fitted_y: u64::from(origin[1]),
+-        fitted_width: u64::from(size[0]),
+-        fitted_height: u64::from(size[1]),
+-    }
+-}
+-
+-fn frame_of(facts: &PresentFrameFacts) -> ShownFrame {
+-    ShownFrame {
+-        drawable_size: [facts.width as u32, facts.height as u32],
+-        fitted_into: (facts.fitted != 0).then_some((
+-            [facts.fitted_x as u32, facts.fitted_y as u32],
+-            [facts.fitted_width as u32, facts.fitted_height as u32],
+-        )),
+-    }
+-}
+-
+ /// The layer's list for the frame about to be shown, if the layer asked to be told and gives one. It must
+ /// stay alive until the present it is put into ([`put_into`]) has returned.
+ pub(crate) fn list_of_the_next_frame() -> Option<ListOfAFrame> {
+-    let told = TOLD.get()?;
+-    let shown_before = *SHOWN_BEFORE.lock().unwrap_or_else(|e| e.into_inner());
+-    (told.before_a_frame)(shown_before)
++    (TOLD.get()?.before_a_frame)()
+ }
+ 
+ /// Names `list` in the arguments of the present of its frame.
+@@ -92,30 +53,8 @@
+     args.list_words = list.words.as_ptr() as u64;
+     args.list_word_count = list.words.len() as u64;
+     args.list_draws = match list.draws {
+-        ListDraws::OffScreenForTheCheck => LIST_OFF_SCREEN_FOR_THE_CHECK,
+         ListDraws::IntoTheDrawable => LIST_INTO_THE_DRAWABLE,
+         ListDraws::AsAWholeFrame => LIST_AS_A_WHOLE_FRAME,
+     };
+     args.list_results = told.results;
+-    args.list_tag = list.tag;
+-    args.list_made_for = facts_of(list.made_for);
+-}
+-
+-/// After a present has returned: what the native library says the frame was shown with.
+-pub(crate) fn a_present_has_returned(args: &PresentArgs) {
+-    let shown = (args.shown_known != 0).then(|| frame_of(&args.shown));
+-    *SHOWN_BEFORE.lock().unwrap_or_else(|e| e.into_inner()) = shown;
+-}
+-
+-#[cfg(test)]
+-mod tests {
+-    use super::*;
+-
+-    #[test]
+-    fn a_frame_goes_to_the_native_library_and_comes_back_the_same() {
+-        let fitted = ShownFrame { drawable_size: [2412, 1450], fitted_into: Some(([46, 0], [2320, 1450])) };
+-        let stretched = ShownFrame { drawable_size: [2412, 1450], fitted_into: None };
+-        assert_eq!(frame_of(&facts_of(fitted)), fitted);
+-        assert_eq!(frame_of(&facts_of(stretched)), stretched);
+-    }
+ }
+diff -ruN a82/tools/macos/metal-bridge.sh c82/tools/macos/metal-bridge.sh
+--- a82/tools/macos/metal-bridge.sh	2026-12-24 12:02:57
++++ c82/tools/macos/metal-bridge.sh	2026-12-24 12:02:57
+@@ -188,7 +188,7 @@
+ typedef uint64_t u64;
+ 
+ // Raised whenever an entry, an argument struct or a stream command changes.
+-#define ABI 65
++#define ABI 66
+ 
+ static id<MTLDevice> device;
+ static id<MTLCommandQueue> queue;
+@@ -2340,28 +2340,20 @@
+ 
+ 
+ // `pipes_left` and `pipes_done`: the PE side's pipeline queue, for the counter's pipeline rows.
+-// What a frame is shown with, as far as a present list of the seams layer depends on it: the drawable's size and,
+-// when the picture is fitted into a part of the drawable, that part.
+-struct present_frame_facts { u64 width, height, fitted, fitted_x, fitted_y, fitted_width, fitted_height; };
+ // Where the seams layer's list of a frame draws (`list_draws`).
+ // PRESENT_LIST_AS_A_WHOLE_FRAME: the list's pass is all the frame's command buffer holds, and the layer's side begins
+ // the buffer, commits it and presents the drawable (`present_show_frame_of_the_layer`); a frame this library has
+ // more to put into it shows as PRESENT_LIST_INTO_THE_DRAWABLE, counted.
+ enum {
+-    PRESENT_LIST_NONE = 0, PRESENT_LIST_OFF_SCREEN_FOR_THE_CHECK = 1, PRESENT_LIST_INTO_THE_DRAWABLE = 2,
+-    PRESENT_LIST_AS_A_WHOLE_FRAME = 3,
++    PRESENT_LIST_NONE = 0, PRESENT_LIST_INTO_THE_DRAWABLE = 1, PRESENT_LIST_AS_A_WHOLE_FRAME = 2,
+ };
+ // `list_*`: the seams layer's present list for this frame, if `list_draws` is not PRESENT_LIST_NONE: its words, where
+-// it draws, the layer's result words (SEAMS_PRESENT_WORD_COUNT of them, alive as long as the process), the layer's
+-// word for the frame, and the frame the list was made for; it is used for no other frame. What became of the frame
+-// is counted in the result words, every frame with a list under one of them.
+-// `shown_known`, `shown` (out): what this frame was shown with, when the Metal 4 way showed it.
++// it draws, and the layer's result words (SEAMS_PRESENT_WORD_COUNT of them, alive as long as the process). What
++// became of the frame is counted in the result words, every frame with a list under one of them. Where the picture
++// lies in the drawable the layer's encoder decides (`seams_metal4_place_of_the_picture`).
+ struct present_args {
+     u64 frame, refit, texture, overlay, ok, width, height, cpu_ns, waited_ns, pipes_left, pipes_done, pq;
+-    u64 list_words, list_word_count, list_draws, list_results, list_tag;
+-    struct present_frame_facts list_made_for;
+-    u64 shown_known;
+-    struct present_frame_facts shown;
++    u64 list_words, list_word_count, list_draws, list_results;
+ };
+ // A frame the layer gave a list for stays this library's without the Metal 4 way having looked at the list: nothing
+ // is shown, or the frame is shown by the older way.
+@@ -2388,7 +2380,6 @@
+     atomic_store(&motion_window, a->frame + 1);
+     atomic_store_explicit(&hud_pipes_left, a->pipes_left, memory_order_relaxed);
+     atomic_store_explicit(&hud_pipes_done, a->pipes_done, memory_order_relaxed);
+-    a->shown_known = 0;
+     @autoreleasepool {
+         if (!layer) { present_list_frame_not_shown(a); return 0; }
+         static dispatch_once_t prewarm_once;
+diff -ruN a82/tools/metal/bridge/mtl4-fx.h c82/tools/metal/bridge/mtl4-fx.h
+--- a82/tools/metal/bridge/mtl4-fx.h	2026-12-24 12:02:57
++++ c82/tools/metal/bridge/mtl4-fx.h	2026-12-24 12:02:57
+@@ -689,19 +689,6 @@
+     [renc drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+ }
+ 
+-static struct present_frame_facts present_facts_of_frame(id<MTLTexture> target, BOOL fit, MTLViewport viewport)
+-{
+-    struct present_frame_facts facts = { .width = target.width, .height = target.height };
+-    if (fit) {
+-        facts.fitted = 1;
+-        facts.fitted_x = (u64)viewport.originX;
+-        facts.fitted_y = (u64)viewport.originY;
+-        facts.fitted_width = (u64)viewport.width;
+-        facts.fitted_height = (u64)viewport.height;
+-    }
+-    return facts;
+-}
+-
+ #if WINMAC_SEAMS
+ // Why the picture of a frame stays this path's although the layer gave a list for it (a result word), or -1.
+ static int present_list_frame_stays_the_hosts(const struct present_args *a, const struct present_picture_draw *draw) API_AVAILABLE(macos(26.0))
+@@ -710,11 +697,6 @@
+     if (a->pq) return SEAMS_PRESENT_HOSTS_HDR;
+     if (a->overlay) return SEAMS_PRESENT_HOSTS_SECOND_PLANE;
+     if (!draw->picture) return SEAMS_PRESENT_HOSTS_NO_PICTURE;
+-    const struct present_frame_facts made_for = a->list_made_for, shown = a->shown;
+-    if (made_for.width != shown.width || made_for.height != shown.height || made_for.fitted != shown.fitted
+-        || made_for.fitted_x != shown.fitted_x || made_for.fitted_y != shown.fitted_y
+-        || made_for.fitted_width != shown.fitted_width || made_for.fitted_height != shown.fitted_height)
+-        return SEAMS_PRESENT_HOSTS_ANOTHER_FRAME;
+     return -1;
+ }
+ 
+@@ -816,14 +798,11 @@
+     mtl4_disp_done_val = disp_done;
+ }
+ 
+-// The seams layer's list for the frame, encoded into the frame's command buffer where the layer wants it. Into the
+-// drawable: true if the list drew the picture there, and this path then leaves its own draw of it out. Off screen
+-// for the check: this path's draw of the picture into a texture of the check, then the list's into another;
+-// `*compared` is the compared frame, to be told when the GPU has finished, and the frame is shown as without a list.
+-// Called with `a->shown` filled in, under the submit lock.
++// The seams layer's list for the frame, encoded into the frame's command buffer: true if the list drew the picture
++// into the drawable, and this path then leaves its own draw of it out.
++// Called under the submit lock.
+ static BOOL present_with_the_list(
+-    const struct present_args *a, id<MTL4CommandBuffer> cb, id<MTLTexture> target, const struct present_picture_draw *draw,
+-    u64 frame_id, SeamsComparedPresent *__strong *compared) API_AVAILABLE(macos(26.0))
++    const struct present_args *a, id<MTL4CommandBuffer> cb, id<MTLTexture> target, const struct present_picture_draw *draw) API_AVAILABLE(macos(26.0))
+ {
+     _Atomic(uint64_t) *results = present_list_results(a);
+     int stays = present_list_frame_stays_the_hosts(a, draw);
+@@ -831,29 +810,11 @@
+         seams_present_count(results, stays);
+         return NO;
+     }
+-    const uint64_t *words = (const uint64_t *)(uintptr_t)a->list_words;
+     // A present has no mesh and no object stage: their places hold the vertex stage's table, which no present
+     // list sets anything in.
+     id<MTL4ArgumentTable> const tables[SEAMS_RENDER_STAGE_COUNT] = { draw->at_v, draw->at_f, draw->at_v, draw->at_v };
+     const SeamsPresentHost host = present_host_of_the_list(draw, target);
+-    if (a->list_draws != PRESENT_LIST_OFF_SCREEN_FOR_THE_CHECK)
+-        return seams_metal4_encode_present_list(cb, tables, words, a->list_word_count, &host, results);
+-    static SeamsPresentComparison *comparison;
+-    if (!comparison) comparison = [[SeamsPresentComparison alloc] initWithDevice:device];
+-    if (!comparison) {
+-        seams_present_count(results, SEAMS_PRESENT_NOT_COMPARED_REFUSED_BY_THE_DEVICE);
+-        return NO;
+-    }
+-    *compared = seams_metal4_begin_present_comparison(comparison, target, a->list_tag, results);
+-    if (!*compared) return NO;
+-    [cb useResidencySet:comparison.residencySet];
+-    id<MTL4RenderCommandEncoder> renc =
+-        [cb renderCommandEncoderWithDescriptor:present_picture_pass((*compared).pictureOfTheHost, draw->fit, YES, frame_id)];
+-    present_begin_picture_pass(renc, draw);
+-    present_draw_picture(renc, draw);
+-    [renc endEncoding];
+-    seams_metal4_encode_present_comparison(*compared, cb, tables, words, a->list_word_count, &host);
+-    return NO;
++    return seams_metal4_encode_present_list(cb, tables, (const uint64_t *)(uintptr_t)a->list_words, a->list_word_count, &host, results);
+ }
+ #endif
+ 
+@@ -1512,8 +1473,6 @@
+         const struct present_picture_draw whole_draw = {
+             .fit = fit, .viewport = viewport, .at_v = at_v, .at_f = at_f, .pipeline = linear_pipeline ?: pipeline, .picture = plane,
+         };
+-        a->shown = present_facts_of_frame(target, fit, viewport);
+-        a->shown_known = 1;
+         BOOL stays = present_list_frame_stays_the_hosts(a, &whole_draw) >= 0;
+         if (!stays && not_whole >= 0) seams_present_count(present_list_results(a), not_whole);
+         if (!stays && not_whole < 0) {
+@@ -1562,13 +1521,10 @@
+         .pipeline = (linear_pipeline && !scaled) ? linear_pipeline : pipeline,
+         .picture = scaled ?: plane,
+     };
+-    a->shown = present_facts_of_frame(target, fit, viewport);
+-    a->shown_known = 1;
+     BOOL list_drew_the_picture = NO;
+ #if WINMAC_SEAMS
+-    SeamsComparedPresent *compared_present = nil;
+     if (a->list_draws != PRESENT_LIST_NONE)
+-        list_drew_the_picture = present_with_the_list(a, cb_r4, target, &picture_draw, frame_id, &compared_present);
++        list_drew_the_picture = present_with_the_list(a, cb_r4, target, &picture_draw);
+ #endif
+ 
+     // After a list that drew the picture, a pass of this path follows only for what it draws over the picture.
+@@ -1634,9 +1590,6 @@
+             if (error_word) atomic_fetch_add(error_word, 1);
+             mtl4_note_fault_gen("present_real", frame_id, rdisp_gen, fb.error);
+         }
+-#if WINMAC_SEAMS
+-        if (compared_present) seams_metal4_compared_present_is_done(compared_present, !fb.error);
+-#endif
+         dispatch_semaphore_signal(rsem);
+     }];
+ 

@@ -1,0 +1,294 @@
+diff -ruN a52/apps/winmac/src/run.rs b52/apps/winmac/src/run.rs
+--- a52/apps/winmac/src/run.rs	2026-12-24 08:41:52
++++ b52/apps/winmac/src/run.rs	2026-12-24 08:53:19
+@@ -210,6 +210,7 @@
+                 present: Some(&crate::seams_pass_host::PASS_HOST),
+                 work_checks: Some(crate::seams_pass_host::WORK_CHECKS),
+                 target_texture_checks: Some(crate::seams_pass_host::TARGET_TEXTURE_CHECKS),
++                target_texture_adoption: Some(crate::seams_pass_host::TARGET_TEXTURE_ADOPTION),
+                 resource_checks: Some(crate::seams_pass_host::RESOURCE_CHECKS),
+             },
+             report_path,
+diff -ruN a52/apps/winmac/src/seams_pass_host.rs b52/apps/winmac/src/seams_pass_host.rs
+--- a52/apps/winmac/src/seams_pass_host.rs	2026-12-24 08:41:52
++++ b52/apps/winmac/src/seams_pass_host.rs	2026-12-24 08:53:19
+@@ -200,6 +200,43 @@
+ 
+ static TEXTURES_MADE_FOR_THE_LAYER: OnceLock<fn(&seams::live::host::TextureMadeByTheHost)> = OnceLock::new();
+ 
++pub(crate) const TARGET_TEXTURE_ADOPTION: seams::live::host::TargetTextureAdoption = seams::live::host::TargetTextureAdoption {
++    take_textures_from,
++    forget_textures_at: host::forget_target_textures_at,
++};
++
++static OFFERS_OF_THE_LAYER: OnceLock<seams::live::host::TargetTextureOffers> = OnceLock::new();
++
++fn take_textures_from(offers_of_the_layer: seams::live::host::TargetTextureOffers) {
++    let _ = OFFERS_OF_THE_LAYER.set(offers_of_the_layer);
++    host::take_target_textures_from(host::TargetTextureOffers {
++        words_for: |made| (OFFERS_OF_THE_LAYER.get()?.words_for)(&in_the_layers_words(made)),
++        taken: |memory, status| {
++            if let Some(offers) = OFFERS_OF_THE_LAYER.get() {
++                (offers.taken)(memory, status);
++            }
++        },
++    });
++}
++
++fn in_the_layers_words(made: &host::TargetTextureMade) -> seams::live::host::TextureMadeByTheHost {
++    seams::live::host::TextureMadeByTheHost {
++        memory: made.memory,
++        pixel_format: made.pixel_format,
++        texture_type: made.texture_type,
++        width: made.width,
++        height: made.height,
++        depth: made.depth,
++        layer_count: made.layer_count,
++        mip_count: made.mip_count,
++        sample_count: made.sample_count,
++        usage: made.usage,
++        storage_mode: made.storage_mode,
++        with_more_usage_than_asked: made.with_more_usage_than_asked,
++        placed_in_a_pool: made.placed_in_a_pool,
++    }
++}
++
+ fn tell_of_textures_made(watch_of_the_layer: fn(&seams::live::host::TextureMadeByTheHost)) {
+     let _ = TEXTURES_MADE_FOR_THE_LAYER.set(watch_of_the_layer);
+     host::tell_of_target_textures_made(|made| {
+diff -ruN a52/crates/winmac-gpu/src/metal/bridge.rs b52/crates/winmac-gpu/src/metal/bridge.rs
+--- a52/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 08:08:34
++++ b52/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 08:52:50
+@@ -21,7 +21,7 @@
+ 
+ /// The library's version of the entries, structs and stream commands;
+ /// raised with any change (tools/macos/metal-bridge.sh has the same).
+-pub(crate) const ABI: u64 = 52;
++pub(crate) const ABI: u64 = 54;
+ 
+ /// The library's entries, by their index in `__wine_unix_call_funcs`.
+ #[derive(Clone, Copy, Debug)]
+@@ -60,6 +60,19 @@
+     HostMemory = 29,
+     HdrDisplay = 30,
+     TextureDescribed = 31,
++    SeamsTargetTexture = 32,
++}
++
++/// Entry 32 (`seams_target_texture`): a texture the seams layer describes in `words` and its native code makes;
++/// the library takes it among its objects. `status` is the maker's word.
++#[repr(C)]
++#[derive(Default, Clone, Copy, Debug)]
++pub(crate) struct SeamsTargetTextureArgs {
++    pub(crate) words: [u64; 8],
++    pub(crate) status: u64,
++    pub(crate) ok: u64,
++    pub(crate) handle: u64,
++    pub(crate) resource_id: u64,
+ }
+ 
+ /// Entry 26 (`archive_stats`): binary archive and Metal 4 / Metal 3 compiler summary.
+diff -ruN a52/crates/winmac-gpu/src/metal/mod.rs b52/crates/winmac-gpu/src/metal/mod.rs
+--- a52/crates/winmac-gpu/src/metal/mod.rs	2026-12-24 08:08:34
++++ b52/crates/winmac-gpu/src/metal/mod.rs	2026-12-24 08:52:50
+@@ -821,6 +821,15 @@
+         (desc.ok != 0).then_some(Object { handle: desc.handle, resource_id: desc.resource_id })
+     }
+ 
++    /// A texture the seams layer describes in `words`, made by the layer's native code and taken among the
++    /// library's objects. The error is the maker's status word.
++    pub(crate) fn seams_target_texture(&self, words: [u64; 8]) -> Result<Object, u64> {
++        let mut a = bridge::SeamsTargetTextureArgs { words, ..Default::default() };
++        // SAFETY: the entry's struct.
++        unsafe { self.bridge.call(Call::SeamsTargetTexture, &mut a) };
++        if a.ok != 0 { Ok(Object { handle: a.handle, resource_id: a.resource_id }) } else { Err(a.status) }
++    }
++
+     /// What the library's texture `texture` is, asked of the object itself. Changes nothing.
+     pub(crate) fn texture_described(&self, texture: Handle) -> Option<bridge::TextureDescribedArgs> {
+         let mut described = bridge::TextureDescribedArgs { texture, ..Default::default() };
+diff -ruN a52/crates/winmac-gpu/src/metal/texture.rs b52/crates/winmac-gpu/src/metal/texture.rs
+--- a52/crates/winmac-gpu/src/metal/texture.rs	2026-12-24 08:29:34
++++ b52/crates/winmac-gpu/src/metal/texture.rs	2026-12-24 08:52:50
+@@ -393,6 +393,30 @@
+     drop(evicted);
+ }
+ 
++/// seams: the textures the GPU writes that the table keeps for `memory` leave it, whatever their shape. For the
++/// layer, when the title's texture there is given back or a new one is made there: the next look-up makes a
++/// texture anew. A heap slot's view or a list on its way keeps the old one alive as after any eviction; the
++/// caller knows the title's object they were for is gone, so no look-up for it comes again.
++pub(crate) fn forget_targets_at(memory: usize) -> usize {
++    let mut gone = Vec::new();
++    {
++        let mut s = shard(memory).0.write().unwrap_or_else(|e| e.into_inner());
++        let keys: Vec<_> = s.map.iter().filter(|(_, t)| t.target && t.memory == memory).map(|(&k, _)| k).collect();
++        if keys.is_empty() {
++            return 0;
++        }
++        s.forget_gen = s.forget_gen.wrapping_add(1);
++        for k in keys {
++            if let Some(t) = s.map.remove(&k) {
++                t.evicted.store(true, Ordering::Release);
++                s.remove_by_memory(memory, &k);
++                gone.push(t);
++            }
++        }
++    }
++    gone.len()
++}
++
+ /// mac (`WINMAC_METAL_TARGET_EVICT=1`, off unless set): lets go of the
+ /// render targets the title has done with. A target is otherwise kept for
+ /// good ([`forget_at`] keeps it, the pass below skips it), which is right
+@@ -2304,9 +2328,7 @@
+     };
+     // mac (`WINMAC_METAL_ALIAS_SHARE`): a target of the title's alias pool is placed in the pool's heap,
+     // over the targets the title has share its pages (`super::poolheap`).
+-    let placed = if target && drop == 0 { super::poolheap::place(memory, &args) } else { None };
+-    if target {
+-        crate::seams_pass::a_target_texture_is_made(&crate::seams_pass::TargetTextureMade {
++    let told = |placed_in_a_pool| crate::seams_pass::TargetTextureMade {
+             memory: memory as u64,
+             pixel_format: args.format,
+             texture_type: args.kind,
+@@ -2319,8 +2341,14 @@
+             usage: args.usage,
+             storage_mode: args.storage,
+             with_more_usage_than_asked: more != 0,
+-            placed_in_a_pool: placed.is_some(),
+-        });
++            placed_in_a_pool,
++    };
++    // seams: the layer is asked first for a texture of its own making, with memory of its own. One it gives is
++    // not placed in the pool and not told as made by this host.
++    let of_the_layer = if target && card.is_none() { crate::seams_pass::target_texture_of_the_layer(&told(false)) } else { None };
++    let placed = if target && drop == 0 && of_the_layer.is_none() { super::poolheap::place(memory, &args) } else { None };
++    if target && of_the_layer.is_none() {
++        crate::seams_pass::a_target_texture_is_made(&told(placed.is_some()));
+     }
+     let placed = placed.and_then(|(heap, offset, placement)| match m.placed_texture(heap.handle(), offset, &args) {
+         Some(made) => Some((made, (heap, placement))),
+@@ -2329,9 +2357,10 @@
+             None
+         }
+     });
+-    let (made, pool) = match placed {
+-        Some((made, pool)) => (made, Some(pool)),
+-        None => (m.texture(args)?, None),
++    let (made, pool) = match (placed, of_the_layer) {
++        (Some((made, pool)), _) => (made, Some(pool)),
++        (None, Some(of_the_layer)) => (of_the_layer, None),
++        (None, None) => (m.texture(args)?, None),
+     };
+     Some(MetalTexture {
+         handle: made.handle,
+diff -ruN a52/crates/winmac-gpu/src/seams_pass.rs b52/crates/winmac-gpu/src/seams_pass.rs
+--- a52/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 08:41:52
++++ b52/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 08:52:50
+@@ -438,6 +438,41 @@
+     }
+ }
+ 
++/// What the layer answers when this host is about to make a texture the GPU writes: the words of the description
++/// its own texture is made from, if it has one to give for that memory now. `taken` then says what became of it.
++#[derive(Clone, Copy)]
++pub struct TargetTextureOffers {
++    /// Called on the making thread, under no lock of this host's textures. Must not call back into them.
++    pub words_for: fn(&TargetTextureMade) -> Option<[u64; 8]>,
++    /// `status` 0: the texture of the layer's making stands for `memory` now; else the maker's word, and this
++    /// host makes its own.
++    pub taken: fn(memory: u64, status: u64),
++}
++
++static TARGET_TEXTURE_OFFERS: OnceLock<TargetTextureOffers> = OnceLock::new();
++
++/// From now on the layer is asked for a texture of its own each time this host is about to make one the GPU writes.
++pub fn take_target_textures_from(offers: TargetTextureOffers) {
++    let _ = TARGET_TEXTURE_OFFERS.set(offers);
++}
++
++/// The layer's texture for what this host is about to make, taken among the library's objects; nothing when the
++/// layer gives none or its maker refuses.
++pub(crate) fn target_texture_of_the_layer(made: &TargetTextureMade) -> Option<crate::metal::Object> {
++    let offers = TARGET_TEXTURE_OFFERS.get()?;
++    let words = (offers.words_for)(made)?;
++    let taken = crate::metal::metal()?.seams_target_texture(words);
++    (offers.taken)(made.memory, taken.as_ref().err().copied().unwrap_or(0));
++    taken.ok()
++}
++
++/// This host lets go of the textures the GPU writes that it keeps for `memory`: the next one asked for there is
++/// made anew, and the layer is asked first. What still names the old ones (a view in a heap slot, a list on its
++/// way) keeps them until it is done. Gives back how many left the table.
++pub fn forget_target_textures_at(memory: u64) -> u64 {
++    crate::metal::texture::forget_targets_at(memory as usize) as u64
++}
++
+ /// The title memory this host knows the texture of resource object `object` by; nothing for a buffer and for no
+ /// object. Asking changes nothing here.
+ pub fn memory_of_a_texture(object: usize) -> Option<u64> {
+diff -ruN a52/tools/macos/metal-bridge.sh b52/tools/macos/metal-bridge.sh
+--- a52/tools/macos/metal-bridge.sh	2026-12-24 08:08:34
++++ b52/tools/macos/metal-bridge.sh	2026-12-24 08:52:50
+@@ -91,7 +91,7 @@
+ seams_native="$(cd "$(dirname "$0")/../../.." && pwd)/gta6-ports/binja/seams/metal4/native"
+ seams_flags=
+ if [ -f "$seams_native/metal4_pass_encoder.m" ]; then
+-    seams_flags="-mmacosx-version-min=$(sw_vers -productVersion | cut -d. -f1).0 -DWINMAC_SEAMS=1 -I$seams_native $seams_native/metal4_encoder.m $seams_native/metal4_texture_copies.m $seams_native/metal4_copy_compare.m $seams_native/metal4_pass_encoder.m $seams_native/metal4_pass_steps.m $seams_native/metal4_pass_targets.m $seams_native/metal4_pass_compare.m $seams_native/metal4_present.m"
++    seams_flags="-mmacosx-version-min=$(sw_vers -productVersion | cut -d. -f1).0 -DWINMAC_SEAMS=1 -I$seams_native $seams_native/metal4_encoder.m $seams_native/metal4_texture_copies.m $seams_native/metal4_copy_compare.m $seams_native/metal4_pass_encoder.m $seams_native/metal4_pass_steps.m $seams_native/metal4_pass_targets.m $seams_native/metal4_pass_compare.m $seams_native/metal4_present.m $seams_native/metal4_target_textures.m"
+ fi
+ 
+ # The launcher needs the same family before the title chooses its output size.
+@@ -188,7 +188,7 @@
+ typedef uint64_t u64;
+ 
+ // Raised whenever an entry, an argument struct or a stream command changes.
+-#define ABI 52
++#define ABI 54
+ 
+ static id<MTLDevice> device;
+ static id<MTLCommandQueue> queue;
+@@ -9159,6 +9159,34 @@
+ // type (MTLTextureType), levels, slices and samples, and, where it is a view of another texture, the level and
+ // slice of that texture it starts at and its channel order (as `swizzle` of make_view; 0: the format's own).
+ // For a check of the seams layer; changes nothing.
++// 32 (WINMAC_SEAMS): a texture for colour targets that the seams layer describes and its own native code makes
++// (`seamsMakeTargetTexture`, words as `TargetTextureDescription::words`). This library only takes it among its
++// objects as it takes one of its own: resident, counted, handed out. `status` is the maker's word (0: made).
++struct seams_target_texture_args { u64 words[8]; u64 status, ok, handle, resource_id; };
++#if WINMAC_SEAMS
++#import "metal4_target_textures.h"
++#endif
++static NTSTATUS seams_target_texture(void *p)
++{
++    struct seams_target_texture_args *a = p;
++    a->ok = 0;
++#if WINMAC_SEAMS
++    @autoreleasepool {
++        SeamsTargetTextureStatus status = SeamsTargetTextureMade;
++        id<MTLTexture> t = seamsMakeTargetTexture(device, a->words, &status);
++        a->status = (u64)status;
++        if (!t) return 0;
++        make_resident(t);
++        atomic_fetch_add(&mem_tex, (long long)t.allocatedSize);
++        tex_census_note(t, 0);
++        a->resource_id = t.gpuResourceID._impl;
++        a->handle = hand_out(t);
++        a->ok = 1;
++    }
++#endif
++    return 0;
++}
++
+ struct texture_described_args { u64 texture, ok, format, type, levels, slices, samples, is_view, parent_level, parent_slice, swizzle, usage, storage; };
+ static NTSTATUS texture_described(void *p)
+ {
+@@ -9575,6 +9603,7 @@
+     host_memory,
+     hdr_display,
+     texture_described,
++    seams_target_texture,
+ };
+ OBJC
+ /usr/bin/clang -include "$out/winmac-family.h" -arch "$clang_arch" "$@" -O2 -g -fobjc-arc -fvisibility=hidden \

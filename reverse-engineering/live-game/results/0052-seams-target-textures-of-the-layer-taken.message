@@ -1,0 +1,34 @@
+Seams: textures of the layer's making taken where this host would make a render target
+
+For the layer's switch target_textures_of_the_layer=answer. Bridge ABI 52 -> 54
+(53 is the lead's: if 0053's bump lands first, the two ABI lines of this patch
+need the number they then find). Goes with the layer's commit of the same
+step on branch seams-record-after-writes; neither builds without the other
+(HostServices.target_texture_adoption, TargetTextureAdoption,
+TargetTextureOffers).
+
+- Bridge: entry 32, seams_target_texture. The texture is made by the layer's
+  own native code (seamsMakeTargetTexture, metal4_target_textures.m, now in
+  the list of the layer's sources) from the eight words of the layer's
+  description; this library only takes it among its objects as one of its
+  own (resident, counted, handed out). The maker's status comes back.
+- metal/texture.rs, make_as: before a texture the GPU writes is made, the
+  layer is asked for one of its own for that memory
+  (seams_pass::target_texture_of_the_layer). One it gives has memory of its
+  own: it is not placed in the alias pool, and it is not told as made by this
+  host. Where the layer gives none, or its maker refuses, everything is as
+  before.
+- metal/texture.rs, forget_targets_at: the textures the GPU writes that the
+  table keeps for a memory leave it. The layer calls it when the title makes
+  a texture it will offer for (so the next look-up asks the layer and does
+  not find an older object's texture) and when the title gives such a
+  texture back.
+- No change to the eviction: it lets a target go only when no texture of the
+  title's of its size stands at its memory, so one the title still has is
+  not evicted, the layer's or this host's.
+- seams_pass: TargetTextureOffers, take_target_textures_from,
+  forget_target_textures_at. apps/winmac: TARGET_TEXTURE_ADOPTION.
+
+Checked here: cargo check of winmac-gpu and winmac for arm64ec against the
+layer's branch; the library built for arm64 with the entry and the layer's
+maker in it. Not run.

@@ -1,0 +1,165 @@
+//! The menus, the map and all writing keep the size they were made for. The game lays them out
+//! for 3840x2160 and never scales them, so on a smaller picture they are too large. The layout
+//! goes on in that size, and where it meets the picture it is brought to the picture's.
+//! The places and what becomes of them are WinMac's (`virtual_ui.rs`), found here by pattern.
+use super::detours::{code_near_the_game, distance};
+use super::{code_of_the_game, write};
+use crate::patterns::Pattern;
+use crate::settings::{self, Size};
+
+const LAID_OUT: Size = Size { width: 3840, height: 2160 };
+
+/// What answers the layout's questions for the picture's width, its height, and both.
+const WIDTH: &str = "8B 05 0E 5A 3B 04 C3";
+const HEIGHT: &str = "8B 05 22 5A 3B 04 C3";
+const BOTH: &str = "8B 05 FE C0 62 08 89 02 8B 05 FA C0 62 08 41 89 00 C3";
+
+/// Three who ask the same, but mean the picture. The methods for that stand 18h bytes earlier in
+/// the table; with each, where its calls name the method.
+const MEAN_THE_PICTURE: [(&str, &[(usize, u8)]); 3] = [
+    ("48 8B 06 48 89 F1 FF 50 28 89 C7 48 8B 06 48 89 F1 FF 50 20", &[(8, 0x10), (19, 0x08)]),
+    ("48 8B 01 FF 50 30 C4 E1 FA 2C 87 34 9A 01 00", &[(5, 0x18)]),
+    ("4C 8B 08 41 FF 51 30 C5 F9 6E 07 C4 E2 79 59 0D", &[(6, 0x18)]),
+];
+
+/// `mov rax, [rdi] ; call [rax+60h]`: a film is given its part of the picture, at `rdx`.
+const A_FILMS_PLACE: &str = "48 8B 07 FF 50 60 48 8B 07 48 89 F9 FF 50 78";
+/// `vmovsd [rsi+0Ch], xmm0`: where the pointer is, for finding what it is over on the map.
+const POINTER_ON_THE_MAP: &str = "C5 FB 11 46 0C E8 55 D3 EA 02 48 8B 0F 48 89 DA";
+/// The pointer's place in the world: by its place in the picture, or by its share of it.
+const POINTER_IN_THE_WORLD: &str =
+    "C5 FB 10 87 40 01 00 00 48 8B 88 C0 01 00 00 48 8D 54 24 20 49 89 F1 C5 F8 29 02 E8 23 9C 75 00";
+const POINTERS_SHARE: u8 = 0xa8;
+const WORLD_BY_SHARE: &str = "48 83 EC 38 C5 F8 28 02 48 8D 54 24 20 C5 F8 29 02 E8 0A EB FF FF 90 48 83 C4 38 C3";
+/// The share of the picture at a place in it.
+const SHARE_OF_THE_PICTURE: &str = "56 57 53 48 83 EC 30 4C 89 C6 48 89 D7 E8 BE E6 FF FF 48 8D 5C 24 28 48 89 C1 48 89 DA E8 2E 4B FB FF";
+/// Two that only hand a place in the picture on to the function behind them.
+const HAND_A_PLACE_ON: [&str; 2] = [
+    "48 83 EC 28 C5 FB 10 02 48 8D 54 24 20 48 83 C1 10 C5 FB 11 02 E8 06 00 00 00 90 48 83 C4 28 C3",
+    "48 83 EC 38 C5 F8 28 02 48 8D 54 24 20 48 83 C1 10 C5 F8 29 02 E8 06 00 00 00 90 48 83 C4 38 C3",
+];
+
+const CALL: u8 = 0xe8;
+const NOTHING: u8 = 0x90;
+
+/// `mov eax, value ; ret`
+fn answers(value: u32) -> Vec<u8> {
+    [&[0xb8][..], &value.to_le_bytes(), &[0xc3]].concat()
+}
+
+/// `mov eax, factor ; vmovd xmm1, eax ; vshufps xmm1, xmm1, xmm1, 0`
+fn factor_in_xmm1(factor: f32) -> Vec<u8> {
+    [&[0xb8][..], &factor.to_le_bytes(), &[0xc5, 0xf9, 0x6e, 0xc8, 0xc5, 0xf0, 0xc6, 0xc9, 0x00]].concat()
+}
+
+/// A film over the whole layout gets the whole picture, its cut the same share of it and at
+/// least one point, and its scale. Then on to the film's own method.
+fn film_to_the_picture(shown: Size) -> Vec<u8> {
+    let smaller = shown.width as f32 / LAID_OUT.width as f32;
+    let body = [
+        &[0xc7, 0x02][..], // mov dword [rdx], width
+        &shown.width.to_le_bytes(),
+        &[0xc7, 0x42, 0x04], // mov dword [rdx+4], height
+        &shown.height.to_le_bytes(),
+        &[0xc5, 0xfa, 0x6f, 0x42, 0x08], // vmovdqu xmm0, [rdx+8]
+        &[0xc5, 0xf8, 0x5b, 0xc0],       // vcvtdq2ps xmm0, xmm0
+        &factor_in_xmm1(smaller),
+        &[0xc5, 0xf8, 0x59, 0xc1],             // vmulps xmm0, xmm0, xmm1
+        &[0xc5, 0xf9, 0x5b, 0xc0],             // vcvtps2dq xmm0, xmm0
+        &[0xc5, 0xf9, 0xd6, 0x42, 0x08],       // vmovq [rdx+8], xmm0
+        &[0xc5, 0xf9, 0x70, 0xc0, 0x0e],       // vpshufd xmm0, xmm0, 0Eh
+        &[0xb8, 1, 0, 0, 0],                   // mov eax, 1
+        &[0xc5, 0xf9, 0x6e, 0xc8],             // vmovd xmm1, eax
+        &[0xc5, 0xf9, 0x70, 0xc9, 0x00],       // vpshufd xmm1, xmm1, 0
+        &[0xc4, 0xe2, 0x79, 0x3d, 0xc1],       // vpmaxsd xmm0, xmm0, xmm1
+        &[0xc5, 0xf9, 0xd6, 0x42, 0x10],       // vmovq [rdx+10h], xmm0
+        &[0xc7, 0x42, 0x2c],                   // mov dword [rdx+2Ch], scale
+        &smaller.recip().to_le_bytes(),
+    ]
+    .concat();
+    let height_is_other = [&[0x81, 0x7a, 0x04][..], &LAID_OUT.height.to_le_bytes(), &[0x75, body.len() as u8]].concat();
+    let past_both = (height_is_other.len() + body.len()) as u8;
+    let width_is_other = [&[0x81, 0x3a][..], &LAID_OUT.width.to_le_bytes(), &[0x75, past_both]].concat();
+    // mov rax, [rdi] ; jmp [rax+60h]
+    [width_is_other, height_is_other, body, vec![0x48, 0x8b, 0x07, 0xff, 0x60, 0x60]].concat()
+}
+
+/// `vmulps xmm0, xmm0, xmm1 ; vmovsd [rsi+0Ch], xmm0 ; ret`
+fn pointer_to_the_picture(smaller: f32) -> Vec<u8> {
+    [&factor_in_xmm1(smaller)[..], &[0xc5, 0xf8, 0x59, 0xc1, 0xc5, 0xfb, 0x11, 0x46, 0x0c, 0xc3]].concat()
+}
+
+/// The place at `r8` divided by the picture's size, to `rdx`.
+fn share_of_the_picture(shown: Size) -> Vec<u8> {
+    [
+        &[0xb8][..], // mov eax, width
+        &(shown.width as f32).to_le_bytes(),
+        &[0xc5, 0xf9, 0x6e, 0xc0, 0xb8], // vmovd xmm0, eax ; mov eax, height
+        &(shown.height as f32).to_le_bytes(),
+        &[0xc4, 0xe3, 0x79, 0x22, 0xc0, 0x01], // vpinsrd xmm0, xmm0, eax, 1
+        &[0xc4, 0xc1, 0x7b, 0x10, 0x08],       // vmovsd xmm1, [r8]
+        &[0xc5, 0xf0, 0x5e, 0xc0],             // vdivps xmm0, xmm1, xmm0
+        &[0xc5, 0xf8, 0x13, 0x02, 0xc3],       // vmovlps [rdx], xmm0 ; ret
+    ]
+    .concat()
+}
+
+/// The place at `rdx` made smaller and `rcx` moved on by 10h, as before; the function handed to
+/// follows right behind the 32 bytes.
+fn hand_on_smaller(smaller: f32) -> Vec<u8> {
+    let place = [0xc5, 0xfb, 0x10, 0x02, 0xc5, 0xf8, 0x59, 0xc1, 0xc5, 0xf8, 0x13, 0x02];
+    let mut code = [&factor_in_xmm1(smaller)[..], &place, &[0x48, 0x83, 0xc1, 0x10]].concat();
+    code.resize(32, NOTHING);
+    code
+}
+
+/// No thread of the game runs yet. After an error the game must not be started.
+pub fn change() -> Result<(), String> {
+    let Some(shown) = settings::shown_size().filter(|shown| shown.width != LAID_OUT.width) else { return Ok(()) };
+    let smaller = shown.width as f32 / LAID_OUT.width as f32;
+    let (code_at, code) = code_of_the_game().ok_or("the menus: the game's image has no code")?;
+    let find = |pattern: &str| {
+        Pattern::new(pattern).only_place(code).ok_or_else(|| format!("the menus: {pattern} is not found once in the game's code"))
+    };
+    let call_to = |place: usize, target: usize| -> Result<Vec<u8>, String> {
+        let distance = distance(code_at as usize + place + 1, target).ok_or("the menus: a way is too long")?;
+        Ok([&[CALL][..], &distance].concat())
+    };
+    let near = |made: Vec<u8>| {
+        code_near_the_game(made.len(), |_| Some(made)).map(|at| at as usize).ok_or("the menus: there is no memory near the game's code")
+    };
+
+    // All is found before anything is written.
+    let mut changes = vec![
+        (find(WIDTH)?, answers(LAID_OUT.width)),
+        (find(HEIGHT)?, answers(LAID_OUT.height)),
+        (find(SHARE_OF_THE_PICTURE)?, share_of_the_picture(shown)),
+    ];
+    // mov dword [rdx], width ; mov dword [r8], height ; ret
+    let both = [&[0xc7, 0x02][..], &LAID_OUT.width.to_le_bytes(), &[0x41, 0xc7, 0x00], &LAID_OUT.height.to_le_bytes(), &[0xc3]];
+    changes.push((find(BOTH)?, both.concat()));
+    for (asks, methods) in MEAN_THE_PICTURE {
+        let place = find(asks)?;
+        changes.extend(methods.iter().map(|(named, method)| (place + named, vec![*method])));
+    }
+    for hands_on in HAND_A_PLACE_ON {
+        changes.push((find(hands_on)?, hand_on_smaller(smaller)));
+    }
+    let film = find(A_FILMS_PLACE)?;
+    changes.push((film, [call_to(film, near(film_to_the_picture(shown))?)?, vec![NOTHING]].concat()));
+    let pointer = find(POINTER_ON_THE_MAP)?;
+    changes.push((pointer, call_to(pointer, near(pointer_to_the_picture(smaller))?)?));
+    let in_the_world = find(POINTER_IN_THE_WORLD)?;
+    const READ: usize = 4;
+    const CALLS: usize = 27;
+    changes.push((in_the_world + READ, u32::from(POINTERS_SHARE).to_le_bytes().to_vec()));
+    changes.push((in_the_world + CALLS, call_to(in_the_world + CALLS, code_at as usize + find(WORLD_BY_SHARE)?)?));
+
+    for (place, bytes) in changes {
+        // SAFETY: a place found in the game's code, with the instructions its pattern says.
+        if !unsafe { write(code_at.add(place), &bytes) } {
+            return Err("the menus: the game's code cannot be written".into());
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,2 @@
+// str.js <address…>: the text at an address of the image
+const fs=require('fs'),b=fs.readFileSync(__dirname+'/../game_scarlett_master.original.exe');const pe=b.readUInt32LE(0x3c),n=b.readUInt16LE(pe+6),sz=b.readUInt16LE(pe+20);for(const x of process.argv.slice(2)){const r=parseInt(x,16)-0x140000000;for(let i=0;i<n;i++){const h=pe+24+sz+40*i,v=b.readUInt32LE(h+12);if(r>=v&&r<v+b.readUInt32LE(h+16)){const o=r-v+b.readUInt32LE(h+20);console.log(x,JSON.stringify(b.toString('latin1',o,b.indexOf(0,o)).slice(0,200)),b.subarray(o,o+16).toString('hex'))}}}

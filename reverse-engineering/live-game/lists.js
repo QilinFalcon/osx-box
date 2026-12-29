@@ -1,0 +1,2 @@
+const {read,readAll}=require('./probe.js');const pool=read(0x14712b5f0,8).readBigUInt64LE(),base=read(pool,8).readBigUInt64LE();for(let i=0;i<3;i++){const v=read(base+BigInt(i*0xc50),0x480);console.log('view',i);for(let k=0;k<10;k++){const s=v.subarray(0x290+k*0x30,0x290+k*0x30+0x30);console.log('  bucket',k,s.toString('hex').match(/.{16}/g).map(x=>BigInt('0x'+Buffer.from(x,'hex').reverse().toString('hex')).toString(16)).join(' '))}}
+console.log([0x147128834,0x147128838,0x14712883c,0x147128840,0x147128844].map(a=>a.toString(16)+'='+read(a,4).readFloatLE()).join(' '));

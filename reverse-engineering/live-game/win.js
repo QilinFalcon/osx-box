@@ -1,0 +1,5 @@
+// win.js <tag>: per scene, the UTC window from 42 s after the scene starts (picture taken at 36 s) to 2 s before it ends, frame rate, GPU ms, and the captures inside it.
+const fs=require('fs');const tag=process.argv[2];const S=fs.readFileSync(`data/${tag}.scenes`,'utf8').trim().split('\n').map(l=>l.split(' '));const log=fs.readFileSync(process.env.HOME+`/Downloads/winmac-recorder/bench-logs/${tag}.log`,'latin1').replace(/\x1b\[[0-9;]*m/g,'');
+const R=[...log.matchAll(/^(\S+Z)\s.*metal frame summary frame=(\d+) fps=([\d.]+).*? gpu_ms=([\d.]+)/gm)].map(m=>[Date.parse(m[1]),+m[2],+m[3],+m[4]]);
+for(let i=0;i<S.length-1;i++){const a=S[i][0]*1000+42e3,b=S[i+1][0]*1000-2e3;const r=R.filter(x=>x[0]>=a&&x[0]<b);const avg=k=>(r.reduce((s,x)=>s+x[k],0)/r.length).toFixed(1);const F=fs.readdirSync('frames').filter(f=>/^frame-/.test(f)).filter(f=>{const t=fs.statSync('frames/'+f).mtimeMs;return t>=a&&t<b}).map(f=>'frames/'+f);
+console.log([S[i][1],new Date(a).toISOString().slice(0,19),new Date(b).toISOString().slice(0,19),avg(2),avg(3),F.join(' ')].join('|'))}

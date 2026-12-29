@@ -1,0 +1,5 @@
+// keptslots.js <hash-n>...: slots of kept dispatches (work/keep): ranges that overlap although one is written, and the program's name and atomics
+const fs=require('fs'),os=require('os'),D=__dirname+'/../work/keep/';const name={};for(const l of fs.readFileSync(os.homedir()+'/Downloads/winmac-recorder/bench-logs/reach1.log','latin1').replace(/\x1b\[[0-9;]*m/g,'').split('\n')){const m=/hash="(\w+)" program=(\S+)/.exec(l);if(m)name[m[1]]=m[2]}
+for(const k of process.argv.slice(2)){const s=[];for(const l of fs.readFileSync(D+k+'.txt','utf8').split('\n')){const m=/^slot (\d+) (\w+) base (\w+) length (\d+) at (\w+) bytes (\d+).*words (.*)/.exec(l);if(m&&+m[6])s.push({i:+m[1],k:m[2],a:BigInt('0x'+m[5]),n:BigInt(m[6]),w:m[7].split(' ')})}
+const o=[];for(let i=0;i<s.length;i++)for(let j=i+1;j<s.length;j++)if((s[i].k=='write'||s[j].k=='write')&&s[i].a<s[j].a+s[j].n&&s[j].a<s[i].a+s[i].n)o.push(`${s[i].i}${s[i].k[0]}/${s[j].i}${s[j].k[0]}`);
+console.log(k,name[k.split('-')[0]]||'?','| overlaps:',o.join(' ')||'none','| written slots:',s.filter(x=>x.k=='write').map(x=>x.n+'b fmt'+parseInt(x.w[0],16)).join(', '))}

@@ -1,0 +1,23 @@
+seams: what this host attaches for a colour target view, described (ABI 50)
+
+For the sga layer's check of the colour target views it describes itself
+(`seams/src/live/comparing_target_views.rs`). A check's word only: nothing here is used to
+draw, and asking changes nothing.
+
+- Bridge, ABI 49 -> 50: entry 31 `texture_described` reads a texture of the library from the
+  object itself: pixelFormat, textureType, mipmapLevelCount, arrayLength, sampleCount, and
+  for a view its parentRelativeLevel, parentRelativeSlice and swizzle. No stream command, no
+  result words.
+- `seams_pass::colour_target_described(view)`: for the texture `texture_of_target` attaches
+  for a colour view, that description together with the level, first slice and slice count
+  of this host's own attachment, counted in the title's texture. Nothing for a depth view
+  and for a view this host attaches nothing for.
+- `apps/winmac/src/seams_pass_host.rs`: `WorkChecks::colour_target_view` hands it to the
+  layer in the layer's words.
+
+Needs the seams commit that declares `WorkChecks::colour_target_view`; apply both together.
+
+Made against 0a7c770 with the bridge test 0039 on it (`diff -ruN a38 b38`, apply with
+`patch -p1`). Checked: `cargo check -p winmac-gpu -p winmac --target
+arm64ec-pc-windows-msvc` passes against that seams commit; `tools/macos/metal-bridge.sh`
+compiles the library for arm64 with the new entry. Nothing run, no GPU.

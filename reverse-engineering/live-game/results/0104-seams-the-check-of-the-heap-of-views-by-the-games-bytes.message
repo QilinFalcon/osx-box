@@ -1,0 +1,10 @@
+Seams: the check of the layer's heap of views asks where this host has bytes
+
+For the seams layer's check of its heap of views, gone with it: where this
+host has bytes of the title for the GPU (address_of_bytes_for_the_gpu), so
+that two entries with different addresses can be held as the same bytes.
+
+The address a record's call came from is no longer passed on: under arm64ec
+the walk of the stack gives a thunk. object::caller_address and
+RecordsTold::with_the_callers go. No ABI change; needs the layer's
+RecordsToldToTheLayer without called_from.

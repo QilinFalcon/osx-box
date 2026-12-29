@@ -1,0 +1,13 @@
+Seams: a view of a streamed texture of the layer from a level (ABI 70)
+
+One more question of bridge entry 36 (what 4), passed on to the layer's own native code
+(seamsViewOfAStreamedTextureFrom): a view of a texture of call 1 that shows the levels
+from a first level on. The library hands the view out as any object of its own and gives
+the id an entry of a heap names it by; it is released as the texture is, by the layer,
+before the texture. Nothing of this host names such a view: the layer keeps the id for
+the entries it will write when the heap of views is its own. Without the layer's switch
+streamed_textures_of_the_layer nothing changes here.
+
+Temporary: goes with entry 36, when the layer has its own device and queue.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

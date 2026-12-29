@@ -1,0 +1,2 @@
+// slotcall <hexoffset...>: functions with an indirect call through that table offset
+const {T,find,S,E}=require('./reachjs.js');for(const s of process.argv.slice(2)){const d=parseInt(s,16);const m=new Map;for(let o=1;o+6<T.length;o++)if(T[o]===0xff&&(T[o+1]&0x38)===0x10&&(T[o+1]>>6)===2&&(T[o+1]&7)!==4&&T.readInt32LE(o+2)===d){const f=find(0x140001000+o);if(f>=0)m.set(S[f],(m.get(S[f])||0)+1)}console.log(s,[...m].map(([a,n])=>a.toString(16)+'('+(E[find(a)]-a)+')x'+n).join(' '))}

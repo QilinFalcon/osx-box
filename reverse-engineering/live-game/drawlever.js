@@ -1,0 +1,3 @@
+// Takes one capture at each setting and compares commands per pass.
+const {write}=require('./probe.js');const fs=require('fs');const wait=ms=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms);const set=f=>{const b=Buffer.alloc(4);b.writeFloatLE(5062956*f);write(0x147128834,b)};const list=()=>fs.readdirSync('frames').filter(x=>x.endsWith('.txt')).sort();
+const f=+process.argv[2];set(f);const have=new Set(list());let first=null;const t=Date.now();while(Date.now()-t<100000){const n=list().filter(x=>!have.has(x));if(n.length>=(+process.argv[3]||2)){first=n.pop();break}wait(500)}wait(2500);console.log('x'+f,'capture',first);if(process.argv[4]!=='keep')set(1);

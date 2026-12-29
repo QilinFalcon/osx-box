@@ -1,0 +1,2 @@
+const fs=require('fs');const m=new Map();for(const l of fs.readFileSync('harv.txt','utf8').trim().split('\n')){const [w,n]=l.split(' ');m.set(w[0].toUpperCase()+w.slice(1),Math.min(3,Math.sqrt(+n)/6))}
+for(const l of fs.readFileSync('accepted.txt','utf8').trim().split('\n'))for(const w of l.split('\t')[1].split('|'))m.set(w,(m.get(w)||0)+3);fs.writeFileSync('vocab.txt',[...m].sort((a,b)=>b[1]-a[1]).map(x=>x[0]+' '+x[1].toFixed(3)).join('\n')+'\n')

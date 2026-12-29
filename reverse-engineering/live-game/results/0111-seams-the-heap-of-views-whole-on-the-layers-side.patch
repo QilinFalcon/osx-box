@@ -1,0 +1,1980 @@
+diff -ruN a/apps/winmac/src/run.rs b/apps/winmac/src/run.rs
+--- a/apps/winmac/src/run.rs	2026-12-24 16:07:49
++++ b/apps/winmac/src/run.rs	2026-12-24 16:10:46
+@@ -211,7 +211,6 @@
+                 lists_of_their_own: Some(&crate::seams_pass_host::PASS_HOST),
+                 sample_counts: Some(&crate::seams_pass_host::PASS_HOST),
+                 streamed_textures: Some(&crate::seams_pass_host::PASS_HOST),
+-                streamed_texture_answers: Some(crate::seams_pass_host::STREAMED_TEXTURE_ANSWERS),
+                 samplers: Some(crate::seams_pass_host::SAMPLERS),
+                 views: Some(crate::seams_pass_host::VIEWS),
+             },
+@@ -226,8 +225,6 @@
+                 target_texture_checks: Some(crate::seams_pass_host::TARGET_TEXTURE_CHECKS),
+                 resource_checks: Some(crate::seams_pass_host::RESOURCE_CHECKS),
+                 streamed_textures: Some(&crate::seams_pass_host::PASS_HOST),
+-                sampler_checks: Some(crate::seams_pass_host::SAMPLER_CHECKS),
+-                view_checks: Some(crate::seams_pass_host::VIEW_CHECKS),
+             },
+             // The loader shows the system an empty import directory; the layer finds imports by name in the real one.
+             import_directory_of_the_game: (prepared.import_directory_rva != 0).then_some(prepared.import_directory_rva),
+diff -ruN a/apps/winmac/src/seams_pass_host.rs b/apps/winmac/src/seams_pass_host.rs
+--- a/apps/winmac/src/seams_pass_host.rs	2026-12-24 16:07:49
++++ b/apps/winmac/src/seams_pass_host.rs	2026-12-24 16:10:46
+@@ -3,24 +3,25 @@
+ use std::sync::OnceLock;
+ 
+ use seams::checking::copy_compare::CopyCompareHost;
+-use seams::checking::pass_compare::{KeptByTheHost, PassCompareHost, ReadsNotKnown, RecordedPass, TargetRead};
++use seams::checking::pass_compare::{KeptByTheHost, PassCompareHost, RecordedPass};
+ use seams::coexistence::byte_copy_notice::{ByteCopiesOfANotice, ByteCopyNoticeHost};
+ use seams::coexistence::clear_notice::{AnnouncedClear, ClearNoticeHost, ClearsOfANotice};
+ use seams::coexistence::copy_notice::{CopiesOfANotice, CopyNoticeHost};
+ use seams::live::host::During;
+ use seams::live::host_checks::{DispatchOfTheHost, LateFill, PassChecks, PassCountsOfTheHost};
+-use seams::pass::bound::{BoundArgument, BoundArguments, BoundTarget, CountsRecord, DispatchCounts, PipelineObject};
++use seams::pass::bound::{BoundTarget, CountsRecord, DispatchCounts, PipelineObject};
+ use seams::coexistence::row_copy_notice::{HeldCopy, RowCopiesOfANotice, RowCopyNoticeHost};
+ use seams::pass::byte_copy_host::{ByteCopyHost, LateBytes};
+ use seams::resources::row_copy::RowsOfTheGame;
+ use seams::pass::clear_pass::ClearedPlanes;
+ use seams::pass::copy_host::{CopyHost, NoTextureForACopy, ObjectOfTheHost};
+ use seams::pass::host::{
+-    BytesOfTheGame, CompletesRectangles, ComputePipeline, CountsInARecord, Heaps, LateAddress, ListObject, NotSupplied, RecordOfTheGame, OfTheHost, PassHost, RenderPipeline, Staged, StagedBytes,
++    BytesOfTheGame, CompletesRectangles, ComputePipeline, CountsInARecord, Heaps, LateAddress, ListObject, NotSupplied, RecordOfTheGame, OfTheHost, PassHost, RenderPipeline,
+     TargetKept, TargetTexture,
+ };
+ use seams_metal4::GpuAddress;
+-use seams_metal4::list::{PipelineHandle, RecordedList, RenderStage, UploadOffset};
++use seams_metal4::view_heap::{KindOfNumbers, TextureShape};
++use seams_metal4::list::{PipelineHandle, RecordedList, RenderStage};
+ use seams_metal4::pass_compare::ResultWords;
+ use seams_metal4::render_pass::{
+     CompareFunction, CullMode, DepthClip, DepthStencilDescription, FillMode, StencilFace, StencilOperation,
+@@ -39,39 +40,14 @@
+     the_layer_is_making,
+     keep_dispatches_of_the_host: host::keep_dispatches_of_the_host,
+     take_last_dispatch_of_the_host,
+-    late_fills_of,
+-    ray_tracing_address_bytes_of,
+     counts,
+ };
+ 
+ pub(crate) const PASS_COMPARE: seams::live::host_checks::PassCompare = seams::live::host_checks::PassCompare {
+     host: &PASS_HOST,
+-    keep_what_stages_read: host::keep_what_stages_read,
+-    reads_the_target,
+     counts_or_queries_over_its_passes: host::counts_or_queries_over_its_passes,
+ };
+ 
+-fn reads_the_target(bytes: &StagedBytes, target: &BoundTarget) -> TargetRead {
+-    // Bytes the layer staged alone name buffers only: every table of theirs is clean in the layer's heap.
+-    if bytes.leave_nothing_for_the_host() {
+-        return TargetRead::No;
+-    }
+-    // Bytes of another host say nothing here.
+-    let Some(bytes) = bytes.0.as_made::<host::StagedBytes>() else {
+-        return TargetRead::NotKnown(ReadsNotKnown::NotKept);
+-    };
+-    match host::reads_the_target(bytes, target.of_the_host.0) {
+-        host::ReadsTheTarget::No => TargetRead::No,
+-        host::ReadsTheTarget::Yes => TargetRead::Yes,
+-        host::ReadsTheTarget::NotKnown(why) => TargetRead::NotKnown(match why {
+-            host::ReadsNotKnown::NotKept => ReadsNotKnown::NotKept,
+-            host::ReadsNotKnown::NotTranslated => ReadsNotKnown::NoProgram,
+-            host::ReadsNotKnown::HeapItself => ReadsNotKnown::PicksViewsByNumber,
+-            host::ReadsNotKnown::NoTableInTheSlot => ReadsNotKnown::NoTableWhereOneIsRead,
+-        }),
+-    }
+-}
+-
+ impl PassCompareHost for WinMac {
+     fn keep_before_the_hosts_pass(&self, list: ListObject, results: &'static ResultWords) -> KeptByTheHost {
+         // Whether anything was kept is this host's to know: it compares nothing without (`compare_pass`).
+@@ -88,7 +64,6 @@
+             list.0,
+             pass.finished.words(),
+             pass.finished.upload_bytes(),
+-            placed_for_the_host(pass.placed),
+             &records_for_the_host(pass.late),
+             DRAWS_NOT_COUNTED,
+             pass.tag,
+@@ -264,18 +239,23 @@
+         Some(seams_metal4::view_heap::HeapMemory { bytes: std::ptr::NonNull::new(address as *mut u8)?, gpu_address: GpuAddress(gpu_address), buffer })
+     }
+ 
+-    fn texture_of_nothing(&self) -> Result<u64, seams_metal4::view_heap::HeapTextureStatus> {
+-        heap_texture(None)
++    fn texture_of_nothing(&self, shape: TextureShape, numbers: KindOfNumbers) -> Result<u64, seams_metal4::view_heap::HeapTextureStatus> {
++        heap_texture(None, shape, numbers)
+     }
+ 
+-    fn texture_buffer_over(&self, memory: &seams_metal4::view_heap::HeapMemory, texel_count: usize) -> Result<u64, seams_metal4::view_heap::HeapTextureStatus> {
+-        heap_texture(Some((memory.buffer, texel_count as u64)))
++    fn texture_buffer_over(
++        &self,
++        memory: &seams_metal4::view_heap::HeapMemory,
++        texel_count: usize,
++        numbers: KindOfNumbers,
++    ) -> Result<u64, seams_metal4::view_heap::HeapTextureStatus> {
++        heap_texture(Some((memory.buffer, texel_count as u64)), TextureShape::Flat, numbers)
+     }
+ }
+ 
+-fn heap_texture(over: Option<(u64, u64)>) -> Result<u64, seams_metal4::view_heap::HeapTextureStatus> {
++fn heap_texture(over: Option<(u64, u64)>, shape: TextureShape, numbers: KindOfNumbers) -> Result<u64, seams_metal4::view_heap::HeapTextureStatus> {
+     use seams_metal4::view_heap::HeapTextureStatus;
+-    match host::heap_texture_of_the_layer(over) {
++    match host::heap_texture_of_the_layer(over, shape, numbers) {
+         Some(Ok(resource_id)) => Ok(resource_id),
+         Some(Err(status)) => Err(HeapTextureStatus::of_word(status)),
+         None => Err(HeapTextureStatus::NotAnswered),
+@@ -286,38 +266,27 @@
+ 
+ /// What the title said of a record, in the layer's words: the same words, and nothing made of them.
+ fn record_said(said: &host::RecordSaid) -> seams::translation::view_entries::RecordSaid {
+-    use seams::translation::view_entries::{ElementsSaid, RecordSaid};
++    use seams::translation::view_entries::{ElementsSaid, FormatSaid, RecordSaid};
++    let elements = |said: host::ElementsSaid| ElementsSaid {
++        first: said.first,
++        count: said.count,
++        structure_byte_count: said.structure_byte_count,
++        raw: said.raw,
++        format: said.format.map(|format| FormatSaid { number: format.number, texel_byte_count: format.texel_byte_count, numbers: format.numbers }),
++    };
+     match *said {
+         host::RecordSaid::Constants { address, byte_count } => RecordSaid::Constants { address, byte_count },
+-        host::RecordSaid::BufferOfMemory { address, memory_byte_count, first, count, structure_byte_count, raw, format, written } => {
+-            RecordSaid::BufferOfMemory { address, memory_byte_count, elements: ElementsSaid { first, count, structure_byte_count, raw, format }, written }
++        host::RecordSaid::BufferOfMemory { address, memory_byte_count, elements: said, written } => {
++            RecordSaid::BufferOfMemory { address, memory_byte_count, elements: elements(said), written }
+         }
+         host::RecordSaid::BufferOfAResource { written } => RecordSaid::BufferOfAResource { written },
+-        host::RecordSaid::Texture { written } => RecordSaid::Texture { written },
+-        host::RecordSaid::NothingOfABuffer => RecordSaid::NothingOfABuffer,
+-        host::RecordSaid::NothingOfATexture => RecordSaid::NothingOfATexture,
++        host::RecordSaid::Texture { written, shape, numbers } => RecordSaid::Texture { written, shape, numbers },
++        host::RecordSaid::NothingOfABuffer { elements: said } => RecordSaid::NothingOfABuffer { elements: elements(said) },
++        host::RecordSaid::NothingOfATexture { shape, numbers } => RecordSaid::NothingOfATexture { shape, numbers },
+         host::RecordSaid::SomethingElse => RecordSaid::SomethingElse,
+     }
+ }
+ 
+-/// How the layer's streamed textures come to stand in this host's heaps of views.
+-pub(crate) const STREAMED_TEXTURE_ANSWERS: seams::live::host::StreamedTextureAnswers = seams::live::host::StreamedTextureAnswers {
+-    ask_the_layer: |answered| {
+-        if STREAMED_TEXTURES_ANSWERED.set(answered).is_ok() {
+-            host::ask_for_streamed_textures(host::StreamedTextureAnswers {
+-                texture_of_the_record: |record| (STREAMED_TEXTURES_ANSWERED.get()?.texture_of_the_record)(record),
+-                entry_of: |texture| {
+-                    let entry = (STREAMED_TEXTURES_ANSWERED.get()?.entry_of)(texture)?;
+-                    Some((entry.view_id.get(), entry.least_level_bits))
+-                },
+-            });
+-        }
+-    },
+-    make_the_slots_anew: host::make_the_slots_of_a_streamed_texture_anew,
+-};
+-
+-static STREAMED_TEXTURES_ANSWERED: std::sync::OnceLock<seams::live::host::StreamedTexturesAnswered> = std::sync::OnceLock::new();
+-
+ /// What this host does for the layer's heap of views: the device, the one question to the translation, and
+ /// passing on the title's calls that make and copy records.
+ pub(crate) const VIEWS: seams::live::host::ViewsOfTheHost = seams::live::host::ViewsOfTheHost {
+@@ -326,12 +295,33 @@
+         let (heap_entry_count, null_buffer_for_reading, null_buffer_for_writing) = host::programs_read_views()?;
+         Some(seams_metal4::view_heap::ProgramsReadViews { heap_entry_count, null_buffer_for_reading, null_buffer_for_writing })
+     },
++    programs_read_memory: || host::programs_read_views().map(|_| host::programs_read_memory()),
++    typed_view_over_a_commit: |address, texel_count, format| {
++        use seams_metal4::commit_buffers::TypedViewStatus;
++        let answered = host::typed_view_of_the_layer(
++            address,
++            texel_count,
++            format.byte_count_of_a_texel(),
++            format.metal_number(),
++            format.programs_may_write(),
++        );
++        match answered {
++            Some(Ok(resource_id)) => Ok(resource_id),
++            Some(Err(status)) => Err(TypedViewStatus::of_word(status)),
++            None => Err(TypedViewStatus::NotAnswered),
++        }
++    },
++    bits_of_the_stride_word: || {
++        let (whole_numbers, with_a_sign) = host::bits_of_the_stride_word();
++        seams::translation::view_entries::BitsOfTheStrideWord { whole_numbers, with_a_sign }
++    },
++    slot_count_of_the_games_heap: host::slot_count_of_the_only_heap_of_views,
+     tell_of_records: |told| {
+         if RECORDS_TOLD_TO_THE_LAYER.set(told).is_ok() {
+             host::tell_of_records(host::RecordsTold {
+-                made: |record, said| {
++                made: |record, said, read_as_numbers| {
+                     if let Some(told) = RECORDS_TOLD_TO_THE_LAYER.get() {
+-                        (told.made)(record, &record_said(said));
++                        (told.made)(record, &record_said(said), read_as_numbers);
+                     }
+                 },
+                 copied: told.copied,
+@@ -340,25 +330,6 @@
+     },
+ };
+ 
+-/// For the layer's check of its heap of views against this host's; goes with the check.
+-pub(crate) const VIEW_CHECKS: seams::live::views_against_the_host::ViewChecks = seams::live::views_against_the_host::ViewChecks {
+-    entry_of_the_host_at: |slot, record| {
+-        use seams::live::views_against_the_host::{AtASlotOfTheHost, EntryOfTheHost};
+-        // SAFETY: the layer passes the title's record of the slot, of a table a stage names.
+-        match unsafe { host::entry_of_the_heap_of_views_at(slot, record) } {
+-            None => AtASlotOfTheHost::NoEntry,
+-            Some(Err(())) => AtASlotOfTheHost::OfAnotherRecord,
+-            Some(Ok((address, byte_count, stride_word))) => AtASlotOfTheHost::OfThisRecord(EntryOfTheHost { address, byte_count, stride_word }),
+-        }
+-    },
+-};
+-
+-/// For the layer's check of its samplers against this host's; goes with the check.
+-pub(crate) const SAMPLER_CHECKS: seams::live::samplers_against_the_host::SamplerChecks = seams::live::samplers_against_the_host::SamplerChecks {
+-    last_made_on_this_thread: host::last_sampler_made_on_this_thread,
+-    fixed_as_made: host::fixed_sampler_as_made,
+-};
+-
+ impl seams::live::host_checks::StreamedTexturesOfTheHost for WinMac {
+     fn keep(&self, texture: ObjectOfTheHost) -> Option<seams::live::host_checks::KeptOfTheHost> {
+         let kept = host::keep_the_streamed_texture_of(texture.0)?;
+@@ -752,20 +723,6 @@
+     }
+ }
+ 
+-fn arguments_for_the_host(bound: &BoundArguments) -> Vec<(u8, host::Argument<'_>)> {
+-    bound
+-        .iter()
+-        .map(|(parameter, argument)| {
+-            let argument = match argument {
+-                BoundArgument::Table(table) => host::Argument::Table(*table),
+-                BoundArgument::Buffer(address) => host::Argument::Buffer(*address),
+-                BoundArgument::Constants(words) => host::Argument::Constants(words),
+-            };
+-            (parameter.0, argument)
+-        })
+-        .collect()
+-}
+-
+ /// What the layer gives back of this host's with a list. A thing this host did not make is left out and
+ /// counted (`things_of_another_host`, which must stay 0).
+ fn made_here<Thing: 'static>(thing: OfTheHost) -> Option<Thing> {
+@@ -776,12 +733,6 @@
+     made
+ }
+ 
+-/// Bytes the layer staged alone leave nothing for this host and are not among these.
+-fn placed_for_the_host(placed: Vec<(StagedBytes, UploadOffset)>) -> Vec<(host::StagedBytes, usize)> {
+-    let of_this_host = placed.into_iter().filter(|(bytes, _)| !bytes.leave_nothing_for_the_host());
+-    of_this_host.filter_map(|(bytes, at)| Some((made_here(bytes.0)?, at.0 as usize))).collect()
+-}
+-
+ fn record_holds(holds: CountsInARecord) -> host::RecordHolds {
+     match holds {
+         CountsInARecord::Draw => host::RecordHolds::Draw,
+@@ -865,14 +816,6 @@
+     }
+ }
+ 
+-impl seams::coexistence::depth_textures_in_two_forms::DepthTexturesInTwoForms for WinMac {
+-    fn bring_depth_textures_up_to_date(&self, list: ListObject, staged: StagedBytes) {
+-        if let Some(staged) = made_here(staged.0) {
+-            host::bring_depth_textures_up_to_date(list.0, staged);
+-        }
+-    }
+-}
+-
+ impl PassHost for WinMac {
+     fn compute_pipeline(&self, pipeline: PipelineObject) -> Result<ComputePipeline, NotSupplied> {
+         if !host::lists_can_be_encoded() {
+@@ -945,30 +888,6 @@
+         })
+     }
+ 
+-    fn stage_arguments(
+-        &self,
+-        list: ListObject,
+-        pipeline: PipelineObject,
+-        stage: Option<RenderStage>,
+-        bound: &BoundArguments,
+-        into: &mut Vec<u8>,
+-    ) -> Result<Staged, NotSupplied> {
+-        let arguments = arguments_for_the_host(bound);
+-        let staged = match stage {
+-            None => host::stage_compute_arguments(list.0, pipeline.0, &arguments, into),
+-            Some(stage) => host::stage_render_arguments(list.0, pipeline.0, stage_for_the_host(stage), &arguments, into),
+-        };
+-        match staged {
+-            Ok(staged) => Ok(Staged {
+-                bytes: StagedBytes(OfTheHost::new(staged.bytes)),
+-                heaps: heaps_of(staged.heap_addresses),
+-                a_depth_texture_awaits_a_copy: staged.names_depth_textures,
+-            }),
+-            Err(host::NotStaged::NoPipeline) => Err(NotSupplied::NoPipeline),
+-            Err(host::NotStaged::NotExpressible) => Err(NotSupplied::ArgumentsNotExpressible),
+-        }
+-    }
+-
+     fn layout_of_stage(&self, pipeline: PipelineObject, stage: Option<RenderStage>) -> Option<std::sync::Arc<seams_metal4::arguments::LaidOutStage>> {
+         match stage {
+             None => host::layout_of_compute_stage(pipeline.0),
+@@ -999,15 +918,14 @@
+         Err(NotSupplied::NotOfferedYet)
+     }
+ 
+-    fn insert(&self, list: ListObject, finished: &RecordedList, placed: Vec<(StagedBytes, UploadOffset)>, late: &[LateAddress]) {
+-        host::insert(list.0, finished.words(), finished.upload_bytes(), placed_for_the_host(placed), &records_for_the_host(late));
++    fn insert(&self, list: ListObject, finished: &RecordedList, late: &[LateAddress]) {
++        host::insert(list.0, finished.words(), finished.upload_bytes(), &records_for_the_host(late));
+     }
+ 
+     fn insert_pass(
+         &self,
+         list: ListObject,
+         finished: &RecordedList,
+-        placed: Vec<(StagedBytes, UploadOffset)>,
+         targets: Vec<TargetKept>,
+         late: &[LateAddress],
+         draw_count: u32,
+@@ -1017,7 +935,6 @@
+             list.0,
+             finished.words(),
+             finished.upload_bytes(),
+-            placed_for_the_host(placed),
+             targets,
+             &records_for_the_host(late),
+             draw_count,
+@@ -1092,28 +1009,11 @@
+     })
+ }
+ 
+-fn ray_tracing_address_bytes_of(bytes: &StagedBytes) -> Vec<usize> {
+-    bytes.0.as_made::<host::StagedBytes>().map(host::structure_bytes_of).unwrap_or_default()
+-}
+-
+-fn late_fills_of(bytes: &StagedBytes) -> Vec<LateFill> {
+-    if bytes.leave_nothing_for_the_host() {
+-        return Vec::new();
+-    }
+-    let Some(bytes) = bytes.0.as_made::<host::StagedBytes>() else {
+-        host::note_a_thing_of_another_host();
+-        return Vec::new();
+-    };
+-    host::late_fills_of(bytes).iter().map(|fill| late_fill((fill.byte, fill.address))).collect()
+-}
+-
+ fn counts() -> PassCountsOfTheHost {
+     let counts = host::counts();
+     let entered = counts.list_functions_entered;
+     PassCountsOfTheHost {
+         pipelines_asked: counts.pipelines_asked,
+-        arguments_staged: counts.arguments_staged,
+-        depth_textures_brought_up_to_date: counts.depth_textures_brought_up_to_date,
+         lists_inserted: counts.lists_inserted,
+         passes_inserted: counts.passes_inserted,
+         late_words_not_taken: counts.late_words_not_taken,
+diff -ruN a/crates/winmac-gpu/src/descriptor/host.rs b/crates/winmac-gpu/src/descriptor/host.rs
+--- a/crates/winmac-gpu/src/descriptor/host.rs	2026-12-24 16:07:49
++++ b/crates/winmac-gpu/src/descriptor/host.rs	2026-12-24 16:10:46
+@@ -2919,7 +2919,6 @@
+                 buffer_srv(address, len, srv_desc(words), at)
+             }
+         }
+-        View::OfTheLayer(..) => None,
+     }
+ }
+ 
+diff -ruN a/crates/winmac-gpu/src/descriptor/metal.rs b/crates/winmac-gpu/src/descriptor/metal.rs
+--- a/crates/winmac-gpu/src/descriptor/metal.rs	2026-12-24 16:07:49
++++ b/crates/winmac-gpu/src/descriptor/metal.rs	2026-12-24 16:10:46
+@@ -844,32 +844,6 @@
+         self.memory.as_ref().map(|(_, a, _)| (a.handle(), u64::from(winmac_shader::emit::HEAP_VIEWS) * 16))
+     }
+ 
+-    /// For a check of the seams layer, and gone with it: the address and the byte count of the entry at
+-    /// `index` and its stride word; nothing for a slot no entry was made for. An error where the entry was
+-    /// made of another record than the one at `handle` now (the slot was handed out again and not mirrored
+-    /// since).
+-    ///
+-    /// # Safety
+-    /// `handle` must be a mapped descriptor slot in title memory.
+-    pub(crate) unsafe fn entry_for_seams(&self, index: u32, handle: u64) -> Option<Result<(u64, u64, u32), ()>> {
+-        if index >= self.count {
+-            return None;
+-        }
+-        let key = self.keys[index as usize].load(Ordering::Acquire);
+-        if key == 0 {
+-            return None;
+-        }
+-        // SAFETY: passed on from the caller.
+-        let [tag, i, generation] = unsafe { (handle as *const [u32; 3]).read_unaligned() };
+-        if tag != VIEW_TAG || key != (u64::from(generation) << 32 | u64::from(i)) {
+-            return Some(Err(()));
+-        }
+-        // SAFETY: `index` is below the count both were made for.
+-        let entry = unsafe { self.entries.add(index as usize).read_volatile() };
+-        let stride = self.strides.as_ref().map_or(0, |strides| unsafe { strides.at.cast::<u32>().add(index as usize).read_volatile() });
+-        Some(Ok((entry.gpu, entry.metadata, stride)))
+-    }
+-
+     /// A view heap's view-stride table (GPU address, the root SRV `t255`).
+     pub(crate) fn strides(&self) -> Option<u64> {
+         self.strides.as_ref().map(|s| s.gpu)
+@@ -1363,12 +1337,6 @@
+             let handle = u64::from(desc[10]) | u64::from(desc[11]) << 32;
+             crate::metal::mipcard::slot_made(handle, self as *const MetalHeap as usize, index, key, resource, desc);
+         }
+-        // A view of a streamed texture of the seams layer's is noted before its entry is asked for, under the
+-        // stripe's lock: a change of the entry that comes meanwhile finds the slot and writes it again when
+-        // this is done (`make_anew_for_the_layer`).
+-        if let Some(View::OfTheLayer(texture, _)) = view.as_deref() {
+-            super::streamed_of_the_layer::a_slot_shows(*texture, self as *const MetalHeap as usize, index, key);
+-        }
+         let kinds_at = make_kinds_on().then(std::time::Instant::now);
+         let entry = match view.as_deref() {
+             Some(v) => entry(v, self.sampler, &mut meta),
+@@ -1847,45 +1815,6 @@
+         remade
+     }
+ 
+-    /// Makes the entry of slot `index` again from the seams layer's answer of now, if the slot still shows the
+-    /// view of `key` and that is one of a texture of the layer's; whether it did. Written at once: the layer
+-    /// calls when a list already on the queue may read the new entry, and takes what the entry before showed
+-    /// once this returns. A slot with a write of the GPU's own order still waiting ([`Self::set_slot`]) would
+-    /// take the entry behind that write, so this waits for it first, [`LATE_WRITE_WAIT`] at most; past that the
+-    /// entry goes behind it and the line says so.
+-    fn make_anew_for_the_layer(&self, index: u32, key: u64) -> bool {
+-        /// How long a slot's waiting GPU write is waited for. It lands with the next submission's stream.
+-        const LATE_WRITE_WAIT: std::time::Duration = std::time::Duration::from_millis(200);
+-        if index >= self.count {
+-            return false;
+-        }
+-        let i = index as usize;
+-        let bit = 1u64 << (i & 63);
+-        let began = std::time::Instant::now();
+-        loop {
+-            let stripe = self.slot_locks[(i >> 8) & (SLOT_LOCKS - 1)].lock().unwrap_or_else(|e| e.into_inner());
+-            if self.keys[i].load(Ordering::Acquire) != key {
+-                return false;
+-            }
+-            let behind_a_gpu_write =
+-                (self.late_bits[i >> 6].load(Ordering::Acquire) | self.deferred_forget_bits[i >> 6].load(Ordering::Acquire)) & bit != 0;
+-            if behind_a_gpu_write && began.elapsed() < LATE_WRITE_WAIT {
+-                drop(stripe);
+-                std::thread::sleep(std::time::Duration::from_millis(1));
+-                continue;
+-            }
+-            let Some(view) = super::view_at(key as u32, (key >> 32) as u32).filter(|view| matches!(**view, View::OfTheLayer(..))) else {
+-                return false;
+-            };
+-            if behind_a_gpu_write {
+-                tracing::error!(index, "metal: A SLOT OF A STREAMED TEXTURE OF THE LAYER'S TOOK ITS ENTRY BEHIND A WRITE OF THE GPU'S, NOT AT ONCE");
+-            }
+-            let made = entry(&view, self.sampler, &mut SlotMeta::default());
+-            self.set(index, made, false, None);
+-            return true;
+-        }
+-    }
+-
+     /// Makes slot `index`'s entry from the title's record at `handle`.
+     pub(crate) fn mirror(&self, index: u32, handle: u64) {
+         if index >= self.count {
+@@ -2326,21 +2255,6 @@
+     HAS_LATE.load(Ordering::Acquire)
+ }
+ 
+-/// Makes the entries of `slots` (heap, index, key) again from the seams layer's answer of now
+-/// (`streamed_of_the_layer`); the slots that show their view no longer.
+-pub(super) fn make_anew_for_the_layer(slots: &[(usize, u32, u64)]) -> Vec<(usize, u32)> {
+-    let heaps: HashMap<usize, Arc<MetalHeap>> = {
+-        let live = LIVE.lock().unwrap_or_else(|e| e.into_inner());
+-        slots.iter().filter_map(|&(heap, ..)| Some((heap, live.as_ref()?.get(&heap)?.upgrade()?))).collect()
+-    };
+-    let _building = crate::metal::memory::BUILDING.read().unwrap_or_else(|e| e.into_inner());
+-    slots
+-        .iter()
+-        .filter(|&&(heap, index, key)| !heaps.get(&heap).is_some_and(|heap| heap.make_anew_for_the_layer(index, key)))
+-        .map(|&(heap, index, _)| (heap, index))
+-        .collect()
+-}
+-
+ /// `WINMAC_MIPS_ON_CARD`: batched remake of mip-handle slots across heaps.
+ /// Resolves live heaps once, groups slot updates by `(heap, stripe)` so
+ /// `BUILDING.read()` and each stripe lock are acquired once per batch/group,
+@@ -2728,12 +2642,6 @@
+                 }
+             }
+         }
+-        // A streamed texture of the seams layer's: the layer's entry, and nothing of this host's (no texture, no
+-        // upload; never kept, it changes under the view). A view over nothing while the layer shows none.
+-        View::OfTheLayer(texture, dimension) => match super::streamed_of_the_layer::entry_of(*texture) {
+-            Some((view, metadata)) => Entry { gpu: 0, view, metadata },
+-            None => null_view(Some(&[0, *dimension, 0, 0, 0, 0, 0, 0, 0, 0]), false),
+-        },
+         View::Sampler(words) if sampler => {
+             meta.cache_sampler = true;
+             sampler_entry(*words)
+@@ -2912,7 +2820,6 @@
+                 8
+             }
+         }
+-        Some(View::OfTheLayer(..)) => 9,
+     };
+     MAKE_N[k].fetch_add(1, Ordering::Relaxed);
+     MAKE_NS[k].fetch_add(ns, Ordering::Relaxed);
+@@ -4679,35 +4586,6 @@
+ /// `WINMAC_METAL_KEEP`: what Metal samplers a program's static ones are.
+ pub(crate) fn kept_samplers(samplers: &[winmac_shader::emit::root::RootSampler]) -> Vec<SamplerArgs> {
+     static_sampler_words(samplers).iter().map(sampler_args).collect()
+-}
+-
+-/// For a check of the seams layer, and gone with it: Metal's numbers of a sampler as this host makes it, in
+-/// the order of that layer's description of one (`seams_metal4::sampler`), then the reduction mode. The
+-/// bias is the one asked for, before it is placed in the sampler or in the entry.
+-fn numbers_for_seams(s: &SamplerArgs) -> [u64; 13] {
+-    [s.min, s.mag, s.mip, s.u, s.v, s.w, s.compare, s.anisotropy, s.lod_min, s.lod_max, s.lod_bias, s.border, s.reduction]
+-}
+-
+-/// [`numbers_for_seams`] of the sampler this host makes of a console description.
+-pub(crate) fn console_sampler_for_seams(words: &[u32; 27]) -> [u64; 13] {
+-    numbers_for_seams(&sampler_args(&console_words(words)))
+-}
+-
+-/// [`numbers_for_seams`] of the sampler this host makes of the four words of a sampler fixed in a program
+-/// that samples with comparison through it or not, as `winmac_shader::emit` and `pipeline::layout` decode them.
+-pub(crate) fn fixed_sampler_for_seams(words: [u32; 4], compares: bool) -> Option<[u64; 13]> {
+-    let mut sampler = winmac_shader::emit::StaticSampler::from_words(words);
+-    if compares {
+-        sampler.filter |= 0x80;
+-    }
+-    let root = winmac_shader::emit::root::RootSampler {
+-        sampler,
+-        filter: sampler.filter_for_host(true),
+-        register: 0,
+-        space: 0,
+-        visibility: winmac_shader::emit::root::Visibility::All,
+-    };
+-    kept_samplers(&[root]).first().map(numbers_for_seams)
+ }
+ 
+ /// A console sampler as D3D12_SAMPLER_DESC words.
+diff -ruN a/crates/winmac-gpu/src/descriptor/said_to_seams.rs b/crates/winmac-gpu/src/descriptor/said_to_seams.rs
+--- a/crates/winmac-gpu/src/descriptor/said_to_seams.rs	1970-01-01 05:30:00
++++ b/crates/winmac-gpu/src/descriptor/said_to_seams.rs	2026-12-24 16:10:46
+@@ -0,0 +1,135 @@
++//! What the title said of a record of a heap of views, passed on to the seams layer for its own heap of
++//! views (`crate::seams_pass::tell_of_records`): the words of the view's description sorted into what that
++//! layer asks for, and the four words a program finds that reads the view as numbers. Nothing this host
++//! made of the view is in it. Goes when that layer answers the title's own functions that make views.
++use super::View;
++use crate::object::This;
++use crate::seams_pass::{ElementsSaid, FormatSaid, RecordSaid};
++use seams_metal4::view_heap::{KindOfNumbers, TextureShape};
++
++/// The dimension of a buffer, in a resource's description and in a view's alike.
++const BUFFER: u32 = 1;
++/// The dimensions of a view that are a texture's: 1D to an array of cubes.
++const TEXTURES: std::ops::RangeInclusive<u32> = 2..=10;
++
++/// Passes on what the title said with `view` of the record at `handle`; nothing while nobody asked.
++pub(super) fn tell(handle: u64, view: &View) {
++    if let Some(told) = crate::seams_pass::records_told()
++        && handle != 0
++    {
++        let read_as_numbers = super::host::address_words(Some(view), crate::shader_cache::descriptor_as_data());
++        (told.made)(handle, &said_of(view), read_as_numbers);
++    }
++}
++
++fn said_of(view: &View) -> RecordSaid {
++    match view {
++        &View::Constant(address, byte_count) => RecordSaid::Constants { address, byte_count },
++        View::Shader(resource, desc) => said_of_a_resource(*resource as This, desc.as_ref(), false),
++        View::Unordered(resource, _, desc) => said_of_a_resource(*resource as This, desc.as_ref(), true),
++        View::Placed(written, resource, desc) => said_of_placed_memory(resource, desc, *written),
++        View::Sampler(_) | View::ConsoleSampler(_) => RecordSaid::SomethingElse,
++    }
++}
++
++/// The shape a program reads through a view of dimension `dimension`: 1D as 2D, since the title leaves
++/// views of one where its programs read the other.
++fn shape_of(dimension: u32) -> TextureShape {
++    match dimension {
++        3 | 5 => TextureShape::FlatLayers,
++        6 => TextureShape::FlatOfSamples,
++        7 => TextureShape::FlatLayersOfSamples,
++        8 => TextureShape::Volume,
++        9 => TextureShape::Cube,
++        10 => TextureShape::CubeLayers,
++        _ => TextureShape::Flat,
++    }
++}
++
++/// The shape of a texture seen through no description of a view: the resource's own.
++fn shape_of_the_resource(resource: &[u32; 14]) -> TextureShape {
++    const VOLUME: u32 = 4;
++    let (dimension, layers, samples) = (resource[0], resource[7] & 0xFFFF, resource[9]);
++    match (dimension, layers > 1, samples > 1) {
++        (VOLUME, _, _) => TextureShape::Volume,
++        (_, false, false) => TextureShape::Flat,
++        (_, true, false) => TextureShape::FlatLayers,
++        (_, false, true) => TextureShape::FlatOfSamples,
++        (_, true, true) => TextureShape::FlatLayersOfSamples,
++    }
++}
++
++fn numbers_of(format: u32) -> KindOfNumbers {
++    match super::host::integer_format(crate::resource::pc_format(format)) {
++        Some(false) => KindOfNumbers::WholeWithoutSign,
++        Some(true) => KindOfNumbers::WholeWithSign,
++        None => KindOfNumbers::Fractions,
++    }
++}
++
++/// The elements of a view of a buffer, as its description says them: a read view has them from word 4,
++/// a written one from word 2; the flags are word 8 in both.
++fn elements_of(desc: &[u32], written: bool) -> ElementsSaid {
++    const RAW: u32 = 1;
++    let elements = &desc[if written { 2 } else { 4 }..];
++    let (structure_byte_count, raw, format) = (elements[3], desc[8] & RAW != 0, desc[0]);
++    let texel = crate::resource::element(format).filter(|_| structure_byte_count == 0 && !raw);
++    ElementsSaid {
++        first: u64::from(elements[0]) | u64::from(elements[1]) << 32,
++        count: elements[2],
++        structure_byte_count,
++        raw,
++        format: texel.map(|(texel_byte_count, _)| FormatSaid { number: format, texel_byte_count: texel_byte_count as u32, numbers: numbers_of(format) }),
++    }
++}
++
++/// A view on a resource: of a buffer where the description's dimension is a buffer's, or with none where the
++/// resource is one; else of a texture. A buffer that is a resource is said as the memory it has.
++fn said_of_a_resource(resource: This, desc: Option<&[u32; 10]>, written: bool) -> RecordSaid {
++    let Some(desc) = desc else {
++        return match (resource.is_null(), crate::resource::texture_desc(resource)) {
++            (true, _) => RecordSaid::SomethingElse,
++            (false, Some(texture)) if texture[0] != BUFFER => {
++                RecordSaid::Texture { written, shape: shape_of_the_resource(&texture), numbers: numbers_of(texture[8]) }
++            }
++            (false, _) => RecordSaid::BufferOfAResource { written },
++        };
++    };
++    let (format, dimension) = (desc[0], desc[1]);
++    match (resource.is_null(), dimension) {
++        (true, BUFFER) => RecordSaid::NothingOfABuffer { elements: elements_of(desc, written) },
++        (false, BUFFER) => match crate::resource::buffer_bytes(resource) {
++            Some((memory, memory_byte_count)) => {
++                RecordSaid::BufferOfMemory { address: memory as u64, memory_byte_count, elements: elements_of(desc, written), written }
++            }
++            None => RecordSaid::BufferOfAResource { written },
++        },
++        (_, dimension) if !TEXTURES.contains(&dimension) => RecordSaid::SomethingElse,
++        (true, _) => RecordSaid::NothingOfATexture { shape: shape_of(dimension), numbers: numbers_of(format) },
++        (false, _) => {
++            // A view without a format of its own has the resource's.
++            let format = match format {
++                0 => crate::resource::texture_desc(resource).map_or(0, |texture| texture[8]),
++                format => format,
++            };
++            RecordSaid::Texture { written, shape: shape_of(dimension), numbers: numbers_of(format) }
++        }
++    }
++}
++
++/// As [`said_of_a_resource`], for a view of memory the title placed itself: the resource's description, then
++/// the view's, which ends with the memory's address.
++fn said_of_placed_memory(resource: &[u32; 14], desc: &[u32; 16], written: bool) -> RecordSaid {
++    let address = u64::from(desc[10]) | u64::from(desc[11]) << 32;
++    let (format, dimension) = (if desc[0] == 0 { resource[8] } else { desc[0] }, desc[1]);
++    match (resource[0] == BUFFER, dimension == BUFFER) {
++        (true, true) => {
++            let memory_byte_count = u64::from(resource[4]) | u64::from(resource[5]) << 32;
++            RecordSaid::BufferOfMemory { address, memory_byte_count, elements: elements_of(desc, written), written }
++        }
++        (true, false) => RecordSaid::SomethingElse,
++        (false, _) if !TEXTURES.contains(&dimension) => RecordSaid::SomethingElse,
++        (false, _) if address == 0 => RecordSaid::NothingOfATexture { shape: shape_of(dimension), numbers: numbers_of(format) },
++        (false, _) => RecordSaid::Texture { written, shape: shape_of(dimension), numbers: numbers_of(format) },
++    }
++}
+diff -ruN a/crates/winmac-gpu/src/descriptor/streamed_of_the_layer.rs b/crates/winmac-gpu/src/descriptor/streamed_of_the_layer.rs
+--- a/crates/winmac-gpu/src/descriptor/streamed_of_the_layer.rs	2026-12-24 16:07:49
++++ b/crates/winmac-gpu/src/descriptor/streamed_of_the_layer.rs	2026-12-24 16:10:46
+@@ -1,80 +0,0 @@
+-//! The streamed textures of the seams layer in this host's heaps of views
+-//! (`seams::live::streamed_textures_answered`): the title draws with the layer's textures, and this host
+-//! makes nothing for them.
+-//!
+-//! Where the title has a record made for a view of a texture in memory of its own, the layer is asked whose
+-//! the record is. For one of the layer's the record names [`View::OfTheLayer`] in place of the memory, so no
+-//! texture, upload or untiling of this host's is ever reached for it. The entry of a slot that shows such a
+-//! record is the layer's answer at that moment; each slot is noted, and when the layer says its entry has
+-//! changed every noted slot is written again before the call returns.
+-//!
+-//! Goes when the layer's own heap of views is what programs read.
+-use super::View;
+-use std::collections::HashMap;
+-use std::sync::{Mutex, OnceLock};
+-
+-/// What the layer answers.
+-#[derive(Clone, Copy)]
+-pub struct Answers {
+-    /// The layer's number of the texture whose view has its record at this address.
+-    pub texture_of_the_record: fn(u64) -> Option<u64>,
+-    /// The id of the view a slot showing the layer's texture holds now (never 0) and the bits of its least
+-    /// level.
+-    pub entry_of: fn(u64) -> Option<(u64, u64)>,
+-}
+-
+-static ANSWERS: OnceLock<Answers> = OnceLock::new();
+-
+-/// From now on the layer is asked.
+-pub fn ask(answers: Answers) {
+-    let _ = ANSWERS.set(answers);
+-}
+-
+-/// The view to record at `handle` in place of one of the memory, where the texture is the layer's.
+-pub(super) fn view_of_the_record(handle: u64, resource: &[u32; 14], desc: &[u32; 16]) -> Option<View> {
+-    const BUFFER: u32 = 1;
+-    if resource[0] == BUFFER {
+-        return None;
+-    }
+-    let texture = (ANSWERS.get()?.texture_of_the_record)(handle)?;
+-    Some(View::OfTheLayer(texture, desc[1]))
+-}
+-
+-pub(super) fn entry_of(texture: u64) -> Option<(u64, u64)> {
+-    (ANSWERS.get()?.entry_of)(texture)
+-}
+-
+-/// The slots (heap, index) that show each texture of the layer's, with the key of the view they show.
+-static SLOTS: Mutex<Option<HashMap<u64, HashMap<(usize, u32), u64>>>> = Mutex::new(None);
+-
+-pub(super) fn a_slot_shows(texture: u64, heap: usize, index: u32, key: u64) {
+-    let mut slots = SLOTS.lock().unwrap_or_else(|e| e.into_inner());
+-    slots.get_or_insert_with(HashMap::new).entry(texture).or_default().insert((heap, index), key);
+-}
+-
+-/// Every slot that shows the layer's texture `texture` has its entry made again from the layer's answer of
+-/// now, before this returns. Slots that show another view since are forgotten.
+-pub fn make_the_slots_anew(texture: u64) {
+-    let showing: Vec<(usize, u32, u64)> = {
+-        let slots = SLOTS.lock().unwrap_or_else(|e| e.into_inner());
+-        let Some(of_the_texture) = slots.as_ref().and_then(|slots| slots.get(&texture)) else { return };
+-        of_the_texture.iter().map(|(&(heap, index), &key)| (heap, index, key)).collect()
+-    };
+-    #[cfg(windows)]
+-    let showing_no_longer = super::metal::make_anew_for_the_layer(&showing);
+-    #[cfg(not(windows))]
+-    let showing_no_longer: Vec<(usize, u32)> = showing.iter().map(|&(heap, index, _)| (heap, index)).collect();
+-    let mut slots = SLOTS.lock().unwrap_or_else(|e| e.into_inner());
+-    let Some(all) = slots.as_mut() else { return };
+-    if let Some(of_the_texture) = all.get_mut(&texture) {
+-        for (slot, key) in showing_no_longer.iter().filter_map(|slot| Some((slot, showing.iter().find(|s| (s.0, s.1) == *slot)?.2))) {
+-            // Noted again with another key meanwhile: that noting stands.
+-            if of_the_texture.get(slot) == Some(&key) {
+-                of_the_texture.remove(slot);
+-            }
+-        }
+-        if of_the_texture.is_empty() {
+-            all.remove(&texture);
+-        }
+-    }
+-}
+diff -ruN a/crates/winmac-gpu/src/descriptor.rs b/crates/winmac-gpu/src/descriptor.rs
+--- a/crates/winmac-gpu/src/descriptor.rs	2026-12-24 16:07:49
++++ b/crates/winmac-gpu/src/descriptor.rs	2026-12-24 16:10:46
+@@ -16,6 +16,8 @@
+ pub(crate) mod host;
+ #[cfg(windows)]
+ pub(crate) mod metal;
++#[cfg(windows)]
++mod said_to_seams;
+ // Also built for tests, which run where `host` cannot.
+ #[cfg(any(windows, test))]
+ mod paged;
+@@ -28,8 +30,6 @@
+ pub(crate) mod slots;
+ // mac: views named whole in their records (`WINMAC_VIEW_INLINE`).
+ mod inline;
+-// The streamed textures of the seams layer in the heaps of views.
+-pub(crate) mod streamed_of_the_layer;
+ 
+ const HEAP_IIDS: [Iid; 4] = [
+     guid(
+@@ -175,6 +175,11 @@
+         Some((self.start, end, step, twin))
+     }
+ 
++    /// How many descriptors the title asked for.
++    pub(crate) fn slot_count(&self) -> u32 {
++        self.desc.count
++    }
++
+     /// The descriptor index of `handle` in this heap, if it lies in it.
+     pub(crate) fn index(&self, handle: u64) -> Option<u32> {
+         let step = u64::from(increment(self.desc.kind)?);
+@@ -1250,9 +1255,6 @@
+     /// access, the resource description, then the view's (the plain one
+     /// followed by the memory address and console fields).
+     Placed(bool, [u32; 14], [u32; 16]),
+-    /// A streamed texture of the seams layer's (`streamed_of_the_layer`): the layer's number of it, and the
+-    /// dimension of the view as the title said it. This host makes nothing for it.
+-    OfTheLayer(u64, u32),
+ }
+ 
+ /// Fixed-size slabs of 4,096 view entries so growth never reallocates or
+@@ -1806,7 +1808,7 @@
+                 let plain: [u32; 10] = desc[..10].try_into().ok()?;
+                 ([part(whole, resource[0] == 1, Some(&plain), *unordered), NONE], *unordered)
+             }
+-            View::Sampler(_) | View::ConsoleSampler(_) | View::OfTheLayer(..) => ([NONE; 2], false),
++            View::Sampler(_) | View::ConsoleSampler(_) => ([NONE; 2], false),
+         })
+     };
+     if inline::kind(generation) != 0 {
+@@ -1846,68 +1848,14 @@
+     ))
+ }
+ 
+-/// Passes on to the seams layer what the title said of the record it had made at `handle`
+-/// (`crate::seams_pass::tell_of_records`); nothing while nobody asked, and `said` is not worked out then.
+-fn tell_seams(handle: u64, said: impl FnOnce() -> crate::seams_pass::RecordSaid) {
+-    if let Some(told) = crate::seams_pass::records_told()
+-        && handle != 0
+-    {
+-        (told.made)(handle, &said());
+-    }
++/// Passes on to the seams layer what the title said with `view` of the record it had made at `handle`
++/// (`said_to_seams`); nothing while nobody asked.
++#[cfg_attr(not(windows), allow(unused_variables))]
++fn tell_seams(handle: u64, view: &View) {
++    #[cfg(windows)]
++    said_to_seams::tell(handle, view);
+ }
+ 
+-/// What the title said with a view on a resource, for the seams layer: of a buffer where the description's
+-/// dimension is a buffer's, else of a texture; nothing of either where it named no resource. A buffer that
+-/// is a resource is said as the memory it has, like a view of memory the title placed.
+-fn said_of_a_resource(resource: This, desc: Option<&[u32; 10]>, written: bool) -> crate::seams_pass::RecordSaid {
+-    use crate::seams_pass::RecordSaid;
+-    const BUFFER: u32 = 1;
+-    match (resource.is_null(), desc.map(|desc| desc[1])) {
+-        (true, Some(BUFFER)) => RecordSaid::NothingOfABuffer,
+-        (true, _) => RecordSaid::NothingOfATexture,
+-        (false, Some(BUFFER)) => match (crate::resource::buffer_bytes(resource), desc) {
+-            (Some((memory, memory_byte_count)), Some(desc)) => {
+-                buffer_of_memory(memory as u64, memory_byte_count, desc[0], &desc[if written { 2 } else { 4 }..], desc[8], written)
+-            }
+-            _ => RecordSaid::BufferOfAResource { written },
+-        },
+-        (false, Some(_)) => RecordSaid::Texture { written },
+-        (false, None) => RecordSaid::SomethingElse,
+-    }
+-}
+-
+-/// A buffer view of memory, as its description says its elements: `elements` begins at the first element
+-/// (a read view has them at word 4, a written one at word 2; the flags are word 8 in both).
+-fn buffer_of_memory(address: u64, memory_byte_count: u64, format: u32, elements: &[u32], flags: u32, written: bool) -> crate::seams_pass::RecordSaid {
+-    const RAW: u32 = 1;
+-    crate::seams_pass::RecordSaid::BufferOfMemory {
+-        address,
+-        memory_byte_count,
+-        first: u64::from(elements[0]) | u64::from(elements[1]) << 32,
+-        count: elements[2],
+-        structure_byte_count: elements[3],
+-        raw: flags & RAW != 0,
+-        format,
+-        written,
+-    }
+-}
+-
+-/// As [`said_of_a_resource`], for a view of memory the title placed itself.
+-fn said_of_placed_memory(resource: &[u32; 14], desc: &[u32; 16], written: bool) -> crate::seams_pass::RecordSaid {
+-    use crate::seams_pass::RecordSaid;
+-    const BUFFER: u32 = 1;
+-    let address = u64::from(desc[10]) | u64::from(desc[11]) << 32;
+-    match (resource[0] == BUFFER, desc[1] == BUFFER) {
+-        (true, true) => {
+-            let memory_byte_count = u64::from(resource[4]) | u64::from(resource[5]) << 32;
+-            buffer_of_memory(address, memory_byte_count, desc[0], &desc[if written { 2 } else { 4 }..], desc[8], written)
+-        }
+-        (true, false) => RecordSaid::SomethingElse,
+-        (false, _) if address == 0 => RecordSaid::NothingOfATexture,
+-        (false, _) => RecordSaid::Texture { written },
+-    }
+-}
+-
+ /// A description of `N` words, if the title passes one.
+ fn words<const N: usize>(desc: *const [u32; N]) -> Option<[u32; N]> {
+     // SAFETY: the title passes a description or null.
+@@ -1925,7 +1873,7 @@
+         None => (0, 0),
+     };
+     record(handle, View::Constant(address, byte_count));
+-    tell_seams(handle, || crate::seams_pass::RecordSaid::Constants { address, byte_count });
++    tell_seams(handle, &View::Constant(address, byte_count));
+ }
+ 
+ /// Device method.
+@@ -1937,7 +1885,7 @@
+ ) {
+     let desc = words(desc);
+     record(handle, View::Shader(resource as usize, desc));
+-    tell_seams(handle, || said_of_a_resource(resource, desc.as_ref(), false));
++    tell_seams(handle, &View::Shader(resource as usize, desc));
+ }
+ 
+ /// Device method.
+@@ -1949,9 +1897,8 @@
+     handle: u64,
+ ) {
+     let desc = words(desc);
+-    let view = View::Unordered(resource as usize, counter as usize, desc);
+-    record(handle, view);
+-    tell_seams(handle, || said_of_a_resource(resource, desc.as_ref(), true));
++    record(handle, View::Unordered(resource as usize, counter as usize, desc));
++    tell_seams(handle, &View::Unordered(resource as usize, counter as usize, desc));
+ }
+ 
+ /// Device methods 0x230 and 0x238: shader resource and unordered access
+@@ -1969,9 +1916,9 @@
+         if crate::mips::is_handle(u64::from(desc[10]) | u64::from(desc[11]) << 32) {
+             crate::mips::view_of(&resource, &desc, handle, true);
+         } else {
+-            record(handle, streamed_of_the_layer::view_of_the_record(handle, &resource, &desc).unwrap_or(View::Placed(false, resource, desc)));
++            record(handle, View::Placed(false, resource, desc));
+         }
+-        tell_seams(handle, || said_of_placed_memory(&resource, &desc, false));
++        tell_seams(handle, &View::Placed(false, resource, desc));
+     }
+ }
+ 
+@@ -1991,7 +1938,7 @@
+ ) {
+     if let (Some(resource), Some(desc)) = (words(resource), words(desc)) {
+         record(handle, View::Placed(true, resource, desc));
+-        tell_seams(handle, || said_of_placed_memory(&resource, &desc, true));
++        tell_seams(handle, &View::Placed(true, resource, desc));
+     }
+ }
+ 
+@@ -2005,20 +1952,8 @@
+ /// Device method 0x1e8.
+ pub(crate) extern "system" fn create_sampler_x(_: This, desc: *const [u32; 27], handle: u64) {
+     if let Some(desc) = words(desc) {
+-        LAST_CONSOLE_SAMPLER.set(Some((handle, desc)));
+         record(handle, View::ConsoleSampler(desc));
+     }
+-}
+-
+-thread_local! {
+-    /// For a check of the seams layer, and gone with it: the console sampler the title had made last on
+-    /// this thread, with the slot it was made at, until somebody takes it.
+-    static LAST_CONSOLE_SAMPLER: std::cell::Cell<Option<(u64, [u32; 27])>> = const { std::cell::Cell::new(None) };
+-}
+-
+-/// The console sampler made last on this thread and not taken since: its slot and its words.
+-pub(crate) fn take_last_console_sampler() -> Option<(u64, [u32; 27])> {
+-    LAST_CONSOLE_SAMPLER.take()
+ }
+ 
+ /// Device method: `count` descriptors of `kind` from `src` to `dst`.
+diff -ruN a/crates/winmac-gpu/src/draw/table_memo.rs b/crates/winmac-gpu/src/draw/table_memo.rs
+--- a/crates/winmac-gpu/src/draw/table_memo.rs	2026-12-24 16:07:49
++++ b/crates/winmac-gpu/src/draw/table_memo.rs	2026-12-24 16:10:46
+@@ -200,7 +200,6 @@
+             Some(_) => None,
+             None => (!uav).then_some(buffers),
+         },
+-        View::OfTheLayer(..) => None,
+     }
+ }
+ 
+diff -ruN a/crates/winmac-gpu/src/list/metal/seams_pass.rs b/crates/winmac-gpu/src/list/metal/seams_pass.rs
+--- a/crates/winmac-gpu/src/list/metal/seams_pass.rs	2026-12-24 16:07:49
++++ b/crates/winmac-gpu/src/list/metal/seams_pass.rs	2026-12-24 16:10:46
+@@ -1,106 +1,23 @@
+ //! The services of `crate::seams_pass` that need what a list's recording holds: its stream and its segment.
+-//! The bindings a pass's arguments are made from are the pass's own (`Bindings`), filled from what the sga
+-//! layer read in the title; the list's own bindings, which the title's D3D12 calls set, are not looked at.
+-use std::cell::RefCell;
+-
++//! The bytes a stage of the layer's lists reads its arguments from are the layer's own; this host says only
++//! how they are laid out (`stage_layout`).
+ use std::sync::Arc;
+ 
+-use super::bindings::Bindings;
+-use super::{ArgFixes, Root, with_for_a_pass_of_the_sga_layer};
++use super::with_for_a_pass_of_the_sga_layer;
+ use crate::metal::stream::ArgFix;
+ use crate::metal::texture::MetalTexture;
+ use crate::object::This;
+ use winmac_shader::emit::root::Visibility;
+ use crate::pipeline::metal::MetalPipeline;
+ use crate::seams_pass::{
+-    Argument, CompletesRectangles, LaidOutStage, ComputePipeline, DepthStencilDescribed, FixedStateDescribed, LateFill, NoRenderPipeline, NotStaged, RecordHolds, RecordWord, RenderPipeline,
+-    RenderStage, Staged, TargetFacts, TargetTexture, ColourTargetDescribed,
++    CompletesRectangles, LaidOutStage, ComputePipeline, DepthStencilDescribed, FixedStateDescribed, LateFill, NoRenderPipeline, RecordHolds, RecordWord, RenderPipeline,
++    RenderStage, TargetFacts, TargetTexture, ColourTargetDescribed,
+ };
+ 
+-/// The roots of the title's two signatures in `Bindings::roots`.
+-const GRAPHICS: usize = 0;
+-const COMPUTE: usize = 1;
+-
+ /// The bridge binds the title's vertex buffer slot `n` at this binding plus `n` of the vertex stage's argument
+ /// table (`K_VERTEX_BUFFERS`), and the vertex layouts of this host's pipelines read them there.
+ pub(crate) const FIRST_VERTEX_BUFFER_BINDING: u32 = 6;
+ 
+-/// What this host still does with bytes it staged, owned by whoever asked for the bytes: nothing of it is kept
+-/// here.
+-pub struct StagedBytes {
+-    /// What is filled into the bytes each time their list is submitted.
+-    late_fills: ArgFixes,
+-    /// The depth textures the bytes name whose use awaits a copy ([`bring_depth_textures_up_to_date`]).
+-    depth_uses: Vec<(Arc<MetalTexture>, bool)>,
+-    /// For the layer's check of a pass, while it is asked for ([`crate::seams_pass::keep_what_stages_read`]):
+-    /// the title's resources the stage reads through the views its tables hold.
+-    resources_read: ResourcesRead,
+-    /// For the layer's checks: the bytes that hold an address of this host's ray tracing (`Bindings::structure_bytes`).
+-    structure_bytes: Vec<usize>,
+-}
+-
+-/// Which resources of the title a stage reads through the views of its tables.
+-enum ResourcesRead {
+-    NotKnown(ReadsNotKnown),
+-    These(Vec<usize>),
+-}
+-
+-/// Why this host cannot name beforehand what a stage reads.
+-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+-pub enum ReadsNotKnown {
+-    /// Nobody asked for it when the bytes were staged.
+-    NotKept,
+-    /// The program of the stage has no translation to ask.
+-    NotTranslated,
+-    /// The stage takes views from the heap itself, at indices it computes.
+-    HeapItself,
+-    /// Where the program reads a table, the title bound a root view or constants.
+-    NoTableInTheSlot,
+-}
+-
+-/// Whether a stage reads the texture behind a target view.
+-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+-pub enum ReadsTheTarget {
+-    No,
+-    Yes,
+-    NotKnown(ReadsNotKnown),
+-}
+-
+-/// The resources `stage_index` of `p` reads through the views its tables hold now.
+-fn resources_read(bindings: &Bindings, p: &MetalPipeline, signature: usize, stage_index: usize) -> ResourcesRead {
+-    use winmac_shader::native::{ResourceType, RootType};
+-    let Some(translated) = p.stages[stage_index].0.translated() else {
+-        return ResourcesRead::NotKnown(ReadsNotKnown::NotTranslated);
+-    };
+-    if translated.host.heap {
+-        return ResourcesRead::NotKnown(ReadsNotKnown::HeapItself);
+-    }
+-    let mut read = Vec::new();
+-    for used in translated.used.iter().filter(|used| used.root == RootType::Table && !matches!(used.kind, ResourceType::Sampler | ResourceType::Cbv)) {
+-        let table = match bindings.roots[signature].get(usize::from(used.slot)) {
+-            Some(&Root::Table(table)) => table,
+-            // The title bound nothing here: nothing is read through it.
+-            Some(Root::None) | None => continue,
+-            Some(Root::Constants(_) | Root::View(_)) => return ResourcesRead::NotKnown(ReadsNotKnown::NoTableInTheSlot),
+-        };
+-        // The title bound no table here: nothing is read through it.
+-        if table == 0 {
+-            continue;
+-        }
+-        use crate::descriptor::View;
+-        let view = crate::descriptor::view(table + u64::from(used.table_offset_dwords) * 4);
+-        // A view of memory the title placed a texture in is a view of the resource this host made for that
+-        // memory, as its own draws bind it; one of placed buffer memory reads the title's memory and no texture.
+-        let placed = view.as_deref().and_then(crate::descriptor::host::placed_texture);
+-        match placed.as_ref().or(view.as_deref()) {
+-            Some(&View::Shader(resource, _) | &View::Unordered(resource, ..)) => read.push(resource),
+-            // No view there, or one of no texture: nothing of a target is read through it.
+-            _ => {}
+-        }
+-    }
+-    ResourcesRead::These(read)
+-}
+-
+ /// A texture handed out as a target of a pass, owned by whoever asked for it.
+ pub struct TargetOfAPass {
+     texture: Arc<MetalTexture>,
+@@ -110,17 +27,6 @@
+     written: bool,
+ }
+ 
+-/// Memory of the bindings that is used again from one staging to the next on a thread. It holds nothing
+-/// between two calls that anyone relies on.
+-#[derive(Default)]
+-struct Staging {
+-    bindings: Bindings,
+-}
+-
+-thread_local! {
+-    static STAGING: RefCell<Staging> = RefCell::new(Staging::default());
+-}
+-
+ pub(crate) fn compute_pipeline(pipeline_object: usize) -> Option<ComputePipeline> {
+     crate::metal::metal()?;
+     let pipeline = pipeline_object as This;
+@@ -320,34 +226,6 @@
+     })
+ }
+ 
+-pub(crate) fn stage_compute_arguments(
+-    list: usize,
+-    pipeline_object: usize,
+-    arguments: &[(u8, Argument<'_>)],
+-    into: &mut Vec<u8>,
+-) -> Result<Staged, NotStaged> {
+-    let p = crate::metal::metal()
+-        .and(crate::pipeline::metal_pipeline(pipeline_object as This))
+-        .filter(|p| p.compute)
+-        .ok_or(NotStaged::NoPipeline)?;
+-    stage_arguments(list, p, COMPUTE, 0, arguments, into)
+-}
+-
+-pub(crate) fn stage_render_arguments(
+-    list: usize,
+-    pipeline_object: usize,
+-    stage: RenderStage,
+-    arguments: &[(u8, Argument<'_>)],
+-    into: &mut Vec<u8>,
+-) -> Result<Staged, NotStaged> {
+-    let p = crate::metal::metal()
+-        .and(crate::pipeline::metal_pipeline(pipeline_object as This))
+-        .filter(|p| !p.compute)
+-        .ok_or(NotStaged::NoPipeline)?;
+-    let index = (0..p.stages.len()).find(|&index| stage_of(p, index) == stage).ok_or(NotStaged::NoPipeline)?;
+-    stage_arguments(list, p, GRAPHICS, index, arguments, into)
+-}
+-
+ pub(crate) fn layout_of_compute_stage(pipeline_object: usize) -> Option<Arc<LaidOutStage>> {
+     let p = crate::pipeline::metal_pipeline(pipeline_object as This).filter(|p| p.compute)?;
+     kept_layout(p, 0)
+@@ -449,82 +327,6 @@
+     Some(LaidOutStage { parameters, fixed_samplers, takes_views_by_number: t.heap })
+ }
+ 
+-/// The bytes program `stage_index` of `p` reads its arguments from, for `arguments` as the roots of the
+-/// signature `signature` (`GRAPHICS` or `COMPUTE`).
+-fn stage_arguments(
+-    list: usize,
+-    p: &MetalPipeline,
+-    signature: usize,
+-    stage_index: usize,
+-    arguments: &[(u8, Argument<'_>)],
+-    into: &mut Vec<u8>,
+-) -> Result<Staged, NotStaged> {
+-    STAGING.with_borrow_mut(|staging| {
+-        // New bindings for every stage: nothing of an earlier one is cached, so everything these bytes name is
+-        // pinned into the segment that is open now.
+-        let mut bindings = Bindings::keeping_the_memory_of(&mut staging.bindings);
+-        let roots = &mut bindings.roots[signature];
+-        for &(parameter, argument) in arguments {
+-            let parameter = usize::from(parameter);
+-            if roots.len() <= parameter {
+-                roots.resize(parameter + 1, Root::None);
+-            }
+-            roots[parameter] = match argument {
+-                Argument::Table(table) => Root::Table(table),
+-                Argument::Buffer(address) => Root::View(address),
+-                Argument::Constants(words) => Root::Constants(words.to_vec()),
+-            };
+-        }
+-        let tables = arguments.iter().filter_map(|(_, argument)| match argument {
+-            Argument::Table(table) => Some(*table),
+-            _ => None,
+-        });
+-        // The layer names tables and no heaps: a heap is the one a table lies in, else the only one there is.
+-        let mut heaps: [Option<&'static crate::descriptor::Heap>; 2] = [None; 2];
+-        for heap in tables.filter_map(crate::descriptor::shader_heap_holding) {
+-            heaps[usize::from(heap.samplers())] = Some(heap);
+-        }
+-        for (of_samplers, heap) in [false, true].into_iter().zip(heaps) {
+-            if let Some(heap) = heap.or_else(|| crate::descriptor::only_shader_heap(of_samplers)) {
+-                let which = usize::from(of_samplers);
+-                bindings.heaps[which] = std::ptr::from_ref(heap) as usize;
+-                bindings.heap_spans[which] = heap.metal_span();
+-            }
+-        }
+-        let mut late_fills = ArgFixes::default();
+-        let mut made = false;
+-        let mut a_depth_texture_awaits_a_copy = false;
+-        with_for_a_pass_of_the_sga_layer(list as This, |r| {
+-            made = bindings.arguments_into(p, stage_index, signature == COMPUTE, into, &mut late_fills);
+-            a_depth_texture_awaits_a_copy = r.note_twin_uses_that_await_no_copy(&mut bindings.pending_twin_uses);
+-            for resource in std::mem::take(&mut bindings.texbacks_wanted) {
+-                r.note_texback(resource as This);
+-            }
+-            r.current.structures.append(&mut bindings.structures_kept);
+-        });
+-        // Uses that await a copy were left where they were; they go with the bytes.
+-        let depth_uses = std::mem::take(&mut bindings.pending_twin_uses);
+-        let resources_read = match crate::seams_pass::what_stages_read_is_kept() {
+-            true => resources_read(&bindings, p, signature, stage_index),
+-            false => ResourcesRead::NotKnown(ReadsNotKnown::NotKept),
+-        };
+-        let staged = made.then(|| Staged {
+-            bytes: StagedBytes { late_fills, depth_uses, resources_read, structure_bytes: std::mem::take(&mut bindings.structure_bytes) },
+-            heap_addresses: bindings.heap_addresses(),
+-            names_depth_textures: a_depth_texture_awaits_a_copy,
+-        });
+-        staging.bindings = bindings;
+-        staged.ok_or(NotStaged::NotExpressible)
+-    })
+-}
+-
+-pub(crate) fn bring_depth_textures_up_to_date(list: usize, staged: StagedBytes) {
+-    with_for_a_pass_of_the_sga_layer(list as This, |r| {
+-        r.bindings.pending_twin_uses.extend(staged.depth_uses);
+-        r.apply_pending_twin_uses();
+-    });
+-}
+-
+ /// Pins `byte_count` bytes of title memory at `address` into the open segment of `list`, as the list's own
+ /// commands and the argument fills do, so that they live until the GPU has finished what is recorded for the
+ /// list object. False when no wrap holds all of them now.
+@@ -577,20 +379,13 @@
+     }
+ }
+ 
+-/// The late fills of the staged bytes a list uses, moved to where the list put the bytes.
+-fn late_fills_placed(placed: Vec<(StagedBytes, usize)>) -> ArgFixes {
+-    placed.iter().flat_map(|(bytes, at)| bytes.late_fills.iter().map(move |fill| fill.moved_by(*at))).collect()
+-}
+-
+-pub(crate) fn insert(list: usize, words: &[u64], upload_bytes: &[u8], placed: Vec<(StagedBytes, usize)>, records: &[RecordWord]) {
+-    let late_fills = late_fills_placed(placed);
++pub(crate) fn insert(list: usize, words: &[u64], upload_bytes: &[u8], records: &[RecordWord]) {
+     with_for_a_pass_of_the_sga_layer(list as This, |r| {
+         r.flush_clears_before_dispatch("a pass of the sga layer");
+         r.end_pass();
+         r.current.stream.barrier();
+         bounded_copies_for_the_next_list(r, words.len(), records);
+         r.current.stream.seams_list(words, upload_bytes);
+-        r.current.stream.fix_bytes(&late_fills);
+         // What the list reaches is not told to this host: everything after it waits for it.
+         r.current.stream.run_poison();
+         r.current.stream.barrier();
+@@ -657,12 +452,10 @@
+     list: usize,
+     words: &[u64],
+     upload_bytes: &[u8],
+-    placed: Vec<(StagedBytes, usize)>,
+     targets: Vec<TargetOfAPass>,
+     records: &[RecordWord],
+     draw_count: u32,
+ ) {
+-    let late_fills = late_fills_placed(placed);
+     with_for_a_pass_of_the_sga_layer(list as This, |r| {
+         // The pass keeps what its targets hold unless its list says otherwise: a clear that waits to become
+         // the start of a pass of this host runs now.
+@@ -677,23 +470,9 @@
+         }
+         bounded_copies_for_the_next_list(r, words.len(), records);
+         r.current.stream.seams_pass_list(words, upload_bytes, u64::from(draw_count));
+-        r.current.stream.fix_bytes(&late_fills);
+     });
+ }
+ 
+-/// For the layer's check of a pass. Whether the stage the bytes were staged for reads the texture behind the
+-/// target view `view`, or why this host does not know. A view that names no target is read by nobody.
+-pub(crate) fn reads_the_target(bytes: &StagedBytes, view: u64) -> ReadsTheTarget {
+-    let Some(target) = crate::descriptor::rtv_record(view).or_else(|| crate::descriptor::dsv_record(view)) else {
+-        return ReadsTheTarget::No;
+-    };
+-    match &bytes.resources_read {
+-        &ResourcesRead::NotKnown(why) => ReadsTheTarget::NotKnown(why),
+-        ResourcesRead::These(read) if read.contains(&(target.resource as usize)) => ReadsTheTarget::Yes,
+-        ResourcesRead::These(_) => ReadsTheTarget::No,
+-    }
+-}
+-
+ /// The layer's check of a pass, first step: the library keeps what the targets of the pass this host records
+ /// next for `list` hold, directly in front of that pass. This host's open pass ends and its waiting clears
+ /// run first, as passes of their own; a clear that still runs when the pass opens is a pass that ends at
+@@ -767,13 +546,11 @@
+     list: usize,
+     words: &[u64],
+     upload_bytes: &[u8],
+-    placed: Vec<(StagedBytes, usize)>,
+     records: &[RecordWord],
+     draw_count: u32,
+     tag: u32,
+     results: u64,
+ ) -> bool {
+-    let late_fills = late_fills_placed(placed);
+     let mut recorded = false;
+     with_for_a_pass_of_the_sga_layer(list as This, |r| {
+         if !std::mem::take(&mut r.current.kept_for_the_sga_layers_check) {
+@@ -783,7 +560,6 @@
+         r.end_pass();
+         bounded_copies_for_the_next_list(r, words.len(), records);
+         r.current.stream.seams_compare_pass(words, upload_bytes, u64::from(draw_count), u64::from(tag), results);
+-        r.current.stream.fix_bytes(&late_fills);
+         recorded = true;
+     });
+     recorded
+@@ -795,10 +571,3 @@
+     }
+ }
+ 
+-pub(crate) fn structure_bytes_of(bytes: &StagedBytes) -> Vec<usize> {
+-    bytes.structure_bytes.clone()
+-}
+-
+-pub(crate) fn late_fills_of(bytes: &StagedBytes) -> Vec<LateFill> {
+-    bytes.late_fills.iter().map(late_fill_as_seen_by_the_sga_layer).collect()
+-}
+diff -ruN a/crates/winmac-gpu/src/list/metal.rs b/crates/winmac-gpu/src/list/metal.rs
+--- a/crates/winmac-gpu/src/list/metal.rs	2026-12-24 16:07:49
++++ b/crates/winmac-gpu/src/list/metal.rs	2026-12-24 16:10:46
+@@ -916,28 +916,6 @@
+         }
+     }
+ 
+-    /// Whether a use of `t` on `side` now would record a copy between its two forms: an earlier write in
+-    /// this segment left the other form newer. As [`Self::use_depth_twin`] decides it, changing nothing.
+-    fn depth_twin_awaits_a_copy(&self, t: &Arc<MetalTexture>, side: u8) -> bool {
+-        use crate::metal::texture::BOTH;
+-        if !format::has_depth(t.format) {
+-            return false;
+-        }
+-        self.twin_uses.get(&(Arc::as_ptr(t) as usize)).is_some_and(|u| u.last.is_some_and(|newer| newer != BOTH && newer != side))
+-    }
+-
+-    /// For a pass of the sga layer: whether any of `uses` (as `arguments()` collects them) awaits a copy.
+-    /// When none does they are noted here and now, which records nothing.
+-    pub(super) fn note_twin_uses_that_await_no_copy(&mut self, uses: &mut Vec<(Arc<MetalTexture>, bool)>) -> bool {
+-        use crate::metal::texture::{DEPTH, TWIN};
+-        if uses.iter().any(|(t, uav)| self.depth_twin_awaits_a_copy(t, if *uav { TWIN } else { DEPTH })) {
+-            return true;
+-        }
+-        self.bindings.pending_twin_uses.append(uses);
+-        self.apply_pending_twin_uses();
+-        false
+-    }
+-
+     /// Applies depth/stencil descriptor uses collected by `arguments()`.
+     fn apply_pending_twin_uses(&mut self) {
+         use crate::metal::texture::{DEPTH, TWIN};
+diff -ruN a/crates/winmac-gpu/src/metal/bridge.rs b/crates/winmac-gpu/src/metal/bridge.rs
+--- a/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 16:07:49
++++ b/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 16:10:46
+@@ -21,7 +21,7 @@
+ 
+ /// The library's version of the entries, structs and stream commands;
+ /// raised with any change (tools/macos/metal-bridge.sh has the same).
+-pub(crate) const ABI: u64 = 77;
++pub(crate) const ABI: u64 = 78;
+ 
+ /// The library's entries, by their index in `__wine_unix_call_funcs`.
+ #[derive(Clone, Copy, Debug)]
+@@ -66,8 +66,25 @@
+     SeamsSampler = 35,
+     SeamsHeapTexture = 36,
+     SeamsDepthStencilState = 37,
++    SeamsTypedView = 38,
+ }
+ 
++/// `seams_typed_view` (ABI 78): a texture buffer of the seams layer's book of commits over the title's bytes
++/// at `address`, of `texel_count` texels of `texel_byte_count` bytes in Metal's `pixel_format`. `ok`: the
++/// entry answered; `status`: the book's word for what became of the view.
++#[repr(C)]
++#[derive(Default, Clone, Copy, Debug)]
++pub(crate) struct SeamsTypedViewArgs {
++    pub(crate) address: u64,
++    pub(crate) texel_count: u64,
++    pub(crate) texel_byte_count: u64,
++    pub(crate) pixel_format: u64,
++    pub(crate) written: u64,
++    pub(crate) ok: u64,
++    pub(crate) status: u64,
++    pub(crate) resource_id: u64,
++}
++
+ /// Entry 39 (`seams_depth_stencil_state`, ABI 74): a depth-stencil state of the seams layer, made by that
+ /// layer's native code from its words. `ok`: the entry answered; `status`: that code's word for what became
+ /// of the state; `handle`: what a fixed state of a pass list names it by.
+@@ -80,15 +97,18 @@
+     pub(crate) handle: u64,
+ }
+ 
+-/// Entry 38 (`seams_heap_texture`, ABI 73): one of the two textures of the seams layer's heap of views, made
+-/// by that layer's native code. `what` 0: the texture of one texel of zeros; 1: a texture buffer of
+-/// `texel_count` texels over the first bytes of `buffer`. `ok`: the entry answered; `status`: that code's word.
++/// Entry 38 (`seams_heap_texture`, ABI 78): one of the textures of the seams layer's heap of views, made by
++/// that layer's native code. `what` 0: the texture of one texel of zeros of that layer's shape `shape`; 1: a
++/// texture buffer of `texel_count` texels over the first bytes of `buffer`. `numbers`: that layer's kind of
++/// numbers a program reads it as. `ok`: the entry answered; `status`: that code's word.
+ #[repr(C)]
+ #[derive(Default, Clone, Copy, Debug)]
+ pub(crate) struct SeamsHeapTextureArgs {
+     pub(crate) what: u64,
+     pub(crate) buffer: u64,
+     pub(crate) texel_count: u64,
++    pub(crate) shape: u64,
++    pub(crate) numbers: u64,
+     pub(crate) ok: u64,
+     pub(crate) status: u64,
+     pub(crate) resource_id: u64,
+diff -ruN a/crates/winmac-gpu/src/metal/mod.rs b/crates/winmac-gpu/src/metal/mod.rs
+--- a/crates/winmac-gpu/src/metal/mod.rs	2026-12-24 16:07:49
++++ b/crates/winmac-gpu/src/metal/mod.rs	2026-12-24 16:10:46
+@@ -899,14 +899,25 @@
+         (a.ok != 0).then_some(if a.status == 0 { Ok(a.resource_id) } else { Err(a.status) })
+     }
+ 
+-    /// Entry 38: a texture of the seams layer's heap of views, of one texel of zeros, or with `over` a texture
+-    /// buffer of that many texels over the first bytes of a buffer; its resource id, or that layer's word for
+-    /// why none was made. Nothing where the entry did not answer.
+-    pub(crate) fn seams_heap_texture(&self, over: Option<(Handle, u64)>) -> Option<Result<u64, u64>> {
++    /// Entry 38: a texture of the seams layer's heap of views, of one texel of zeros of that layer's shape
++    /// `shape`, or with `over` a texture buffer of that many texels over the first bytes of a buffer; read as
++    /// that layer's kind of numbers `numbers`. Its resource id, or that layer's word for why none was made.
++    /// Nothing where the entry did not answer.
++    pub(crate) fn seams_heap_texture(&self, over: Option<(Handle, u64)>, shape: u64, numbers: u64) -> Option<Result<u64, u64>> {
+         let (buffer, texel_count) = over.unwrap_or_default();
+-        let mut a = bridge::SeamsHeapTextureArgs { what: u64::from(over.is_some()), buffer, texel_count, ..Default::default() };
++        let mut a = bridge::SeamsHeapTextureArgs { what: u64::from(over.is_some()), buffer, texel_count, shape, numbers, ..Default::default() };
+         // SAFETY: the entry's struct.
+         unsafe { self.bridge.call(Call::SeamsHeapTexture, &mut a) };
++        (a.ok != 0).then_some(if a.status == 0 { Ok(a.resource_id) } else { Err(a.status) })
++    }
++
++    /// `seams_typed_view`: the resource id of the texture buffer the seams layer's book of commits keeps over
++    /// the title's bytes at `address`, or the book's word for why there is none. Nothing where the entry
++    /// did not answer.
++    pub(crate) fn seams_typed_view(&self, address: u64, texel_count: u64, texel_byte_count: u64, pixel_format: u64, written: bool) -> Option<Result<u64, u64>> {
++        let mut a = bridge::SeamsTypedViewArgs { address, texel_count, texel_byte_count, pixel_format, written: u64::from(written), ..Default::default() };
++        // SAFETY: the entry's struct.
++        unsafe { self.bridge.call(Call::SeamsTypedView, &mut a) };
+         (a.ok != 0).then_some(if a.status == 0 { Ok(a.resource_id) } else { Err(a.status) })
+     }
+ 
+diff -ruN a/crates/winmac-gpu/src/metal/stream.rs b/crates/winmac-gpu/src/metal/stream.rs
+--- a/crates/winmac-gpu/src/metal/stream.rs	2026-12-24 16:07:49
++++ b/crates/winmac-gpu/src/metal/stream.rs	2026-12-24 16:10:46
+@@ -289,17 +289,6 @@
+     WrapOffset { byte: usize, va: u64 },
+ }
+ 
+-impl ArgFix {
+-    /// The same fix for argument bytes that start `bytes` further into their unit.
+-    pub(crate) fn moved_by(self, bytes: usize) -> ArgFix {
+-        match self {
+-            ArgFix::Gpu { byte, va, len } => ArgFix::Gpu { byte: byte + bytes, va, len },
+-            ArgFix::PairIndex { byte, va, first, uav } => ArgFix::PairIndex { byte: byte + bytes, va, first, uav },
+-            ArgFix::WrapOffset { byte, va } => ArgFix::WrapOffset { byte: byte + bytes, va },
+-        }
+-    }
+-}
+-
+ /// A title address (`va`, `len` bytes from it) and where it went.
+ #[derive(Clone, Copy, Debug)]
+ pub(crate) struct Fixup {
+diff -ruN a/crates/winmac-gpu/src/native_metal.rs b/crates/winmac-gpu/src/native_metal.rs
+--- a/crates/winmac-gpu/src/native_metal.rs	2026-12-24 16:07:49
++++ b/crates/winmac-gpu/src/native_metal.rs	2026-12-24 16:10:46
+@@ -1562,7 +1562,6 @@
+                     Err(_) => C::Other,
+                 }
+             }
+-            View::OfTheLayer(..) => C::Texture,
+         }
+     }
+ 
+diff -ruN a/crates/winmac-gpu/src/seams_pass.rs b/crates/winmac-gpu/src/seams_pass.rs
+--- a/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 16:07:49
++++ b/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 16:10:46
+@@ -25,24 +25,8 @@
+ }
+ 
+ /// What is bound for one parameter of a program.
+-#[derive(Clone, Copy, Debug)]
+-pub enum Argument<'words> {
+-    /// A table of views or samplers, by the word the title names it with.
+-    Table(u64),
+-    /// A buffer, by its address in the title's memory.
+-    Buffer(u64),
+-    Constants(&'words [u32]),
+-}
++pub use crate::list::metal::seams_pass::TargetOfAPass;
+ 
+-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+-pub enum NotStaged {
+-    NoPipeline,
+-    /// The program reads something this host could not put into bytes for what is bound.
+-    NotExpressible,
+-}
+-
+-pub use crate::list::metal::seams_pass::{StagedBytes, TargetOfAPass};
+-
+ /// What the GPU reads from a record of counts of the title's, which says how long the record is and how its
+ /// counts are bounded.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -65,21 +49,6 @@
+     pub holds: RecordHolds,
+ }
+ 
+-/// What came of staging: the bytes are the caller's `into`; [`StagedBytes`] is what this host still does with
+-/// them (it fills addresses into them when the list is submitted), owned by the caller and given back with
+-/// the place the bytes went to ([`insert`]), or dropped.
+-pub struct Staged {
+-    pub bytes: StagedBytes,
+-    /// Where the entries of the view heap and of the sampler heap are for the GPU (0: none).
+-    pub heap_addresses: [u64; 2],
+-    /// The bytes name a depth texture whose other form is the newer one. This host keeps such a texture in
+-    /// two forms (one that depth tests write, one that programs write) and copies between them before a use
+-    /// of the older: [`bring_depth_textures_up_to_date`] records that copy; it must come after whatever wrote
+-    /// the texture and before the list that holds this use. False for a depth texture that is only named:
+-    /// that use is noted at once and records nothing.
+-    pub names_depth_textures: bool,
+-}
+-
+ /// A stage of a render pipeline that reads arguments of its own.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+ pub enum RenderStage {
+@@ -235,7 +204,6 @@
+     crate::list::metal::seams_pass::texture_of_target(view)
+ }
+ 
+-/// As [`stage_compute_arguments`], for `stage` of the render pipeline of `pipeline_object`.
+ /// What this host attaches for a colour target view of the title, for a check of the layer: the texture as
+ /// Metal itself describes it, and the level and slices of the title's texture this host draws into.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+@@ -265,17 +233,6 @@
+     crate::list::metal::seams_pass::colour_target_described(view)
+ }
+ 
+-pub fn stage_render_arguments(
+-    list: usize,
+-    pipeline_object: usize,
+-    stage: RenderStage,
+-    arguments: &[(u8, Argument<'_>)],
+-    into: &mut Vec<u8>,
+-) -> Result<Staged, NotStaged> {
+-    COUNTS.arguments_staged.fetch_add(1, Ordering::Relaxed);
+-    crate::list::metal::seams_pass::stage_render_arguments(list, pipeline_object, stage, arguments, into)
+-}
+-
+ /// Puts a finished list of the layer that is a whole render pass at this point of the work recorded for
+ /// `list`, as [`insert`] puts a compute list. `draw_count` is how many draws the list holds, for this host's
+ /// counts.
+@@ -288,13 +245,12 @@
+     list: usize,
+     words: &[u64],
+     upload_bytes: &[u8],
+-    placed: Vec<(StagedBytes, usize)>,
+     targets: Vec<TargetOfAPass>,
+     records: &[RecordWord],
+     draw_count: u32,
+ ) {
+     COUNTS.passes_inserted.fetch_add(1, Ordering::Relaxed);
+-    crate::list::metal::seams_pass::insert_pass(list, words, upload_bytes, placed, targets, records, draw_count);
++    crate::list::metal::seams_pass::insert_pass(list, words, upload_bytes, targets, records, draw_count);
+ }
+ 
+ /// Where the bytes one stage of a pipeline reads its arguments from get each of their words, as the layer's
+@@ -323,24 +279,6 @@
+     crate::list::metal::seams_pass::compute_pipeline(pipeline_object)
+ }
+ 
+-/// Makes the bytes the compute program of `pipeline_object` reads its arguments from, for `arguments` by
+-/// parameter, into `into` (emptied first). What the bytes name is kept alive by the open segment of `list`.
+-pub fn stage_compute_arguments(
+-    list: usize,
+-    pipeline_object: usize,
+-    arguments: &[(u8, Argument<'_>)],
+-    into: &mut Vec<u8>,
+-) -> Result<Staged, NotStaged> {
+-    COUNTS.arguments_staged.fetch_add(1, Ordering::Relaxed);
+-    crate::list::metal::seams_pass::stage_compute_arguments(list, pipeline_object, arguments, into)
+-}
+-
+-/// See [`Staged::names_depth_textures`]: for these staged bytes, which are used up by it.
+-pub fn bring_depth_textures_up_to_date(list: usize, staged: StagedBytes) {
+-    COUNTS.depth_textures_brought_up_to_date.fetch_add(1, Ordering::Relaxed);
+-    crate::list::metal::seams_pass::bring_depth_textures_up_to_date(list, staged);
+-}
+-
+ /// Keeps a record of counts, named by its buffer's object and a byte offset, for a list that will be inserted
+ /// for `list`: it lives until the GPU has finished what is recorded for the list object. False when the memory
+ /// is not visible to the GPU now, when the object is no buffer, when the record does not lie inside it, and while the Metal library
+@@ -463,21 +401,19 @@
+ }
+ 
+ /// Puts a finished list of the layer (`words` and `upload_bytes`, as its recorder made them) at this point of
+-/// the work recorded for `list`. `placed` says where in `upload_bytes` each of the staged bytes the list uses
+-/// starts; `records` names the words of the list that take the address of a bounded copy of a record.
++/// the work recorded for `list`. `records` names the words of the list that take the address of a bounded copy of a record.
+ ///
+ /// Order: everything this host recorded for `list` before stands before the whole list, and everything it
+ /// records later after it, with a full barrier at both ends: this host's open render pass is ended and its
+ /// waiting clears run first, and what it records next waits for all the list wrote. Inside the list the order
+ /// is the list's own.
+ ///
+-/// Lifetime: what the staged bytes name was pinned into the open segment of `list` when they were staged, and
+-/// a segment is kept until the GPU has finished it. A pipeline and a heap live as long as the title's objects,
+-/// which the title does not free before the GPU has finished the frame; this host's own dispatches rely on the
+-/// same. So the layer must insert before the segment ends: [`notify_before_the_host_records`].
+-pub fn insert(list: usize, words: &[u64], upload_bytes: &[u8], placed: Vec<(StagedBytes, usize)>, records: &[RecordWord]) {
++/// Lifetime: the bytes of the list's stages name the layer's own heaps and nothing of this host's. A record
++/// kept for the list ([`keep_record_for_a_list`]) is pinned into the open segment of `list`, so the layer
++/// must insert before the segment ends: [`notify_before_the_host_records`].
++pub fn insert(list: usize, words: &[u64], upload_bytes: &[u8], records: &[RecordWord]) {
+     COUNTS.lists_inserted.fetch_add(1, Ordering::Relaxed);
+-    crate::list::metal::seams_pass::insert(list, words, upload_bytes, placed, records);
++    crate::list::metal::seams_pass::insert(list, words, upload_bytes, records);
+ }
+ 
+ /// A list of the layer that belongs to no list of the title's (`words`, as its recorder made them, with its own
+@@ -553,46 +489,53 @@
+     Some((winmac_shader::emit::HEAP_SAMPLERS, !crate::metal::made()?.native_lod_bias()))
+ }
+ 
+-/// For a check of the seams layer, and gone with it: the console sampler the title had made last on this
+-/// thread and that was not asked for since: the slot it was made at, and Metal's numbers as this host
+-/// makes it (`descriptor::metal::numbers_for_seams`).
+-#[cfg(windows)]
+-pub fn last_sampler_made_on_this_thread() -> Option<(u64, [u64; 13])> {
+-    let (slot, words) = crate::descriptor::take_last_console_sampler()?;
+-    Some((slot, crate::descriptor::metal::console_sampler_for_seams(&words)))
+-}
+-
+-/// For the same check: Metal's numbers of the sampler this host makes of a sampler fixed in a program.
+-#[cfg(windows)]
+-pub fn fixed_sampler_as_made(words: [u32; 4], compares: bool) -> Option<[u64; 13]> {
+-    crate::descriptor::metal::fixed_sampler_for_seams(words, compares)
+-}
+-
+ /// What the title said when it had a record of a heap of views made: its own words, and nothing this host
+ /// made of them. For the seams layer's heap of views (`seams::live::host::RecordsToldToTheLayer`).
+ #[derive(Clone, Copy, Debug)]
+ pub enum RecordSaid {
+     Constants { address: u64, byte_count: u32 },
+-    /// Elements of memory the title placed itself.
+-    BufferOfMemory { address: u64, memory_byte_count: u64, first: u64, count: u32, structure_byte_count: u32, raw: bool, format: u32, written: bool },
++    /// Elements of memory: of a buffer the title placed itself, or of one that is a resource.
++    BufferOfMemory { address: u64, memory_byte_count: u64, elements: ElementsSaid, written: bool },
++    /// A view on a resource that is a buffer, without a description of its elements.
+     BufferOfAResource { written: bool },
+-    Texture { written: bool },
+-    NothingOfABuffer,
+-    NothingOfATexture,
++    Texture { written: bool, shape: TextureShape, numbers: KindOfNumbers },
++    NothingOfABuffer { elements: ElementsSaid },
++    NothingOfATexture { shape: TextureShape, numbers: KindOfNumbers },
++    /// None of these: a view of a dimension that is neither a buffer's nor a texture's (a structure of ray
++    /// tracing is one).
+     SomethingElse,
+ }
+ 
++pub use seams_metal4::view_heap::{KindOfNumbers, TextureShape};
++
++/// The elements a view of a buffer shows, as its description says them.
++#[derive(Clone, Copy, Debug)]
++pub struct ElementsSaid {
++    pub first: u64,
++    pub count: u32,
++    pub structure_byte_count: u32,
++    pub raw: bool,
++    /// For a view that is neither raw nor of structures, of a format this host knows the texel of.
++    pub format: Option<FormatSaid>,
++}
++
++#[derive(Clone, Copy, Debug)]
++pub struct FormatSaid {
++    pub number: u32,
++    pub texel_byte_count: u32,
++    pub numbers: KindOfNumbers,
++}
++
+ /// Who hears of the records of the heaps of views, from the seams layer.
+ #[derive(Clone, Copy, Debug)]
+ pub struct RecordsTold {
+-    /// The record at this address was made, with what the title said.
+-    pub made: fn(u64, &RecordSaid),
++    /// The record at this address was made, with what the title said, and the four words a program finds
++    /// that reads the view as numbers (`descriptor::host::address_words`, the translation's contract).
++    pub made: fn(u64, &RecordSaid, [u32; 4]),
+     /// That many records were copied, from the first address to the second.
+     pub copied: fn(u64, u64, u32),
+ }
+ 
+-pub use crate::descriptor::streamed_of_the_layer::{Answers as StreamedTextureAnswers, ask as ask_for_streamed_textures, make_the_slots_anew as make_the_slots_of_a_streamed_texture_anew};
+-
+ static RECORDS_TOLD: OnceLock<RecordsTold> = OnceLock::new();
+ 
+ /// From now on every call of the title that makes a record of a heap of views, and the two that copy such
+@@ -615,13 +558,49 @@
+ }
+ 
+ /// A texture of the seams layer's heap of views, made by that layer's native code (bridge entry 38) and kept
+-/// for the life of the process: of one texel of zeros, or with `over` a texture buffer of that many texels
+-/// over the first bytes of a buffer of [`heap_memory_for_the_layer`]. Goes with this host's device.
++/// for the life of the process: of one texel of zeros of `shape`, or with `over` a texture buffer of that many
++/// texels over the first bytes of a buffer of [`heap_memory_for_the_layer`]; read as `numbers`. Goes with this
++/// host's device.
+ #[cfg(windows)]
+-pub fn heap_texture_of_the_layer(over: Option<(u64, u64)>) -> Option<Result<u64, u64>> {
+-    crate::metal::made()?.seams_heap_texture(over)
++pub fn heap_texture_of_the_layer(over: Option<(u64, u64)>, shape: TextureShape, numbers: KindOfNumbers) -> Option<Result<u64, u64>> {
++    crate::metal::made()?.seams_heap_texture(over, shape as u64, numbers as u64)
+ }
+ 
++/// The resource id of the texture buffer that layer's book of commits keeps over the title's bytes at
++/// `address` (`seams_typed_view` of the bridge), or the book's word for why there is none; nothing where
++/// the bridge did not answer. Goes with this host's device.
++#[cfg(windows)]
++pub fn typed_view_of_the_layer(address: u64, texel_count: u64, texel_byte_count: u64, pixel_format: u64, written: bool) -> Option<Result<u64, u64>> {
++    crate::metal::made()?.seams_typed_view(address, texel_count, texel_byte_count, pixel_format, written)
++}
++
++/// What the translated programs do with the table they find the title's memory by, one answer for the whole
++/// translation (`winmac_formats::pagetable`): a page is 2^16 bytes, a region 2^`pages_of_a_region_log2` pages,
++/// and so on as that layer's `ProgramsReadMemory` names them. Stays with the shader translation.
++pub fn programs_read_memory() -> seams_metal4::memory_by_address::ProgramsReadMemory {
++    use winmac_formats::pagetable::{BLOCK, CAPACITY, LEVEL1};
++    /// The pages of the table are of 64 KiB.
++    const PAGE_BYTE_COUNT_LOG2: u32 = 16;
++    seams_metal4::memory_by_address::ProgramsReadMemory {
++        page_byte_count_log2: PAGE_BYTE_COUNT_LOG2,
++        pages_of_a_region_log2: BLOCK.trailing_zeros(),
++        region_count: LEVEL1 as u32,
++        blocks_beside_the_null_block: CAPACITY as u32,
++        written_pages_byte_count: ((CAPACITY + 1) * BLOCK / 8).next_multiple_of(1 << PAGE_BYTE_COUNT_LOG2),
++    }
++}
++
++/// The two bits of a stride word the translated programs read for a view of a buffer with a format of whole
++/// numbers: whole numbers, and with a sign. Stays with the shader translation.
++pub fn bits_of_the_stride_word() -> (u32, u32) {
++    (winmac_shader::emit::VIEW_INTEGER, winmac_shader::emit::VIEW_SIGNED)
++}
++
++/// How many slots the title's only heap of views has; nothing while it has none, or more than one.
++pub fn slot_count_of_the_only_heap_of_views() -> Option<u32> {
++    crate::descriptor::only_shader_heap(false).map(|heap| heap.slot_count())
++}
++
+ /// What the translated programs do with the heap of views, one answer for the whole translation: the count
+ /// below which a program clamps an index, and the two slots it reads where a stride word says "no buffer
+ /// here", for reading and for writing. Nothing before the device is up. Stays with the shader translation.
+@@ -631,18 +610,6 @@
+     crate::metal::made().map(|_| (HEAP_VIEWS, NULL_BUFFER_VIEW, NULL_BUFFER_VIEW - 1))
+ }
+ 
+-/// For a check of the seams layer, and gone with it: what this host's only heap of views holds at a slot it
+-/// has made an entry for: the entry's address, its byte count, and the stride word. An error where that
+-/// entry was made of another record than the one the title has at `record` now.
+-///
+-/// # Safety
+-/// `record` must be the title's mapped record of the slot.
+-#[cfg(windows)]
+-pub unsafe fn entry_of_the_heap_of_views_at(slot: u32, record: u64) -> Option<Result<(u64, u64, u32), ()>> {
+-    // SAFETY: passed on from the caller.
+-    unsafe { crate::descriptor::only_shader_heap(false)?.metal_made()?.entry_for_seams(slot, record) }
+-}
+-
+ /// What the device says of tiles at pages of `page_kibibyte_count`, for the streamed textures of the seams
+ /// layer: whether it gives pages of a heap to a texture, and the bytes of a tile. Nothing before the device
+ /// is up. This and the five words below only pass on to that layer's native code (bridge entry 36) and to
+@@ -991,8 +958,6 @@
+ #[derive(Default)]
+ struct Counters {
+     pipelines_asked: AtomicU64,
+-    arguments_staged: AtomicU64,
+-    depth_textures_brought_up_to_date: AtomicU64,
+     lists_inserted: AtomicU64,
+     passes_inserted: AtomicU64,
+     late_words_not_taken: AtomicU64,
+@@ -1007,8 +972,6 @@
+ 
+ static COUNTS: Counters = Counters {
+     pipelines_asked: AtomicU64::new(0),
+-    arguments_staged: AtomicU64::new(0),
+-    depth_textures_brought_up_to_date: AtomicU64::new(0),
+     lists_inserted: AtomicU64::new(0),
+     passes_inserted: AtomicU64::new(0),
+     late_words_not_taken: AtomicU64::new(0),
+@@ -1025,8 +988,6 @@
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+ pub struct Counts {
+     pub pipelines_asked: u64,
+-    pub arguments_staged: u64,
+-    pub depth_textures_brought_up_to_date: u64,
+     pub lists_inserted: u64,
+     /// Render passes of the layer inserted ([`insert_pass`]).
+     pub passes_inserted: u64,
+@@ -1098,8 +1059,6 @@
+     let of = |counter: &AtomicU64| counter.load(Ordering::Relaxed);
+     Counts {
+         pipelines_asked: of(&COUNTS.pipelines_asked),
+-        arguments_staged: of(&COUNTS.arguments_staged),
+-        depth_textures_brought_up_to_date: of(&COUNTS.depth_textures_brought_up_to_date),
+         lists_inserted: of(&COUNTS.lists_inserted),
+         passes_inserted: of(&COUNTS.passes_inserted),
+         late_words_not_taken: of(&COUNTS.late_words_not_taken),
+@@ -1141,34 +1100,8 @@
+     pub structure_bytes: Vec<usize>,
+ }
+ 
+-/// The bytes of `bytes` that hold an address of this host's ray tracing, as [`DispatchOfTheHost::structure_bytes`].
+-pub fn structure_bytes_of(bytes: &StagedBytes) -> Vec<usize> {
+-    crate::list::metal::seams_pass::structure_bytes_of(bytes)
+-}
+-
+ // The layer's check of a pass of its own against a pass of this host (for checks only).
+ 
+-static WHAT_STAGES_READ_IS_KEPT: AtomicBool = AtomicBool::new(false);
+-
+-/// From now on the bytes staged for a stage come with the title's resources the stage reads through the views
+-/// of its tables ([`reads_the_target`]).
+-pub fn keep_what_stages_read() {
+-    WHAT_STAGES_READ_IS_KEPT.store(true, Ordering::Relaxed);
+-}
+-
+-pub(crate) fn what_stages_read_is_kept() -> bool {
+-    WHAT_STAGES_READ_IS_KEPT.load(Ordering::Relaxed)
+-}
+-
+-pub use crate::list::metal::seams_pass::{ReadsNotKnown, ReadsTheTarget};
+-
+-/// Whether the stage `bytes` were staged for reads the texture behind the target view `view`, or why this
+-/// host does not know: the bytes were staged before [`keep_what_stages_read`], the stage's program has no
+-/// translation, it takes views from the heap itself, or the title bound no table where it reads one.
+-pub fn reads_the_target(bytes: &StagedBytes, view: u64) -> ReadsTheTarget {
+-    crate::list::metal::seams_pass::reads_the_target(bytes, view)
+-}
+-
+ /// This host runs no counter and no query over a pass: the title's queries are answered with fixed values
+ /// when they are resolved (`resolve_queries`), and nothing counts what a pass draws.
+ pub fn counts_or_queries_over_its_passes() -> bool {
+@@ -1207,13 +1140,12 @@
+     list: usize,
+     words: &[u64],
+     upload_bytes: &[u8],
+-    placed: Vec<(StagedBytes, usize)>,
+     records: &[RecordWord],
+     draw_count: u32,
+     tag: u32,
+     results: u64,
+ ) -> bool {
+-    crate::list::metal::seams_pass::compare_pass(list, words, upload_bytes, placed, records, draw_count, tag, results)
++    crate::list::metal::seams_pass::compare_pass(list, words, upload_bytes, records, draw_count, tag, results)
+ }
+ 
+ /// The planes of a target a clear reaches.
+@@ -1660,10 +1592,6 @@
+     LAST_DISPATCH_OF_THE_HOST.take()
+ }
+ 
+-/// The bytes staged last on this thread as [`stage_compute_arguments`] made them have these late fills.
+-pub fn late_fills_of(bytes: &StagedBytes) -> Vec<LateFill> {
+-    crate::list::metal::seams_pass::late_fills_of(bytes)
+-}
+ 
+ /// A target as this host's list was told it, for checks only: the host's object of the texture and the
+ /// parts the view shows of it as `(mip, first slice, slice count)`, a count of `u32::MAX` being every slice
+diff -ruN a/tools/macos/metal-bridge.sh b/tools/macos/metal-bridge.sh
+--- a/tools/macos/metal-bridge.sh	2026-12-24 16:07:49
++++ b/tools/macos/metal-bridge.sh	2026-12-24 16:10:46
+@@ -188,7 +188,7 @@
+ typedef uint64_t u64;
+ 
+ // Raised whenever an entry, an argument struct or a stream command changes.
+-#define ABI 77
++#define ABI 78
+ 
+ static id<MTLDevice> device;
+ static id<MTLCommandQueue> queue;
+@@ -8111,11 +8111,12 @@
+     return 0;
+ }
+ 
+-// 38 (WINMAC_SEAMS, ABI 73): one of the two textures the seams layer's heap of views holds where the title
+-// names nothing a program could read, made by that layer's own native code (metal4_heap_textures.h) and kept
+-// for the life of the process. what 0: the texture of one texel of zeros. what 1: a texture buffer of
+-// texel_count texels over the first bytes of the buffer `buffer`. status: that code's SeamsHeapTextureStatus.
+-struct seams_heap_texture_args { u64 what, buffer, texel_count, ok, status, resource_id; };
++// 38 (WINMAC_SEAMS, ABI 78): one of the textures the seams layer's heap of views holds where the title names
++// nothing a program could read, made by that layer's own native code (metal4_heap_textures.h) and kept for
++// the life of the process. what 0: the texture of one texel of zeros of that layer's shape `shape`. what 1:
++// a texture buffer of texel_count texels over the first bytes of the buffer `buffer`. numbers: that layer's
++// kind of numbers a program reads it as. status: that code's SeamsHeapTextureStatus.
++struct seams_heap_texture_args { u64 what, buffer, texel_count, shape, numbers, ok, status, resource_id; };
+ #if WINMAC_SEAMS
+ #import "metal4_heap_textures.h"
+ #endif
+@@ -8129,12 +8130,12 @@
+         SeamsHeapTextureStatus status;
+         id<MTLTexture> t = nil;
+         if (a->what == 0) {
+-            t = seamsMakeTextureOfNothing(device, &status);
++            t = seamsMakeTextureOfNothing(device, (SeamsHeapTextureShape)a->shape, (SeamsHeapTextureNumbers)a->numbers, &status);
+             if (t) make_resident(t);
+         } else {
+             id<MTLBuffer> b = OBJ(a->buffer);
+             if (!b) return 0;
+-            t = seamsMakeTextureBufferOver(b, 0, a->texel_count, &status);
++            t = seamsMakeTextureBufferOver(b, 0, a->texel_count, (SeamsHeapTextureNumbers)a->numbers, &status);
+         }
+         a->status = status;
+         a->ok = 1;
+@@ -8172,6 +8173,34 @@
+     return 0;
+ }
+ 
++// seams_typed_view (WINMAC_SEAMS, ABI 78): a texture buffer of the seams layer's book of commits (entries
++// 33 to 35) over the title's bytes at `address`: texel_count texels of texel_byte_count bytes in the
++// MTLPixelFormat pixel_format, written by programs too where `written`. The book keeps it with the buffer of
++// the commit and lets go of it with that buffer, so this library hands out no handle for it. status: the
++// book's SeamsTypedViewStatus.
++struct seams_typed_view_args { u64 address, texel_count, texel_byte_count, pixel_format, written, ok, status, resource_id; };
++static NTSTATUS seams_typed_view(void *p)
++{
++    struct seams_typed_view_args *a = p;
++    a->ok = 0;
++#if WINMAC_SEAMS
++    @autoreleasepool {
++        if (!device) return 0;
++        SeamsTypedViewStatus status;
++        id<MTLTexture> t = [seams_commit_buffers() typedViewOverTheGameAt:a->address
++                                                               texelCount:a->texel_count
++                                                           texelByteCount:a->texel_byte_count
++                                                              pixelFormat:(MTLPixelFormat)a->pixel_format
++                                                                  written:a->written != 0
++                                                                   status:&status];
++        a->status = status;
++        a->ok = 1;
++        if (t) a->resource_id = t.gpuResourceID._impl;
++    }
++#endif
++    return 0;
++}
++
+ struct texture_described_args { u64 texture, ok, format, type, levels, slices, samples, is_view, parent_level, parent_slice, swizzle, usage, storage; };
+ static NTSTATUS texture_described(void *p)
+ {
+@@ -8591,6 +8620,7 @@
+     seams_sampler,
+     seams_heap_texture,
+     seams_depth_stencil_state,
++    seams_typed_view,
+ };
+ OBJC
+ /usr/bin/clang -include "$out/winmac-family.h" -arch "$clang_arch" "$@" -O2 -g -fobjc-arc -fvisibility=hidden \

@@ -1,0 +1,8 @@
+// knobs.js <the visual settings as text>: name, value, places of the code that hold the name's hash (function and label). Tab separated.
+const fs=require('fs'),b=fs.readFileSync(__dirname+'/../game_scarlett_master.original.exe'),pe=b.readUInt32LE(0x3c),n=b.readUInt16LE(pe+6),sz=b.readUInt16LE(pe+20),S=[];for(let i=0;i<n;i++){const h=pe+24+sz+40*i;S.push({v:b.readUInt32LE(h+12),z:b.readUInt32LE(h+16),o:b.readUInt32LE(h+20),n:b.toString('latin1',h,h+8).replace(/\0/g,'')})}
+const J=s=>{let h=0;for(const c of Buffer.from(s.toLowerCase())){h=(h+c)>>>0;h=(h+(h<<10))>>>0;h=(h^(h>>>6))>>>0}h=(h+(h<<3))>>>0;h=(h^(h>>>11))>>>0;return(h+(h<<15))>>>0};
+const pd=S.find(s=>s.n==='.pdata'),F=[];for(let i=0;i<pd.z;i+=12){const a=b.readUInt32LE(pd.o+i);if(a)F.push([a,b.readUInt32LE(pd.o+i+4)])}const fn=r=>{let l=0,h=F.length-1;while(l<h){const m=(l+h+1)>>1;F[m][0]<=r?l=m:h=m-1}return F[l][0]<=r&&r<F[l][1]?(F[l][0]+0x140000000).toString(16):'?'};
+const lab={};for(const f of['function-names.tsv','engine-labels.tsv'])for(const l of fs.readFileSync(__dirname+'/../tables/'+f,'utf8').split('\n')){const p=l.split('\t');lab[p[0].replace(/^0x/,'')]??=p[1]}
+const K=new Map();for(const l of fs.readFileSync(process.argv[2],'latin1').split('\n')){const m=l.trim().match(/^([A-Za-z_][\w.]*)\s+(-?[\d.]+f?)/);if(m)K.set(J(m[1]),{name:m[1],value:m[2],at:[]})}
+for(const s of S){if(!/text|rdata|data$/.test(s.n)||s.n==='.pdata')continue;for(let i=s.o;i<s.o+s.z-4&&i<b.length-4;i++){const k=K.get(b.readUInt32LE(i));if(k&&k.at.length<6){const r=i-s.o+s.v;k.at.push(s.n==='.text'?fn(r)+(lab[fn(r)]?'='+lab[fn(r)]:''):s.n+':'+(r+0x140000000).toString(16))}}}
+for(const k of K.values())console.log([k.name,k.value,[...new Set(k.at)].join(' ')].join('\t'));

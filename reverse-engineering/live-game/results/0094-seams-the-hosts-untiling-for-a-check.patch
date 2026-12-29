@@ -1,0 +1,53 @@
+diff -ruN a94/apps/winmac/src/seams_pass_host.rs b94/apps/winmac/src/seams_pass_host.rs
+--- a94/apps/winmac/src/seams_pass_host.rs	2026-12-24 13:20:52
++++ b94/apps/winmac/src/seams_pass_host.rs	2026-12-24 13:21:08
+@@ -291,6 +291,16 @@
+     fn frame(&self) -> u64 {
+         host::frame_now()
+     }
++
++    unsafe fn untile(&self, texture: ObjectOfTheHost, level: u32, rows: &mut [u8], row_byte_count: u32) -> Result<(), seams::live::host_checks::NotUntiledByTheHost> {
++        use seams::live::host_checks::NotUntiledByTheHost;
++        // SAFETY: passed on from the caller.
++        unsafe { host::untile_a_level_of(texture.0, level, rows, row_byte_count as usize) }.map_err(|not| match not {
++            host::NotUntiled::NoResource => NotUntiledByTheHost::NoResource,
++            host::NotUntiled::NoLayout => NotUntiledByTheHost::NoLayout,
++            host::NotUntiled::Refused => NotUntiledByTheHost::Refused,
++        })
++    }
+ }
+ 
+ impl seams::pass::list_of_its_own_host::ListOfItsOwnHost for WinMac {
+diff -ruN a94/crates/winmac-gpu/src/seams_pass.rs b94/crates/winmac-gpu/src/seams_pass.rs
+--- a94/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 13:20:52
++++ b94/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 13:21:08
+@@ -591,6 +591,29 @@
+     }
+ }
+ 
++/// Why [`untile_a_level_of`] untiled nothing.
++#[derive(Clone, Copy, Debug)]
++pub enum NotUntiled {
++    NoResource,
++    NoLayout,
++    Refused,
++}
++
++/// Untiles `level` of the texture resource `resource` of a title into `rows`, rows `row_byte_count` apart, by
++/// the layout this host makes from the resource's description and its own untiler, out of the resource's
++/// memory. No texture of this host's is needed or touched. Goes with the layer's check.
++///
++/// # Safety
++/// The resource's memory must hold `level` and every smaller level and must not be freed while this runs.
++pub unsafe fn untile_a_level_of(resource: usize, level: u32, rows: &mut [u8], row_byte_count: usize) -> Result<(), NotUntiled> {
++    let (memory, desc) = crate::resource::texture_memory(resource as crate::object::This).ok_or(NotUntiled::NoResource)?;
++    let texture = crate::resource::texture_layout(&desc).ok_or(NotUntiled::NoLayout)?;
++    let layout = &texture.planes.first().ok_or(NotUntiled::NoLayout)?.layout;
++    // SAFETY: the caller's readable bytes, no more than the level and the smaller ones take.
++    let tiled = unsafe { std::slice::from_raw_parts(memory, layout.bytes_from(level) as usize) };
++    layout.detile(tiled, level, 0, rows, row_byte_count, rows.len()).map_err(|_| NotUntiled::Refused)
++}
++
+ /// The number of the frame this host is in.
+ pub fn frame_now() -> u64 {
+     crate::frame::current()

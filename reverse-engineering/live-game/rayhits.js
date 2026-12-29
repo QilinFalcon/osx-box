@@ -1,0 +1,6 @@
+// rayhits.js <log> <frame>...: per ray program, indirect dispatches in the frames, how many were empty, and thread groups run (sizes read back when the GPU work finished).
+const fs=require('fs');const[log,...F]=process.argv.slice(2);const name={};
+for(const m of fs.readFileSync(log,'latin1').replace(/\x1b\[[0-9;]*m/g,'').matchAll(/program first seen stage="?\w+"? hash="?(\w+)"? program=(\S+)/g))name[m[1]]=m[2].replace(/_[0-9a-f]{8}$/,'');
+const T={};for(const f of F){const L=fs.readFileSync(f,'latin1').split('\n');const A={};for(const l of L){const m=l.match(/^arguments (\d+) (\d+) (\d+) (\d+)/);if(m)A[m[1]]=m[2]*m[3]*m[4]}
+let p='';for(const l of L){let m;if(m=l.match(/^program compute=(\w+)/))p=name[m[1]]||m[1];else if(/^program/.test(l))p='';else if(p&&(m=l.match(/^indirect .*#(\d+)/))){const t=T[p]??={n:0,e:0,g:0,u:0};t.n++;const a=A[m[1]];if(a===undefined)t.u++;else{t.g+=a;if(!a)t.e++}}else if(p&&(m=l.match(/^dispatch (\d+)[ x](\d+)[ x](\d+)/))){const t=T[p]??={n:0,e:0,g:0,u:0};t.n++;t.g+=m[1]*m[2]*m[3]}}}
+for(const[n,t]of Object.entries(T).filter(([n])=>/ray|resolve|miss|bin|probe|irradiance/i.test(n)).sort((a,b)=>b[1].g-a[1].g).slice(0,40))console.log(`${(t.g/F.length).toFixed(0).padStart(8)} groups/frame ${(t.n/F.length).toFixed(0).padStart(5)} dispatches ${(t.e/F.length).toFixed(0).padStart(5)} empty ${t.u?t.u+' unread':''}  ${n}`);

@@ -1,0 +1,6 @@
+// toldab.js <tag>: descriptor slots a frame the layer was told of, while our code (A) or the title's (B) answered. Both sides must be alike, else our table writes are not reported.
+const fs=require('fs'),tag=process.argv[2];if(!tag){console.log('usage: toldab.js <tag>');process.exit(1)}
+const ab=fs.readFileSync(`data/${tag}.counts.ab`,'utf8').trim().split('\n').map(l=>l.split(' ')),sc=fs.readFileSync(`data/${tag}.scenes`,'utf8').trim().split('\n').map(l=>l.split(' '));
+const side=t=>{let s='A';for(const[x,y]of ab)if(+x<=t)s=y;return s};const o={};
+for(const l of fs.readFileSync(process.env.HOME+`/Downloads/winmac-recorder/bench-logs/${tag}.log`,'latin1').split('\n')){if(!l.includes('heap reports (WINMAC'))continue;const c=l.replace(/\x1b\[[0-9;]*m/g,''),t=Date.parse(c.slice(0,27))/1e3,m=c.match(/: (\d+) slots\/frame told \((\d+) by patched stores/),u=c.match(/since the start (\d+) view records told by nothing/);if(!m||side(t-5.3)!==side(t+0.3))continue;const i=sc.findLastIndex(s=>+s[0]+10<=t-5);if(i<0||i+1>=sc.length)continue;const k=sc[i][1]+' '+side(t);(o[k]??=[]).push([+m[2],u?+u[1]:0])}
+for(const k of Object.keys(o).sort()){const v=o[k];console.log(k.padEnd(18),'told by stores a frame',Math.round(v.reduce((a,b)=>a+b[0],0)/v.length),'| found untold since the start',v.at(-1)[1],'| n',v.length)}

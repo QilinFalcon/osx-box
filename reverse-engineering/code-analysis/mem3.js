@@ -1,0 +1,2 @@
+const fs=require('fs');const p='/Users/you/.claude/projects/-Users-you/memory/project_sga_native_layer.md';let m=fs.readFileSync(p,'utf8').trimEnd();
+m+="\n**Texture loading is closed (user, 2026-12-23):** WinMac's ARM64EC backend cuts CPU use about 30% and the M6 is much faster per core, so it is fine there. Do not resume it unasked. Result kept in section 24: 8 unpacking threads cut waits on the M1 Max in 3 of 3 pairs.\n";fs.writeFileSync(p,m);

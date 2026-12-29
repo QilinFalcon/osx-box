@@ -1,0 +1,11 @@
+seams: a pass list is checked once a submission
+
+The encoder of the sga layer's pass lists checked a list at
+seams_metal4_describe_pass_list and again at seams_metal4_encode_pass_list.
+Its check now makes a SeamsCheckedPassList, in one walk, and what describes
+and encodes a pass takes only that: K_SEAMS_PASS_LIST checks the list once,
+reads the descriptor of the checked list and encodes the checked list.
+
+Needs the seams commit that changes the two functions (the bridge does not
+compile against the older one, nor the older bridge against the new). No
+stream word and no ABI number: the stream is as it was.

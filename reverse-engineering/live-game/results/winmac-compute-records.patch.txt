@@ -1,0 +1,109 @@
+WinMac side of "dispatches with counts in a record as passes of the layer"
+(seams branch seams-compute-records, b702ff9). Written against winmac-recorder as read on
+24 Dec (read only, nothing changed there). Patch text, not applied and not compiled.
+
+Three things the layer needs, in the order it needs them.
+
+1. For the shadow: the host's own dispatch from one record must be kept like its dispatches by
+   given counts, and say its record. seams::live::host::DispatchOfTheHost now has
+   `counts: DispatchCounts` in place of `threadgroup_counts`.
+
+--- crates/winmac-gpu/src/seams_pass.rs
+ pub struct DispatchOfTheHost {
+     pub pipeline_object: usize,
+     pub metal_pipeline: u64,
+     pub threads_per_threadgroup: [u64; 3],
+-    pub threadgroup_counts: [u32; 3],
++    /// The counts given, or the record as the list was told it (the buffer's object and the byte offset).
++    pub counts: crate::seams_observation::ComputeCounts,
+     pub heap_addresses: [u64; 2],
+(DispatchOfTheHost derives Default: ComputeCounts needs a Default, Groups([0; 3]), or drop the derive.)
+
+--- crates/winmac-gpu/src/list/metal.rs, dispatch_with
+         crate::seams_pass::note_dispatch_of_the_host(|| crate::seams_pass::DispatchOfTheHost {
+             ...
+-            threadgroup_counts: groups,
++            counts: crate::seams_observation::ComputeCounts::Groups(groups),
+
+--- crates/winmac-gpu/src/list/metal.rs, Recording::indirect, in `if kind == 2 { ... }`, after
+    `arguments_into` succeeded and BEFORE `arguments_of_the_sga_layer` (the bytes compared must be
+    the host's own, not the ones the older offer may put in their place):
++            if one_dispatch_record {
++                let heap_addresses = self.bindings.heap_addresses();
++                crate::seams_pass::note_dispatch_of_the_host(|| crate::seams_pass::DispatchOfTheHost {
++                    pipeline_object: self.pipeline,
++                    metal_pipeline: p.compute_handle(),
++                    threads_per_threadgroup: p.threads,
++                    counts: crate::seams_observation::ComputeCounts::Record { buffer: records as usize, offset },
++                    heap_addresses,
++                    argument_bytes: arguments.clone(),
++                    late_fills: arg_fixes.iter().map(seams_pass::late_fill_as_seen_by_the_sga_layer).collect(),
++                });
++            }
+   Not noted on the early returns above it (held back, no compute pipeline, arguments not made): the
+   shadow then says "not judged: the host recorded no dispatch", which is right.
+
+--- apps/winmac/src/seams_pass_host.rs, take_last_dispatch_of_the_host
+-        threadgroup_counts: dispatch.threadgroup_counts,
++        counts: match dispatch.counts {
++            ComputeCounts::Groups(counts) => DispatchCounts::Given(counts),
++            ComputeCounts::Record { buffer, offset } => DispatchCounts::InRecord(CountsRecord { buffer_object: buffer, byte_offset: offset }),
++        },
+   and in stage_arguments: `a_depth_texture_awaits_a_copy: staged.names_depth_textures` (the field of
+   seams::pass::host::Staged was renamed as the main agent asked, commit b4c9a55).
+
+2. For the takeover: PassHost::gpu_address_of_record(record), today NotOfferedYet.
+
+--- crates/winmac-gpu/src/seams_pass.rs
++/// Where the GPU finds 12 bytes of counts at `offset` of the title's buffer `buffer_object`, held for the
++/// list object the calling thread has a pass open for. Nothing if no pass is open, the buffer has no
++/// memory, or the place is not inside one wrap.
++pub fn gpu_address_of_record(buffer_object: usize, offset: u64) -> Option<u64> {
++    let list = PASS_OPEN_FOR.get();
++    (list != 0).then(|| crate::list::metal::seams_pass::gpu_address_of_record(list, buffer_object, offset)).flatten()
++}
+
+--- crates/winmac-gpu/src/list/metal/seams_pass.rs
++const RECORD_BYTE_COUNT: u64 = 12;
++pub(crate) fn gpu_address_of_record(list: usize, buffer_object: usize, offset: u64) -> Option<u64> {
++    let (base, _) = crate::resource::buffer_bytes(buffer_object as This)?;
++    let va = base as u64 + offset;
++    let mut place = None;
++    with_for_a_pass_of_the_sga_layer(list as This, |r| {
++        // Through the recording's bindings, so the wrap is pinned into the open segment as for its own indirect.
++        place = r.bindings.translate_cached(va, RECORD_BYTE_COUNT).filter(|p| p.left as u64 >= RECORD_BYTE_COUNT);
++    });
++    place.map(|p| p.gpu)
++}
+
+--- apps/winmac/src/seams_pass_host.rs
+     fn gpu_address_of_record(&self, record: CountsRecord) -> Result<GpuAddress, NotSupplied> {
+-        Err(NotSupplied::NotOfferedYet)
++        host::gpu_address_of_record(record.buffer_object, record.byte_offset)
++            .filter(|address| address % 4 == 0)
++            .map(GpuAddress)
++            .ok_or(NotSupplied::MemoryNotVisibleToTheGpu)
+     }
+
+3. OPEN, and the lead's to decide: the address is not filled in again at submission.
+   The host's own indirect resolves its record again when the stream is submitted
+   (`fix_place(1, 2, records_va, len)`), and memory can move (`memory::move_epoch`). A list of
+   ours holds the GPU address as a word of its own words, which the host keeps as one opaque unit
+   (`Stream::seams_list`), so nothing fixes it. Two ways:
+   (a) what the trait now asks (seams db7b9cd): the host promises the address until the GPU has
+       finished the list, or does not supply it. Right only if a pinned wrap stays the record's
+       memory after a move; I could not establish that from the code.
+   (b) a late address, like the late fills of staged bytes. It takes: seams-metal4 telling
+       where in a list's words the record operand of a DispatchIndirect stands (its owner,
+       agent a8a1d21a63018f0a4); `FinishedRun` giving (CountsRecord, that word) for each such
+       dispatch (a few lines in pass/compute_run.rs); a third argument of PassHost::insert; and in
+       WinMac a `Fix` for a word inside the kept words of a seams list, with the record's
+       va and 12 bytes.
+   Until one of the two is settled, `dispatch_indirect_a_pass=answer` should not be left on in
+   a play build; `=compare` is safe (it names no address at all).
+
+Not asked of the host, and different from its own path, on purpose or not yet:
+- its indirect bounds the counts on the GPU before the dispatch (`indirect::widest`); a list of
+  ours runs what the record says;
+- programs under WINMAC_DRAIN_BEFORE are `host_runs_it_itself` already (kept by the host), so
+  the layer leaves them to the game; `keep_before(.., Some(records_va))` is the host's own.

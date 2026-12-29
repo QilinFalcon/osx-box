@@ -1,0 +1,37 @@
+seams: the host counts the view slots of compared passes that it changes in place
+
+Against the working tree of winmac-recorder taken as 5c51429 (the sandwich in); needs binja
+with seams-record-after-writes (ResultWords::changes_of_views_in_place_are_counted_in,
+PassCountsOfTheHost::changes_in_place_of_views_a_compared_pass_reads; neither side builds
+without the other). Apply with `patch -p1`. The Metal library must be built again (three more
+result words in the layer's native check, 64 to 66, count 67, behind the sandwich's). No
+stream command and no word of the library's interface changes.
+
+A plain count of the slots written at ExecuteCommandLists would rise at every submission (the
+sync makes 1,300 to 14,400 slots again a frame), so it is narrowed to what a compared pass can
+read:
+
+- descriptor/metal.rs: watch_view_slots(ViewSlots) gives a watch that is on until dropped.
+  MetalHeap::set_slot, where it writes an entry in place (not the late entries, which the GPU
+  writes in the order of the command buffers), counts into
+  WATCHED_VIEW_SLOTS_CHANGED_IN_PLACE when the entry gets another value and the slot is one a
+  watch names; for a watch on ViewSlots::Any, when the old entry was a view the title had
+  written. Nothing is looked at while no watch is on.
+- list/metal/seams_pass.rs: view_slots_read gives, with the staged bytes of a stage, the slots
+  its program takes from the tables bound (every table root in Translated::used; table address
+  plus offset, the heap that holds it, the index in it). Any when the program takes views from
+  the heap itself, has no translation, or a table lies in no heap. compare_pass puts the watch
+  on the slots of all stages of the pass and gives it to the segment
+  (Segment::view_slots_watched), which lives until the GPU has run it.
+- seams_pass.rs: count_of_watched_view_slots_changed_in_place(), its value in Counts.
+- apps/winmac/src/seams_pass_host.rs: names the word at every keep, passes the value on.
+
+Limits. The fallback that writes late entries in place when no staging memory is left is not
+counted. The words beside an entry (addresses, strides) are not compared, only the entry. A
+watch is on from the recording of the comparison, the layer reads the count from the encoding
+of the keep: a change between the two is not in a pass's interval, rightly, since both passes
+run after it.
+
+Checked in a scratch copy with binja's branch: cargo check of winmac for
+arm64ec-pc-windows-msvc, no new warning. Not run in the title. The layer's bounded GPU test has
+a case for the second count; it was built and not run, because the title was running.

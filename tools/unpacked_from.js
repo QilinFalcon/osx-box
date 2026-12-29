@@ -1,0 +1,5 @@
+// unpacked_from.js <run folder>: which files the reads of a run came from, what was packed and the time of the hands
+const fs=require('fs'),d=process.argv[2];const rl=require('readline').createInterface({input:fs.createReadStream(d+'/reads.csv')});const F={},T={};
+const add=(o,k,out,src,ms)=>{const y=o[k]??=[0,0,0,0];y[0]++;y[1]+=out;y[2]+=src;y[3]+=ms};
+rl.on('line',l=>{if(!l.startsWith('read,'))return;const x=l.split(',');if(x.length<9)return;const f=x.slice(8).join(','),e=f.slice(f.lastIndexOf('.')+1)+(x[6]==x[7]?', not packed':', packed'),ms=(x[3]-x[2])/1e3;add(T,e,+x[6],+x[7],ms);add(F,f.slice(-46)+(x[6]==x[7]?' (not packed)':''),+x[6],+x[7],ms)});
+rl.on('close',()=>{for(const o of [T,F]){for(const[k,v]of Object.entries(o).sort((a,b)=>b[1][3]-a[1][3]).slice(0,22))console.log(k.padEnd(62),String(v[0]).padStart(7),'reads',(v[1]/1e6).toFixed(0).padStart(6),'MB from',(v[2]/1e6).toFixed(0).padStart(6),'hands',(v[3]/1e3).toFixed(1),'s; mean piece KB',(v[1]/v[0]/1e3).toFixed(0));console.log()}})

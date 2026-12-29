@@ -1,0 +1,18 @@
+seams: the watch on view slots is taken out again (reverses 0027)
+
+Against the working tree of winmac-recorder at c80c0ed (0026 and 0028 in); written as
+`diff -ruN a32 b32`, apply with `patch -p1`. Needs binja with seams-record-after-writes,
+where PassCountsOfTheHost no longer has changes_in_place_of_views_a_compared_pass_reads:
+neither side builds without the other.
+
+It touches no ABI number and no result word. The layer's result words 64 to 66 stay; the
+host no longer names its count, so the check reads no count and the report prints no row
+for it (the rows stand only where a count was named). The Metal library need not be built
+again.
+
+Why: in seams69 the count said nothing. Most compared passes pick their views by a number,
+so every changed slot counted for them (11,786 of 12,970 compared passes), and 37 million
+slot writes in two minutes took a lock each in MetalHeap::set_slot.
+
+Checked in a scratch copy with binja's branch at 4a1654d: the reverse of 0027 applies to
+c80c0ed without a reject; cargo check of winmac for arm64ec-pc-windows-msvc is clean.

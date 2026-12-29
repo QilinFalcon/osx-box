@@ -1,0 +1,6 @@
+Seams: the layout of a stage says whether its program takes views by number
+
+A program that takes views from the heap itself, at indices it computes,
+reads slots no table among its arguments names. The seams layer never
+stages such a stage alone, and counts it. The translation's word, passed on.
+No ABI change; needs the layer's field LaidOutStage::takes_views_by_number.

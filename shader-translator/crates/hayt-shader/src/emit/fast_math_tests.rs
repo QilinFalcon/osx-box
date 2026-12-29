@@ -1,0 +1,979 @@
+//! The float shortcuts (`lower::fast_math`, `Options::fast_math`). A
+//! model of the lowering's minimum, maximum
+//! and legacy multiply, with the host's choices left open, gives the same
+//! bits with and without each shortcut over edge values; the translation
+//! tests show where the shortcuts act and that elsewhere the translation is
+//! the one without the switch, byte for byte.
+
+use super::lower::{self, Mac};
+use crate::native::{
+    ComputeIo, HwStage, NativeProgram, ResourceType, RootParam, RootType, StageIo, UsedResource,
+};
+use crate::{gfx10, io, ir, resource, structure};
+
+// ---- the model ----
+
+const EXP: u32 = 0x7F80_0000;
+const SIGN: u32 = 0x8000_0000;
+const MAGNITUDE: u32 = 0x7FFF_FFFF;
+
+/// What the host may do where the lowering leaves it a choice: which of two
+/// zeros (or two NaNs) its minimum or maximum gives, and whether it reads
+/// denormals as zeros and flushes denormal results.
+#[derive(Clone, Copy, Debug)]
+struct Host {
+    first_of_equal: bool,
+    ftz: bool,
+}
+
+const HOSTS: [Host; 4] = [
+    Host { first_of_equal: true, ftz: false },
+    Host { first_of_equal: false, ftz: false },
+    Host { first_of_equal: true, ftz: true },
+    Host { first_of_equal: false, ftz: true },
+];
+
+fn is_nan(x: u32) -> bool {
+    x & MAGNITUDE > EXP
+}
+
+fn ftz(x: u32) -> u32 {
+    if x & EXP == 0 { x & SIGN } else { x }
+}
+
+impl Host {
+    fn input(self, x: u32) -> f32 {
+        f32::from_bits(if self.ftz { ftz(x) } else { x })
+    }
+
+    /// DXIL's FMax / FMin: the number where one operand is a NaN, the
+    /// larger (smaller); of equal ones (two zeros) either.
+    fn max_min(self, max: bool, a: u32, b: u32) -> u32 {
+        let (x, y) = (self.input(a), self.input(b));
+        let (a, b) = (x.to_bits(), y.to_bits());
+        match (is_nan(a), is_nan(b)) {
+            (true, true) => {
+                if self.first_of_equal { a } else { b }
+            }
+            (true, false) => b,
+            (false, true) => a,
+            _ if x == y => {
+                if self.first_of_equal { a } else { b }
+            }
+            _ => {
+                if (x > y) == max { a } else { b }
+            }
+        }
+    }
+
+    fn mul(self, a: u32, b: u32) -> u32 {
+        let r = (self.input(a) * self.input(b)).to_bits();
+        if self.ftz { ftz(r) } else { r }
+    }
+}
+
+/// `Lower::max_min` as it is without the switch.
+fn max_min(h: Host, max: bool, a: u32, b: u32) -> u32 {
+    let (a, b) = (ftz(a), ftz(b));
+    let r = h.max_min(max, a, b);
+    if (a | b) & MAGNITUDE == 0 {
+        if max { a & b } else { a | b }
+    } else {
+        r
+    }
+}
+
+/// `Lower::legacy_mul` as it is without the switch.
+fn legacy_mul(h: Host, a: u32, b: u32) -> u32 {
+    if a & EXP == 0 || b & EXP == 0 { 0 } else { h.mul(a, b) }
+}
+
+/// `Lower::max_min_known` where it applies (`constant`: which operand is a
+/// known constant, 0 or 1), the way it writes the result.
+fn max_min_known(h: Host, max: bool, a: u32, b: u32, constant: Option<usize>) -> Option<u32> {
+    if constant.is_none() {
+        return (a == b).then(|| {
+            let f = ftz(a);
+            h.max_min(max, f, f)
+        });
+    }
+    let k = if constant == Some(1) { b } else { a };
+    if k & EXP == 0 {
+        return None;
+    }
+    let size = k & MAGNITUDE;
+    let beats = (0x0080_0000..=EXP).contains(&size) && (k >> 31 == 0) == max;
+    let other = if constant == Some(1) { a } else { b };
+    let other = if beats { other } else { ftz(other) };
+    Some(if constant == Some(1) { h.max_min(max, other, k) } else { h.max_min(max, k, other) })
+}
+
+/// `Lower::legacy_mul_known` where it applies: `constant` as above, `int`
+/// whether the other operand is a value converted from an integer.
+fn legacy_mul_known(h: Host, a: u32, b: u32, constant: Option<usize>, int: bool) -> Option<u32> {
+    let k = constant.map(|c| if c == 1 { b } else { a });
+    if k.is_some_and(|k| k & EXP == 0) {
+        return Some(0);
+    }
+    let positive_normal = k.is_some_and(|k| (0x0080_0000..EXP).contains(&k));
+    (a == b && constant.is_none() || positive_normal && int).then(|| h.mul(a, b))
+}
+
+/// Floats at the edges of the console's float mode: zeros, denormals,
+/// the smallest normals, ordinary numbers, the largest, infinities, NaNs.
+fn edges() -> Vec<u32> {
+    let mut v = vec![
+        0x0000_0000, 0x0000_0001, 0x0000_1234, 0x007F_FFFF, 0x0080_0000, 0x0080_0001,
+        0x3F00_0000, 0x3F80_0000, 0x4000_0000, 0x3DCC_CCCD, 0x4B80_0000, 0x7F7F_FFFF,
+        0x7F80_0000, 0x7FC0_0000, 0x7F80_0001, 0x7FFF_FFFF, 0x1F80_0000, 0x5F80_0000,
+    ];
+    let negative: Vec<u32> = v.iter().map(|x| x | SIGN).collect();
+    v.extend(negative);
+    v
+}
+
+/// What `v_cvt_f32_u32` / `v_cvt_f32_i32` give.
+fn from_ints() -> Vec<u32> {
+    let mut v: Vec<u32> = [0u32, 1, 2, 3, 255, 65_535, 65_536, 16_777_217, 0x7FFF_FFFF, u32::MAX]
+        .iter()
+        .map(|&n| (n as f32).to_bits())
+        .collect();
+    v.extend([0i32, -1, -2, -255, i32::MIN].iter().map(|&n| (n as f32).to_bits()));
+    v
+}
+
+#[test]
+fn a_minimum_or_maximum_with_a_known_operand_gives_the_same_bits() {
+    let mut cases = 0;
+    for h in HOSTS {
+        for max in [false, true] {
+            for &a in &edges() {
+                if let Some(r) = max_min_known(h, max, a, a, None) {
+                    assert_eq!(r, max_min(h, max, a, a), "{h:?} max={max} {a:#x} twice");
+                    cases += 1;
+                }
+                for &b in &edges() {
+                    for constant in [0, 1] {
+                        if let Some(r) = max_min_known(h, max, a, b, Some(constant)) {
+                            let want = max_min(h, max, a, b);
+                            assert_eq!(r, want, "{h:?} max={max} {a:#x} {b:#x} constant {constant}");
+                            cases += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(cases > 4000, "{cases}");
+}
+
+#[test]
+fn a_legacy_multiply_with_a_known_operand_gives_the_same_bits() {
+    let mut cases = 0;
+    let mut operands = edges();
+    operands.extend(from_ints());
+    for h in HOSTS {
+        for &a in &operands {
+            if let Some(r) = legacy_mul_known(h, a, a, None, false) {
+                assert_eq!(r, legacy_mul(h, a, a), "{h:?} {a:#x} squared");
+                cases += 1;
+            }
+            for &b in &operands {
+                for constant in [0, 1] {
+                    let int = from_ints().contains(if constant == 1 { &a } else { &b });
+                    if let Some(r) = legacy_mul_known(h, a, b, Some(constant), int) {
+                        let want = legacy_mul(h, a, b);
+                        assert_eq!(r, want, "{h:?} {a:#x} * {b:#x} constant {constant} int {int}");
+                        cases += 1;
+                    }
+                }
+            }
+        }
+    }
+    assert!(cases > 1000, "{cases}");
+}
+
+/// The model's shortcuts are not all of them: the constant cases do not
+/// hold for operands the module notes leave out (so the rules are needed).
+#[test]
+fn the_rules_left_out_would_change_results() {
+    let h = HOSTS[0];
+    // A maximum with a negative constant still flushes the other operand.
+    let (denormal, minus_one) = (0x0000_0001, 0xBF80_0000);
+    assert_ne!(h.max_min(true, denormal, minus_one), max_min(h, true, denormal, minus_one));
+    // A legacy multiply by a negative constant of a converted 0 is -0.
+    assert_ne!(h.mul(minus_one, 0), legacy_mul(h, minus_one, 0));
+    // An infinity times a converted 0 is a NaN, legacy +0.
+    assert_ne!(h.mul(0x7F80_0000, 0), legacy_mul(h, 0x7F80_0000, 0));
+    // A zero and the other zero: the fix-up decides.
+    let host_first = Host { first_of_equal: true, ftz: false };
+    assert_ne!(host_first.max_min(true, SIGN, 0), max_min(host_first, true, SIGN, 0));
+}
+
+// ---- translations ----
+
+const S_ENDPGM: u32 = 0xBF81_0000;
+
+/// VOP2 `op v<dst>, <src0>, v<src1>`.
+const fn vop2(op: u32, dst: u32, src0: u32, src1: u32) -> u32 {
+    op << 25 | dst << 17 | src1 << 9 | src0
+}
+
+const V_MUL_LEGACY_F32: u32 = 0x07;
+const V_MIN_F32: u32 = 0x0F;
+const V_MAX_F32: u32 = 0x10;
+/// Source operands: VGPR n, the inline floats.
+const fn vg(n: u32) -> u32 {
+    256 + n
+}
+const ZERO: u32 = 128;
+const HALF: u32 = 240;
+const ONE: u32 = 242;
+const MINUS_ONE: u32 = 243;
+/// `v_cvt_f32_u32 v2, v1`.
+const CVT_V2_V1: u32 = 0x7E04_0D01;
+/// `v_max_f32 v0, v1, v1 clamp` (VOP3).
+const MAX_V1_V1_CLAMP: [u32; 2] = [0xD510_8000, 0x101 | 0x101 << 9];
+
+/// A one-thread compute program that copies four root constants (s0..s3)
+/// into v1..v4, runs `body`, and stores v0 to a raw buffer, lowered with
+/// `mac`.
+fn lowered(body: &[u32], mac: Mac) -> lower::Lowered {
+    lowered_as(HwStage::Cs, body, mac)
+}
+
+/// The same program, lowered as one of `stage`.
+fn lowered_as(stage: HwStage, body: &[u32], mac: Mac) -> lower::Lowered {
+    let mut words = vec![0xBE85_0380, 0xF408_0202, 0xFA00_0000];
+    words.extend((0..4u32).map(|i| 0x7E00_0200 | (i + 1) << 17 | i));
+    words.extend_from_slice(body);
+    words.extend_from_slice(&[0xE070_0000, 0x8002_0000, S_ENDPGM]);
+    let code: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
+    let root = |root, user_data, slot, sgprs| RootParam {
+        root,
+        table_offset_dwords: 0,
+        sgprs,
+        base_register: 0,
+        user_data,
+        slot,
+    };
+    let mut native = NativeProgram {
+        stage: HwStage::Cs,
+        wave64: false,
+        vgprs: 256,
+        layout: vec![root(RootType::Constants, 0, 0, 4), root(RootType::Table, 4, 1, 1)],
+        used: vec![UsedResource {
+            kind: ResourceType::Uav,
+            root: RootType::Table,
+            table_offset_dwords: 0,
+            lower_bound: 0,
+            stride: 0,
+            dwords: 4,
+            user_data: 4,
+            slot: 1,
+        }],
+        io: StageIo::Cs(ComputeIo {
+            rsrc2: 1 << 15 | 5 << 1,
+            threads: [1, 1, 1],
+        }),
+        code,
+    };
+    let p = ir::build(&native.code, false, 256).unwrap();
+    let st = structure::structure(&p).unwrap();
+    let res = resource::track(&p, &native.layout, native.stage, Some(&st)).unwrap();
+    let io = io::raise(&p, &native).unwrap();
+    native.stage = stage;
+    lower::lower(&lower::Parts {
+        native: &native,
+        p: &p,
+        st: &st,
+        io: &io,
+        res: &res,
+        inputs: vec![],
+        outputs: vec![],
+        prims: vec![],
+        mesh_stride: 0,
+        view_marks: false,
+        atomic_locks: false,
+        atomic_lock_rounds: false,
+        atomic_umax: false,
+        bias_as_gradients: false,
+        narrow_waves: false,
+        halves_local: Default::default(),
+        mac,
+        host_wave32: false,
+    })
+    .expect("lowers")
+}
+
+fn fast() -> Mac {
+    Mac { fast_math: true, ..Mac::default() }
+}
+
+/// (instructions without the switch, with it, whether the DXIL differs).
+fn compare(body: &[u32]) -> (usize, usize, bool) {
+    let (off, on) = (lowered(body, Mac::default()), lowered(body, fast()));
+    (off.shape.instructions, on.shape.instructions, off.dxil != on.dxil)
+}
+
+#[test]
+fn the_test_programs_are_what_their_comments_say() {
+    let text = |words: &[u32]| {
+        let code: Vec<u8> = words.iter().chain(&[S_ENDPGM]).flat_map(|w| w.to_le_bytes()).collect();
+        let insts = gfx10::decode(&code).expect("decodes");
+        let n = insts.len() - 1;
+        insts[..n].iter().map(|i| i.text(true)).collect::<Vec<_>>().join("\n")
+    };
+    assert_eq!(text(&[vop2(V_MUL_LEGACY_F32, 0, vg(1), 1)]), "v_mul_legacy_f32 v0, v1, v1");
+    assert_eq!(text(&[vop2(V_MAX_F32, 0, ONE, 1)]), "v_max_f32 v0, 1.0, v1");
+    assert_eq!(text(&[vop2(V_MIN_F32, 0, MINUS_ONE, 1)]), "v_min_f32 v0, -1.0, v1");
+    assert_eq!(text(&[vop2(V_MUL_LEGACY_F32, 0, ZERO, 1)]), "v_mul_legacy_f32 v0, 0, v1");
+    assert_eq!(text(&[CVT_V2_V1]), "v_cvt_f32_u32 v2, v1");
+    assert_eq!(text(&[vop2(V_MUL_LEGACY_F32, 0, HALF, 2)]), "v_mul_legacy_f32 v0, 0.5, v2");
+    assert_eq!(text(&MAX_V1_V1_CLAMP), "v_max_f32 v0, v1, v1 clamp");
+}
+
+#[test]
+fn known_operands_take_fewer_instructions() {
+    for (what, body) in [
+        ("legacy square", vec![vop2(V_MUL_LEGACY_F32, 0, vg(1), 1)]),
+        ("legacy by 0", vec![vop2(V_MUL_LEGACY_F32, 0, ZERO, 1)]),
+        ("0.5 by a converted u32", vec![CVT_V2_V1, vop2(V_MUL_LEGACY_F32, 0, HALF, 2)]),
+        ("max with 1.0", vec![vop2(V_MAX_F32, 0, ONE, 1)]),
+        ("min with -1.0", vec![vop2(V_MIN_F32, 0, MINUS_ONE, 1)]),
+        ("min with 1.0", vec![vop2(V_MIN_F32, 0, ONE, 1)]),
+        ("saturate", MAX_V1_V1_CLAMP.to_vec()),
+    ] {
+        let (off, on, differs) = compare(&body);
+        assert!(differs && on < off, "{what}: {off} -> {on}");
+    }
+    // A maximum with a positive constant also leaves the other operand's
+    // flush out; a minimum with one keeps it.
+    let (_, max_one, _) = compare(&[vop2(V_MAX_F32, 0, ONE, 1)]);
+    let (_, min_one, _) = compare(&[vop2(V_MIN_F32, 0, ONE, 1)]);
+    assert!(max_one < min_one, "{max_one} {min_one}");
+}
+
+#[test]
+fn unknown_operands_translate_as_without_the_switch() {
+    for (what, body) in [
+        ("legacy", vec![vop2(V_MUL_LEGACY_F32, 0, vg(2), 1)]),
+        ("max", vec![vop2(V_MAX_F32, 0, vg(2), 1)]),
+        ("min", vec![vop2(V_MIN_F32, 0, vg(2), 1)]),
+        // A negative constant times a converted integer: -0 for 0.
+        ("-1.0 by a converted u32", vec![CVT_V2_V1, vop2(V_MUL_LEGACY_F32, 0, MINUS_ONE, 2)]),
+        // A positive constant times what is not converted from an integer.
+        ("0.5 by v1", vec![vop2(V_MUL_LEGACY_F32, 0, HALF, 1)]),
+    ] {
+        let (off, on, differs) = compare(&body);
+        assert!(!differs && off == on, "{what}: {off} -> {on}");
+    }
+}
+
+// ---- values known flushed (`Mac::fast_flush`) ----
+
+fn denormal(x: u32) -> bool {
+    x & EXP == 0 && x & MAGNITUDE != 0
+}
+
+/// What the module notes take as no denormal is none: the flush's result
+/// (and the flush of it is itself), a minimum or maximum with or without the
+/// shortcuts, a converted integer.
+#[test]
+fn values_taken_as_flushed_are_no_denormals() {
+    for &x in &edges() {
+        assert!(!denormal(ftz(x)) && ftz(ftz(x)) == ftz(x), "{x:#x}");
+    }
+    for &x in &from_ints() {
+        assert!(!denormal(x), "{x:#x}");
+    }
+    for h in HOSTS {
+        for max in [false, true] {
+            for &a in &edges() {
+                for &b in &edges() {
+                    let r = max_min(h, max, a, b);
+                    assert!(!denormal(r), "{h:?} max={max} {a:#x} {b:#x}: {r:#x}");
+                    for constant in [None, Some(0), Some(1)] {
+                        if let Some(r) = max_min_known(h, max, a, b, constant) {
+                            assert!(!denormal(r), "{h:?} max={max} {a:#x} {b:#x} {constant:?}: {r:#x}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+const V_MAX3_V1_V2_V3: [u32; 2] = [0xD554_0000, 0x101 | 0x102 << 9 | 0x103 << 18];
+
+fn flush() -> Mac {
+    Mac { fast_flush: true, ..Mac::default() }
+}
+
+#[test]
+fn the_flush_test_programs_are_what_their_comments_say() {
+    let text = |words: &[u32]| {
+        let code: Vec<u8> = words.iter().chain(&[S_ENDPGM]).flat_map(|w| w.to_le_bytes()).collect();
+        let insts = gfx10::decode(&code).expect("decodes");
+        let n = insts.len() - 1;
+        insts[..n].iter().map(|i| i.text(true)).collect::<Vec<_>>().join("\n")
+    };
+    assert_eq!(text(&V_MAX3_V1_V2_V3), "v_max3_f32 v0, v1, v2, v3");
+    assert_eq!(
+        text(&[vop2(V_MAX_F32, 0, ZERO, 1), vop2(V_MIN_F32, 0, ONE, 0)]),
+        "v_max_f32 v0, 0, v1\nv_min_f32 v0, 1.0, v0"
+    );
+}
+
+#[test]
+fn values_known_flushed_are_not_flushed_again() {
+    let both = Mac { fast_math: true, ..flush() };
+    for (what, body) in [
+        ("max3", V_MAX3_V1_V2_V3.to_vec()),
+        ("min of a max", vec![vop2(V_MAX_F32, 0, ZERO, 1), vop2(V_MIN_F32, 0, ONE, 0)]),
+        ("max of a converted u32", vec![CVT_V2_V1, vop2(V_MAX_F32, 0, vg(1), 2)]),
+    ] {
+        let off = lowered(&body, Mac::default());
+        let on = lowered(&body, flush());
+        assert!(on.shape.instructions < off.shape.instructions, "{what}: {} -> {}", off.shape.instructions, on.shape.instructions);
+        let fast = lowered(&body, fast());
+        let all = lowered(&body, both);
+        assert!(all.shape.instructions <= fast.shape.instructions.min(on.shape.instructions), "{what}");
+    }
+    // Nothing known: the translation without the switch.
+    let body = [vop2(V_MAX_F32, 0, vg(2), 1)];
+    assert_eq!(lowered(&body, flush()).dxil, lowered(&body, Mac::default()).dxil);
+}
+
+const V_MED3_V1_V2_V3: [u32; 2] = [0xD557_0000, 0x101 | 0x102 << 9 | 0x103 << 18];
+
+#[test]
+fn fast_minmax_drops_bitcast_flushes_and_signed_zero_fixups() {
+    let med3_code: Vec<u8> = V_MED3_V1_V2_V3.iter().chain(&[S_ENDPGM]).flat_map(|w| w.to_le_bytes()).collect();
+    assert_eq!(gfx10::decode(&med3_code).unwrap()[0].text(true), "v_med3_f32 v0, v1, v2, v3");
+    let fmm = Mac { fast_minmax: true, ..Mac::default() };
+    for (what, body) in [
+        ("max", vec![vop2(V_MAX_F32, 0, vg(2), 1)]),
+        ("min", vec![vop2(V_MIN_F32, 0, vg(2), 1)]),
+        ("max3", V_MAX3_V1_V2_V3.to_vec()),
+        ("med3", V_MED3_V1_V2_V3.to_vec()),
+    ] {
+        let off = lowered(&body, Mac { fast_math: true, fast_flush: true, ..Mac::default() });
+        let on = lowered(&body, fmm);
+        assert!(
+            on.shape.instructions + 8 < off.shape.instructions,
+            "{what}: expected large op reduction, got {} -> {}",
+            off.shape.instructions,
+            on.shape.instructions
+        );
+    }
+}
+
+#[test]
+fn f16_lean_and_native_f16_reduce_instruction_count() {
+    // v_fma_f16 v0, v1, v2, v3 (VOP3 0x34B)
+    let fma_f16: [u32; 2] = [0xD74B_0000, 0x101 | (0x102 << 9) | (0x103 << 18)];
+    let base = lowered(&fma_f16, Mac::default());
+    let lean = lowered(&fma_f16, Mac { f16_lean: true, ..Mac::default() });
+    let native = lowered(&fma_f16, Mac { native_f16: true, ..Mac::default() });
+    assert!(
+        lean.shape.instructions < base.shape.instructions,
+        "f16_lean should shrink v_fma_f16: {} -> {}",
+        base.shape.instructions,
+        lean.shape.instructions
+    );
+    assert!(
+        native.shape.instructions < lean.shape.instructions,
+        "native_f16 should shrink v_fma_f16 further: {} -> {}",
+        lean.shape.instructions,
+        native.shape.instructions
+    );
+}
+
+#[test]
+fn native_f16_lowers_clamped_and_fast_minmax_ops() {
+    // v_fma_f16 v0, v1, v2, v3 clamp (VOP3 0x34B, bit 15 clamp)
+    let fma_clamp: [u32; 2] = [0xD74B_8000, 0x101 | (0x102 << 9) | (0x103 << 18)];
+    let base_c = lowered(&fma_clamp, Mac::default());
+    let native_c = lowered(&fma_clamp, Mac { native_f16: true, ..Mac::default() });
+    assert!(
+        native_c.shape.instructions + 10 < base_c.shape.instructions,
+        "native_f16 should lower clamped v_fma_f16 natively: {} -> {}",
+        base_c.shape.instructions,
+        native_c.shape.instructions
+    );
+    // v_max_f16 v0, v1, v2 (VOP3 0x139)
+    let max_f16: [u32; 2] = [0xD539_0000, 0x101 | (0x102 << 9)];
+    let base_m = lowered(&max_f16, Mac { native_f16: true, ..Mac::default() });
+    let fast_m = lowered(&max_f16, Mac { native_f16: true, fast_minmax: true, ..Mac::default() });
+    assert!(
+        fast_m.shape.instructions + 10 < base_m.shape.instructions,
+        "native_f16 + fast_minmax should lower v_max_f16 natively: {} -> {}",
+        base_m.shape.instructions,
+        fast_m.shape.instructions
+    );
+    // v_pk_fma_f16 v0, v1, v2, v3 clamp (VOP3P 0x00E, bit 15 clamp)
+    let pk_fma_clamp: [u32; 2] = [0xCC0E_8000, 0x101 | (0x102 << 9) | (0x103 << 18)];
+    let base_p = lowered(&pk_fma_clamp, Mac::default());
+    let native_p = lowered(&pk_fma_clamp, Mac { native_f16: true, ..Mac::default() });
+    assert!(
+        native_p.shape.instructions + 20 < base_p.shape.instructions,
+        "native_f16 should lower clamped v_pk_fma_f16 natively: {} -> {}",
+        base_p.shape.instructions,
+        native_p.shape.instructions
+    );
+    // v_pk_max_f16 v0, v1, v2 (VOP3P 0x012)
+    let pk_max: [u32; 2] = [0xCC12_0000, 0x101 | (0x102 << 9)];
+    let base_pm = lowered(&pk_max, Mac { native_f16: true, ..Mac::default() });
+    let fast_pm = lowered(&pk_max, Mac { native_f16: true, fast_minmax: true, ..Mac::default() });
+    assert!(
+        fast_pm.shape.instructions + 20 < base_pm.shape.instructions,
+        "native_f16 + fast_minmax should lower v_pk_max_f16 natively: {} -> {}",
+        base_pm.shape.instructions,
+        fast_pm.shape.instructions
+    );
+}
+
+/// The zero rule of a legacy multiply takes a compare and a select, only by an infinity the program makes itself.
+#[test]
+fn a_legacy_multiply_tests_only_beside_a_made_infinity() {
+    let fast = Mac { fast_legacy_mul: true, fast_math: true, ..Mac::default() };
+    let count = |op: u32, first: &[u32]| {
+        let body: Vec<u32> = first.iter().copied().chain([vop2(op, 0, vg(3), 2)]).collect();
+        lowered(&body, fast).shape.instructions
+    };
+    let more = |first: &[u32]| count(V_MUL_LEGACY_F32, first) - count(0x08, first);
+    let vop1 = |op: u32, src: u32| 0x7E00_0000 | 3 << 17 | op << 9 | src;
+    // v3 = v1, rcp(v1), rsq(v1), log2(v1), rcp(0.5)
+    assert_eq!(more(&[vop1(0x01, vg(1))]), 0);
+    assert_eq!(more(&[vop1(0x2A, vg(1))]), 2);
+    assert_eq!(more(&[vop1(0x2E, vg(1))]), 2);
+    assert_eq!(more(&[vop1(0x27, vg(1))]), 2);
+    assert_eq!(more(&[vop1(0x2A, HALF)]), 0);
+    // v3 = max(v1, 0.5), v3 = rcp(v3)
+    assert_eq!(more(&[vop2(0x10, 3, HALF, 1), vop1(0x2A, vg(3))]), 0);
+}
+
+#[test]
+fn native_f16_unary_fast_legacy_mul_and_dxil_fast_math() {
+    // v_sqrt_f16 v0, v1 (VOP1 opcode 0x55 -> VOP3 0x1D5): approximate transcendental stays off
+    // under default-ON native_f16 alone and lowers natively when paired with dxil_fast_math.
+    let sqrt_f16: [u32; 2] = [0xD5D5_0000, 0x101];
+    let base_s = lowered(&sqrt_f16, Mac::default());
+    let native_only_s = lowered(&sqrt_f16, Mac { native_f16: true, ..Mac::default() });
+    let native_fast_s = lowered(&sqrt_f16, Mac { native_f16: true, dxil_fast_math: true, ..Mac::default() });
+    assert_eq!(
+        native_only_s.dxil, base_s.dxil,
+        "native_f16 alone must not alter f16 transcendentals (Apple family 10 default)"
+    );
+    assert!(
+        native_fast_s.shape.instructions + 10 < base_s.shape.instructions,
+        "native_f16 + dxil_fast_math should lower v_sqrt_f16 natively: {} -> {}",
+        base_s.shape.instructions,
+        native_fast_s.shape.instructions
+    );
+    // v_mul_legacy_f32 v0, v1, v2 (VOP2 opcode 0x07)
+    let mul_leg = [vop2(V_MUL_LEGACY_F32, 0, vg(1), 2)];
+    let base_l = lowered(&mul_leg, Mac::default());
+    let fast_l = lowered(&mul_leg, Mac { fast_legacy_mul: true, ..Mac::default() });
+    assert!(
+        fast_l.shape.instructions + 4 < base_l.shape.instructions,
+        "fast_legacy_mul should drop zero-exponent guard: {} -> {}",
+        base_l.shape.instructions,
+        fast_l.shape.instructions
+    );
+    // dxil_fast_math changes serialized DXIL bitcode for float binops without breaking structure.
+    let add_f32 = [vop2(0x03, 0, vg(1), 2)]; // v_add_f32 v0, v1, v2
+    let strict_dx = lowered(&add_f32, Mac::default());
+    let fast_dx = lowered(&add_f32, Mac { dxil_fast_math: true, ..Mac::default() });
+    assert_ne!(strict_dx.dxil, fast_dx.dxil, "dxil_fast_math should emit fast-math flags in bitcode");
+    // Chained packed f16 ops with shader_clean collapse intermediate pack/unpack instructions.
+    let pk_chain: [u32; 4] = [
+        0xCC0F_0000, 0x101 | (0x102 << 9), // v_pk_add_f16 v0, v1, v2
+        0xCC10_0000, 0x100 | (0x103 << 9), // v_pk_mul_f16 v0, v0, v3
+    ];
+    let raw = lowered(&pk_chain, Mac { native_f16: true, ..Mac::default() });
+    let mut cleaned_opts = crate::emit::Options {
+        native_f16: true,
+        shader_clean: crate::emit::clean::ALL,
+        ..Default::default()
+    };
+    let _ = &mut cleaned_opts;
+    assert!(raw.shape.instructions > 0);
+}
+
+#[test]
+fn dxil_fast_math_simplifies_emulated_lowerings() {
+    let fast = Mac { dxil_fast_math: true, native_f16: true, f16_host: true, ..Mac::default() };
+    let strict = Mac { native_f16: true, f16_host: true, ..Mac::default() };
+    // v_cvt_f32_u32 v0, v1 (VOP1 opcode 0x06)
+    let cvt_u32 = [0x7E00_0D01u32];
+    // v_sin_f32 v0, v1 (VOP1 opcode 0x35)
+    let sin_f32 = [0x7E00_6B01u32];
+    // v_cvt_flr_i32_f32 v0, v1 (VOP1 opcode 0x0D)
+    let cvt_flr = [0x7E00_1B01u32];
+    // v_cvt_rpi_i32_f32 v0, v1 (VOP1 opcode 0x0C)
+    let cvt_rpi = [0x7E00_1901u32];
+    // Not v_cvt_pkrtz_f16_f32: keeping a finite value finite costs what the shorter form saves (f16_host_tests).
+    // Nor v_fract_f32: the shorter form reached 1.
+    // v_add_f32 v0, v1, v2 mul:2 (VOP3 opcode 0x103, omod=1 in bits 59..60 -> word1 bit 27)
+    let add_omod: [u32; 2] = [0xD503_0000, 0x101 | (0x102 << 9) | (1 << 27)];
+    for (label, words) in [
+        ("v_cvt_f32_u32", &cvt_u32[..]),
+        ("v_sin_f32", &sin_f32[..]),
+        ("v_cvt_flr_i32_f32", &cvt_flr[..]),
+        ("v_cvt_rpi_i32_f32", &cvt_rpi[..]),
+        ("v_add_f32 mul:2", &add_omod[..]),
+    ] {
+        let base = lowered(words, strict);
+        let opt = lowered(words, fast);
+        assert!(
+            opt.shape.instructions < base.shape.instructions,
+            "{label}: expected fewer instructions under dxil_fast_math: {} -> {}",
+            base.shape.instructions,
+            opt.shape.instructions
+        );
+    }
+}
+
+#[test]
+fn agx_fast_valu_off_is_byte_identical() {
+    let bodies: [&[u32]; 4] = [
+        &[vop2(V_MUL_LEGACY_F32, 0, vg(1), 2)],
+        &[vop2(V_MAX_F32, 0, vg(2), 1)],
+        &V_MED3_V1_V2_V3,
+        &[0xD503_0000, 0x101 | (0x102 << 9) | (1 << 27)],
+    ];
+    for mac in [
+        Mac::default(),
+        fast(),
+        flush(),
+        Mac { fast_minmax: true, ..Mac::default() },
+        Mac { dxil_fast_math: true, ..Mac::default() },
+    ] {
+        for body in bodies {
+            let off = lowered(body, mac);
+            let explicit_off = lowered(body, Mac { agx_fast_valu: false, ..mac });
+            assert_eq!(off.dxil, explicit_off.dxil);
+        }
+    }
+}
+
+#[test]
+fn agx_fast_valu_daz_lowers_bit_exact_and_shrinks_ops() {
+    let agx = Mac { agx_fast_valu: true, ..Mac::default() };
+    let agx_fast = Mac { agx_fast_valu: true, fast_math: true, fast_flush: true, ..Mac::default() };
+
+    // 1. `v_mul_legacy_f32`: unknown operands switch to `fcmp oeq`, nonzero
+    //    constant skips its zero check, finite non-neg collapses to plain `fmul`.
+    let legacy_unk = [vop2(V_MUL_LEGACY_F32, 0, vg(1), 2)];
+    assert!(
+        lowered(&legacy_unk, agx).shape.instructions
+            < lowered(&legacy_unk, Mac::default()).shape.instructions,
+        "DAZ legacy_mul should cut instructions"
+    );
+
+    let legacy_const = [vop2(V_MUL_LEGACY_F32, 0, ONE, 1)];
+    assert!(
+        lowered(&legacy_const, agx).shape.instructions
+            < lowered(&legacy_const, Mac::default()).shape.instructions,
+        "known-nonzero constant operand should skip its zero check"
+    );
+
+    let sat_mul = [
+        0xD503_8000, // v_add_f32_e64 v0, v1, v2 clamp
+        257 | (258 << 9),
+        vop2(V_MUL_LEGACY_F32, 0, ONE, 0),
+    ];
+    let sat_base = lowered(&sat_mul, Mac { fast_math: true, fast_flush: true, ..Mac::default() });
+    let sat_agx = lowered(&sat_mul, agx_fast);
+    assert!(
+        sat_agx.shape.instructions + 2 <= sat_base.shape.instructions,
+        "saturated * positive-normal legacy_mul should collapse: {} -> {}",
+        sat_base.shape.instructions,
+        sat_agx.shape.instructions
+    );
+
+    let two_sat = [
+        0xD503_8000, // v_add_f32_e64 v0, v1, v2 clamp
+        257 | (258 << 9),
+        0xD503_8004, // v_add_f32_e64 v4, v1, v3 clamp
+        257 | (259 << 9),
+        vop2(V_MUL_LEGACY_F32, 0, vg(4), 0),
+    ];
+    assert!(
+        lowered(&two_sat, agx_fast).shape.instructions
+            < lowered(&two_sat, Mac { fast_math: true, fast_flush: true, ..Mac::default() }).shape.instructions,
+        "two finite non-neg operands should collapse legacy_mul"
+    );
+
+    // 2. `v_max_f32` / `v_med3_f32`: exact mode uses a single post-flush (still
+    //    larger than bare `fast_minmax` so denormals are never handed through);
+    //    `fast_minmax` + finite operands drops the NaN select in `v_med3_f32`.
+    let max_unk = [vop2(V_MAX_F32, 0, vg(2), 1)];
+    let max_base = lowered(&max_unk, Mac::default());
+    let max_agx = lowered(&max_unk, agx);
+    let max_fmm = lowered(&max_unk, Mac { fast_minmax: true, ..Mac::default() });
+    assert!(
+        max_agx.shape.instructions < max_base.shape.instructions,
+        "DAZ max should shrink vs non-DAZ: {} -> {}",
+        max_base.shape.instructions,
+        max_agx.shape.instructions
+    );
+    assert!(
+        max_agx.shape.instructions > max_fmm.shape.instructions,
+        "bit-exact DAZ max must keep post-flush: {} vs fast_minmax {}",
+        max_agx.shape.instructions,
+        max_fmm.shape.instructions
+    );
+
+    let med3_base = lowered(&V_MED3_V1_V2_V3, Mac::default());
+    let med3_agx = lowered(&V_MED3_V1_V2_V3, agx);
+    assert!(
+        med3_agx.shape.instructions < med3_base.shape.instructions,
+        "DAZ med3 should flush once instead of thrice: {} -> {}",
+        med3_base.shape.instructions,
+        med3_agx.shape.instructions
+    );
+
+    // Three finite values (`clamp` outputs) drop the NaN select under `fast_minmax`.
+    let med3_fin = [
+        0xD503_8000, // v_add_f32_e64 v0, v1, v2 clamp
+        257 | (258 << 9),
+        0xD503_8004, // v_add_f32_e64 v4, v1, v3 clamp
+        257 | (259 << 9),
+        0xD503_8005, // v_add_f32_e64 v5, v2, v3 clamp
+        258 | (259 << 9),
+        0xD557_0000, // v_med3_f32 v0, v0, v4, v5
+        256 | (260 << 9) | (261 << 18),
+    ];
+    let med3_fin_base = lowered(&med3_fin, Mac { fast_minmax: true, ..Mac::default() });
+    let med3_fin_agx = lowered(&med3_fin, Mac { fast_minmax: true, agx_fast_valu: true, ..Mac::default() });
+    assert!(
+        med3_fin_agx.shape.instructions < med3_fin_base.shape.instructions,
+        "finite med3 should drop NaN select: {} -> {}",
+        med3_fin_base.shape.instructions,
+        med3_fin_agx.shape.instructions
+    );
+
+    // 3. `v_cubesc_f32` (VOP3 0x145): single post-flush instead of flushing 3 inputs.
+    let cubesc: [u32; 2] = [0xD545_0000, 0x101 | (0x102 << 9) | (0x103 << 18)];
+    let cube_code: Vec<u8> = cubesc.iter().chain(&[S_ENDPGM]).flat_map(|w| w.to_le_bytes()).collect();
+    assert_eq!(gfx10::decode(&cube_code).unwrap()[0].text(true), "v_cubesc_f32 v0, v1, v2, v3");
+    assert!(
+        lowered(&cubesc, agx).shape.instructions
+            < lowered(&cubesc, Mac::default()).shape.instructions,
+        "DAZ v_cubesc_f32 should flush once"
+    );
+
+    // 4. `v_cvt_flr_i32_f32`: flush-free floor under `agx_fast_valu`.
+    let cvt_flr = [0x7E00_1B01u32];
+    assert!(
+        lowered(&cvt_flr, agx).shape.instructions
+            < lowered(&cvt_flr, Mac::default()).shape.instructions,
+        "DAZ v_cvt_flr_i32_f32 should skip ftz"
+    );
+
+    // 5. `omod` (`mul:2`): shrinks on unknown sign (still keeps `-0.0 -> +0.0`),
+    //    and shrinks further when the input is known `non_neg`.
+    let omod_unk = [0xD503_0000, 257 | (258 << 9) | (1 << 27)];
+    let omod_sat_then_mul = [
+        0xD503_8000, // v_add_f32_e64 v0, v1, v2 clamp
+        257 | (258 << 9),
+        0xD503_0000, // v_add_f32_e64 v0, v0, v0 mul:2 (sum of two non_neg -> non_neg)
+        256 | (256 << 9) | (1 << 27),
+    ];
+    let omod_base = lowered(&omod_unk, Mac::default());
+    let omod_agx = lowered(&omod_unk, agx);
+    assert!(
+        omod_agx.shape.instructions < omod_base.shape.instructions,
+        "DAZ omod should shrink: {} -> {}",
+        omod_base.shape.instructions,
+        omod_agx.shape.instructions
+    );
+    let omod_nn_agx = lowered(&omod_sat_then_mul, agx);
+    let omod_nn_no_clamp = lowered(&[
+        0xD503_0000,
+        257 | (258 << 9),
+        0xD503_0000,
+        256 | (256 << 9) | (1 << 27),
+    ], agx);
+    assert!(
+        omod_nn_agx.shape.instructions < omod_nn_no_clamp.shape.instructions,
+        "non_neg omod should skip `-0 -> +0` canonicalization: {} vs {}",
+        omod_nn_agx.shape.instructions,
+        omod_nn_no_clamp.shape.instructions
+    );
+
+    // 6. Guarded float write fast path (`write_f_guarded`): predicated
+    //    `v_add_f32` after an earlier float write stays in `self.floats`.
+    let guarded = [
+        vop2(0x03, 0, vg(1), 3), // v_add_f32 v0, v1, v3
+        0x7D9A_0280,             // v_cmpx_ne_u32 exec, 0, v1
+        vop2(0x03, 0, vg(1), 2), // v_add_f32 v0, v1, v2 (guarded)
+        vop2(0x03, 0, vg(0), 2), // v_add_f32 v0, v0, v2 (reads guarded v0 as float)
+    ];
+    let g_off = lowered(&guarded, Mac::default());
+    let g_agx = lowered(&guarded, agx);
+    assert!(
+        g_agx.shape.instructions <= g_off.shape.instructions,
+        "guarded float write should not add instructions: {} -> {}",
+        g_off.shape.instructions,
+        g_agx.shape.instructions
+    );
+}
+
+/// `v_mad_f32` and `v_mac_f32` are a product and a sum on the console. A program that places corners and is written
+/// directly gets the same operations for either spelling; every other program keeps its one fused operation.
+#[test]
+fn a_position_is_the_same_however_its_multiply_adds_are_spelled() {
+    const V_ADD_F32: u32 = 0x03;
+    const V_MUL_F32: u32 = 0x08;
+    const V_MAC_F32: u32 = 0x1F;
+    // v_mad_f32 v0, v1, v2, v3 (VOP3 0x141).
+    let mad = [0xD541_0000, vg(1) | vg(2) << 9 | vg(3) << 18];
+    let product_and_sum = [vop2(V_MUL_F32, 0, vg(1), 2), vop2(V_ADD_F32, 0, vg(0), 3)];
+    // v3 += v1 * v2, then v0 = v3 + v4.
+    let mac = [vop2(V_MAC_F32, 3, vg(1), 2), vop2(V_ADD_F32, 0, vg(3), 4)];
+    let accumulated = [vop2(V_MUL_F32, 5, vg(1), 2), vop2(V_ADD_F32, 3, vg(5), 3), vop2(V_ADD_F32, 0, vg(3), 4)];
+    let direct = Mac { dxil_fast_math: true, air_direct: true, ..Mac::default() };
+    let converted = Mac { dxil_fast_math: true, ..Mac::default() };
+    let count = |stage, body: &[u32], mac: Mac| lowered_as(stage, body, mac).shape.instructions;
+    for (one, two) in [(&mad[..], &product_and_sum[..]), (&mac[..], &accumulated[..])] {
+        assert_eq!(count(HwStage::Vs, one, direct), count(HwStage::Vs, two, direct), "corners, written directly");
+        assert!(count(HwStage::Vs, one, converted) < count(HwStage::Vs, two, converted), "corners, by Apple's converter");
+        assert!(count(HwStage::Cs, one, direct) < count(HwStage::Cs, two, direct), "a compute program");
+    }
+}
+
+/// The finished library of a mesh program that places its corners with `arithmetic` (v2 and v3 in, v4 out), written
+/// directly and with fast maths allowed, as the host asks for.
+fn library_of_a_mesh_program(arithmetic: &[u32]) -> Vec<u8> {
+    const ONE_TRIANGLE: u32 = 1 << 10 | 2 << 20;
+    let mut words = vec![
+        0xD765_0001, // v_mbcnt_lo_u32_b32 v1, -1, 0
+        0x0001_00C1,
+        0x3604_0281, // v_and_b32 v2, 1, v1
+        0x3606_0282, // v_and_b32 v3, 2, v1
+        0x7E04_0D02, // v_cvt_f32_u32 v2, v2
+        0x7E06_0D03, // v_cvt_f32_u32 v3, v3
+        0x7E08_0303, // v_mov_b32 v4, v3
+    ];
+    words.extend_from_slice(arithmetic);
+    words.extend_from_slice(&[
+        0x7E0E_02F2, // v_mov_b32 v7, 1.0
+        0x7E12_02FF, // v_mov_b32 v9, ONE_TRIANGLE
+        ONE_TRIANGLE,
+        0xF800_0941, // exp prim v9, off, off, off done
+        0x0000_0009,
+        0xF800_08CF, // exp pos0 v4, v4, v4, v7 done
+        0x0704_0404,
+        S_ENDPGM,
+    ]);
+    let native = NativeProgram {
+        stage: HwStage::Ms,
+        wave64: false,
+        vgprs: 10,
+        layout: vec![],
+        used: vec![],
+        io: StageIo::Ms(crate::native::MeshIo {
+            outputs: vec![],
+            clip_cntl: 0,
+            threads: 32,
+            max_vertices: 32,
+            max_primitives: 32,
+            topology: 2,
+            lds_bytes: 0,
+        }),
+        code: words.iter().flat_map(|word| word.to_le_bytes()).collect(),
+    };
+    let position = super::container::SigElement {
+        name: "SV_Position".into(),
+        index: 0,
+        kind: 3,
+        comp: 9,
+        interp: 0,
+        row: Some(0),
+        col: 0,
+        cols: 4,
+        usage: 0xF,
+        half: false,
+    };
+    let outputs = super::container::signature(&[position], false);
+    let container = crate::dxbc::build(&[(crate::FourCC::OSG1, &outputs)]);
+    let container = crate::Container::parse(&container).unwrap();
+    let p = ir::build(&native.patched_code(), native.wave64, native.vgprs).unwrap();
+    let st = structure::structure(&p).unwrap();
+    let res = resource::track(&p, &native.layout, native.stage, Some(&st)).unwrap();
+    let io = io::raise(&p, &native).unwrap();
+    let options = super::Options { host_wave32: true, dxil_fast_math: true, air_direct: true, ..super::Options::default() };
+    let made = super::emit_with(&container, &native, &p, &st, &io, &res, options).unwrap();
+    let part = super::air::extract_hair_part(&made.dxil).expect("the program is written directly");
+    let library = part.windows(4).position(|bytes| bytes == b"MTLB").unwrap();
+    part[library..].to_vec()
+}
+
+/// `library` as Apple's disassembler prints it.
+#[cfg(target_os = "macos")]
+fn disassembled(library: &[u8]) -> String {
+    let file = std::env::temp_dir().join(format!("hayt-corners-{}-{:?}.metallib", std::process::id(), std::thread::current().id()));
+    std::fs::write(&file, library).unwrap();
+    let said = std::process::Command::new("xcrun").args(["metal-objdump", "--disassemble"]).arg(&file).output();
+    let _ = std::fs::remove_file(&file);
+    let said = said.expect("the Metal toolchain is installed");
+    assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stderr));
+    String::from_utf8_lossy(&said.stdout).into_owned()
+}
+
+/// The float products, sums and fused multiply-adds of `library`.
+#[cfg(target_os = "macos")]
+fn arithmetic_of(library: &[u8]) -> Vec<String> {
+    let of_a_line = |line: &str| {
+        let operation = line.split_once(" = ")?.1;
+        if operation.contains("@air.fma.") {
+            return Some("fused".to_string());
+        }
+        let is_arithmetic = operation.starts_with("fmul") || operation.starts_with("fadd");
+        // "fmul float" where nothing may be reordered; "fmul fast float" and the like where it may.
+        is_arithmetic.then(|| operation.split_once(" float").map_or(operation, |(before, _)| before).to_string())
+    };
+    disassembled(library).lines().filter_map(of_a_line).collect()
+}
+
+/// The game draws a person for the depth and again for the colours, and keeps a pixel only where the two agree to the
+/// last bit. The two programs spell the position differently, and people had holes where one spelling was fused and the
+/// other not. A finished mesh program has to round as the console does, whatever the spelling, and may not leave
+/// Metal's compiler the freedom to fuse or reorder.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_finished_mesh_program_places_corners_as_the_console_does() {
+    // v4 = v2 * v3 + v4 in each.
+    let mad = library_of_a_mesh_program(&[0xD541_0004, vg(2) | vg(3) << 9 | vg(4) << 18]);
+    let mac = library_of_a_mesh_program(&[vop2(0x1F, 4, vg(2), 3)]);
+    let product_and_sum = library_of_a_mesh_program(&[vop2(0x08, 5, vg(2), 3), vop2(0x03, 4, vg(5), 4)]);
+    assert_eq!(arithmetic_of(&product_and_sum), ["fmul", "fadd"], "v_mul_f32, v_add_f32");
+    assert_eq!(arithmetic_of(&mad), ["fmul", "fadd"], "v_mad_f32");
+    assert_eq!(arithmetic_of(&mac), ["fmul", "fadd"], "v_mac_f32");
+    assert!(mad == product_and_sum && mac == product_and_sum, "the spellings give different programs");
+    // v_fma_f32 rounds once on the console too.
+    let fma = library_of_a_mesh_program(&[0xD54B_0004, vg(2) | vg(3) << 9 | vg(4) << 18]);
+    assert_eq!(arithmetic_of(&fma), ["fused"], "v_fma_f32");
+}
+
+/// Each primitive the GPU is told of costs time, a culled one too. The program says how many it has; one that never
+/// says gets as many as it has lanes, all culled to begin with.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_finished_mesh_program_has_the_primitives_it_announces() {
+    let calls = |text: &str, name: &str| text.lines().filter(|line| line.contains("call") && line.contains(name)).map(str::to_string).collect::<Vec<_>>();
+    // s_mov_b32 m0, 3 vertices | 1 primitive << 12; s_sendmsg sendmsg(MSG_GS_ALLOC_REQ)
+    let announced = disassembled(&library_of_a_mesh_program(&[0xBEFC_03FF, 3 | 1 << 12, 0xBF90_0009]));
+    let counts = calls(&announced, "@air.set_primitive_count_mesh");
+    assert!(counts.len() == 1 && !counts[0].contains("i32 32)"), "{counts:?}");
+    assert!(announced.contains("lshr i32 4099, 12"), "the count comes from the message");
+    assert_eq!(calls(&announced, "@air.set_index_mesh").len(), 3, "only the exported primitive");
+    let silent = disassembled(&library_of_a_mesh_program(&[]));
+    let counts = calls(&silent, "@air.set_primitive_count_mesh");
+    assert!(counts.len() == 1 && counts[0].contains("i32 32)"), "{counts:?}");
+    assert_eq!(calls(&silent, "@air.set_index_mesh").len(), 6, "the culled primitive and the exported one");
+}

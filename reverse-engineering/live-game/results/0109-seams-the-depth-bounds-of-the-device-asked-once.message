@@ -1,0 +1,6 @@
+seams: whether the device tests depth bounds is asked once
+
+The pass host of the bridge asked the device for its GPU family for every pass
+list of the sga layer. It is a fact of the device: asked at the first use and
+kept, as the layer's steps and sample counts are. No stream word, no ABI
+number. On top of 0105.

@@ -1,0 +1,5 @@
+// passprogs.js <tag> <frame> <pass ids,comma>: program names used by each pass, with draw/dispatch counts, in first-use order.
+const fs=require('fs');const[tag,f,ids]=process.argv.slice(2);process.argv[2]=f;const{L,C,byFn}=require('./chains.js');const N={};
+for(const l of fs.readFileSync('/Users/you/Downloads/winmac-recorder/bench-logs/'+tag+'.log','latin1').replace(/\x1b\[[0-9;]*m/g,'').split('\n')){const m=l.match(/program first seen stage="?\w+"? hash="?(\w+)"? program=(\S+)/);if(m)N[m[1]]=m[2].replace(/_[0-9a-f]{8}$/,'')}
+const T={};let cur='?';for(const l of L){if(l.startsWith('== list'))cur='?';const op=l.split(' ')[0];if(op==='program'){cur=[...l.matchAll(/=([0-9a-f]{16})/g)].map(m=>N[m[1]]||m[1]).join('+');continue}if(!/^(draw|dispatch|indirect)/.test(op))continue;const m=l.match(/ @(\d+)$/);const c=m&&C[m[1]]||[];const k=c.find(a=>byFn.has(a));if(k===undefined)continue;const t=T[byFn.get(k)]??={};t[cur]=(t[cur]||0)+1}
+for(const id of ids.split(',')){const e=Object.entries(T[id]||{});console.log('PASS',id,e.length?'':'(no draws)');for(const[n,c]of e.slice(0,45))console.log('  '+String(c).padStart(4),n)}

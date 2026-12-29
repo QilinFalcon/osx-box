@@ -1,0 +1,14 @@
+Seams: the layers of a streamed texture of the layer (ABI 72)
+
+The description of a streamed texture of the layer has a fifth word, its layers, so
+question 1 of bridge entry 36 passes five words on to the layer's own native code and
+the size of a page follows them. Nothing else changes here: the tiles of a level are
+counted for all its layers by that code, and the rows of a layer go where the layer's
+list says. Without the layer's switch streamed_textures_of_the_layer nothing changes.
+
+Has to go in together with the seams commit that adds the word: with the layer's code
+alone the bridge would hand the size of a page over as the count of layers.
+
+Temporary: goes with entry 36, when the layer has its own device and queue.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

@@ -1,0 +1,25 @@
+Seams: the streamed textures of the layer in the heaps of views (no ABI change)
+
+Asked by the seams layer with its switch streamed_textures_of_the_layer=answer; without
+it nobody answers and nothing changes here. Cut against 074f216.
+
+Where the title has a record made for a view of a texture in memory of its own
+(create_placed_srv), the layer is asked whose the record is. For a texture of the
+layer's the record names View::OfTheLayer (the layer's number and the view's dimension)
+in place of the memory, so this host's texture at that memory, its upload, its untiling
+and its watching are never reached for it. The entry of a slot that shows such a record
+is the layer's answer at that moment (the id of its view and the least level), a view
+over nothing of that dimension while the layer shows none; never id 0. It is never kept
+in the caches of entries.
+
+Each slot is noted before its entry is asked for, under the stripe's lock, as the slots
+of a mip handle are. When the layer says an entry has changed, every noted slot that
+still shows the view is written again through set_slot, at once, before the call
+returns; slots that show another view since are forgotten.
+
+What is new stands in descriptor/streamed_of_the_layer.rs; descriptor/metal.rs gets the
+noting, the arm of entry() and the writing again; five matches over View get an arm.
+
+Temporary: all of it goes when the layer's own heap of views is what programs read.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

@@ -1,0 +1,23 @@
+//! seams: takes over rage::sga at seams it finds itself. See README.md.
+pub mod authoring;
+pub mod compute;
+pub mod description;
+pub mod discovery;
+pub mod frame_book;
+pub mod image;
+pub mod live;
+pub mod memory;
+pub mod pass;
+pub mod pipelines;
+pub mod platform;
+pub mod rays;
+pub mod reading;
+pub mod render;
+pub mod report;
+pub mod resources;
+pub mod sga;
+pub mod shape;
+pub mod submission;
+pub mod takeover;
+pub mod target_textures;
+pub mod translation;

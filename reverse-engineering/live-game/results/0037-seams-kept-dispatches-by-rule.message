@@ -1,0 +1,21 @@
+seams: which rule keeps a dispatch, counted by program; a switch for the barrier-after rule
+
+For the sga layer's row 3 (what this host dispatches itself). No ABI change, no result
+words: the count is said in the log.
+
+- The rules of `host_runs_dispatches_itself` become `rule_that_keeps_dispatches`, which
+  gives the first rule that fits, in the same order. Asking no longer counts anything: it
+  uses `pipeline::ray_pass_is_left_out`, so the sga layer's questions are out of the ray
+  skip's own counts (they were in them before).
+- `list/metal/kept_dispatches.rs`: every dispatch of the title that arrives (`dispatch_with`,
+  and `Recording::indirect` for a dispatch), while the sga layer watches, is counted under
+  the first rule that keeps it and its program's hash. Logged every 1,024 kept dispatches:
+  "dispatches of the title this host keeps to itself so far, by first rule and program".
+  A dispatch nothing keeps is not counted.
+- `WINMAC_SEAMS_BARRIER_AFTER_NOT_KEPT=1` (off unless set): a pipeline of
+  `WINMAC_METAL_BARRIER_AFTER_PIPES` is no longer kept for that barrier alone, so the layer
+  is given ClearHistogramDepthWeightedCS for one compared run. This host's own dispatches
+  of it get their barrier as before.
+
+Made against ece09d9 (`diff -ruN a37 b37`, apply with `patch -p1`). Checked:
+`cargo check -p winmac-gpu --target arm64ec-pc-windows-msvc` passes; nothing run.

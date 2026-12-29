@@ -1,0 +1,9 @@
+Seams: the host's untiling for a check taken out again (no ABI change)
+
+0094 undone. The check it served compared 23 classes of layout in seams184 where the
+check against this host's texture compared 22: this host knows a texture resource only
+once a slot names it, so the untiling met the same wall (3,030 levels "the host knows no
+texture resource by the object"). The remaining classes are held equal at the first use
+of a view, in the layer's step 5.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

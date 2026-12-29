@@ -1,0 +1,29 @@
+[package]
+name = "asset-converter"
+version = "0.1.0"
+edition = "2024"
+description = "The game's packed data kept in a form that costs next to nothing to unpack (module 7)."
+
+[lib]
+name = "light_packs"
+
+[dependencies]
+lz4_flex = { version = "0.14", default-features = false, features = ["std"] }
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+# Only the converter unpacks the console's forms; a host has its own way to do so.
+fast-bcpack = { version = "0.2", optional = true }
+rayon = { version = "1.12", optional = true }
+libdeflater = { version = "1.27", optional = true }
+zlib-rs = { version = "0.6", optional = true }
+libc = { version = "0.2", optional = true }
+graphics-layer = { path = "../graphics-layer", optional = true }
+
+[features]
+# A file whose disk was given back reads as it did.
+originals = ["dep:libdeflater"]
+converter = ["originals", "dep:fast-bcpack", "dep:rayon", "dep:zlib-rs", "dep:libc", "dep:graphics-layer"]
+
+[[bin]]
+name = "light-packs"
+path = "src/main.rs"
+required-features = ["converter"]

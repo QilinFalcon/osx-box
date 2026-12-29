@@ -1,0 +1,2 @@
+const fs=require('fs');const best=new Map;for(const l of fs.readFileSync('mc.txt','utf8').trim().split('\n')){const [h,k,n]=l.split('\t');const [p,m,s]=n.split('|');if(s!=='component'||/scrutiniz/.test(m))continue;const known=/^(cped|cvehicle|cobject|ctrain|cprojectile|cpickup)$/.test(p);const cost=(known?0:5)+(+k)*2+m.length/20;if(!best.has(h)||best.get(h)[0]>cost)best.set(h,[cost,p+m+s])}
+fs.writeFileSync(process.argv[2],[...best].sort((a,b)=>a[0]<b[0]?-1:1).map(x=>x[0]+'\t'+x[1][1]).join('\n')+'\n');console.log('component names',best.size);

@@ -1,0 +1,10 @@
+[package]
+name = "call-graph"
+version = "0.0.0"
+edition = "2021"
+[dependencies]
+syn = { version = "2.0.119", features = ["full","visit","extra-traits"] }
+quote = "1"
+proc-macro2 = { version = "1", features = ["span-locations"] }
+walkdir = "2"
+[workspace]

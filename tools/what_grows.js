@@ -1,0 +1,11 @@
+// what_grows.js <run folder>: the timed frames of listings.sh side by side, shortest GPU time first: own ms by the place a piece was recorded from, and what goes with the whole
+const fs=require('fs'),d=process.argv[2]+'/listed/';const F=[];
+for(const f of fs.readdirSync(d).sort()){const p=[];let c;for(const l of fs.readFileSync(d+f,'utf8').split('\n')){let m=l.match(/^ {0,3}(\d+)  (compute|render pass|.*?)(?: from (\+0x[0-9a-f]+))?: (\d+) words/);if(m){c={k:m[2],at:m[3]||'-',a:0,b:0,dr:0,tg:0,sz:''};p.push(c);continue}if(!c)continue;
+  if(m=l.match(/on the GPU from ([\d.]+) ms to ([\d.]+) ms/)){c.a=+m[1];c.b=+m[2]}if(m=l.match(/draws (\d+)/))c.dr+=+m[1];if(m=l.match(/threadgroups (\d+)/))c.tg+=+m[1];if((m=l.match(/colour 0: .*?\((\d+ x \d+)/))||(m=l.match(/depth: .*?\((\d+ x \d+)/)))c.sz=c.sz||m[1]}
+ const t=p.filter(x=>x.b>0).sort((x,y)=>x.a-y.a);if(t.length<60||p.reduce((s,x)=>s+x.dr,0)<1000)continue;let e=0,busy=0;const g={};for(const x of t){const own=Math.max(0,x.b-Math.max(x.a,e));e=Math.max(e,x.b);busy+=own;const k=(x.k=='compute'?'C ':'R ')+x.at+' '+x.sz;const o=g[k]??={ms:0,dr:0,tg:0,n:0};o.ms+=own;o.dr+=x.dr;o.tg+=x.tg;o.n++}
+ F.push({f:f.replace('-speed','/'),busy,end:e,g,dr:p.reduce((s,x)=>s+x.dr,0),n:t.length})}
+F.sort((a,b)=>a.busy-b.busy);const w=6,row=(n,v)=>console.log(n.padEnd(34)+v.map(x=>String(x).padStart(w)).join(''));
+row('frame/speed',F.map(x=>x.f));row('busy ms',F.map(x=>x.busy.toFixed(1)));row('last end ms',F.map(x=>x.end.toFixed(1)));row('draws',F.map(x=>x.dr));row('pieces',F.map(x=>x.n));
+const K=[...new Set(F.flatMap(x=>Object.keys(x.g)))].map(k=>{const v=F.map(x=>x.g[k]?.ms??0),h=F.length>>1,lo=v.slice(0,h).reduce((a,b)=>a+b,0)/h,hi=v.slice(-h).reduce((a,b)=>a+b,0)/h;return{k,v,gr:hi-lo,mean:v.reduce((a,b)=>a+b,0)/v.length}});
+console.log('-- own ms, most grown between the cheaper and the dearer half first');for(const x of [...K].sort((a,b)=>b.gr-a.gr).slice(0,16))row((x.gr>=0?'+':'')+x.gr.toFixed(1)+' '+x.k,x.v.map(y=>y.toFixed(1)));
+console.log('-- largest on average');for(const x of [...K].sort((a,b)=>b.mean-a.mean).slice(0,16)){row(x.mean.toFixed(1)+' '+x.k,x.v.map(y=>y.toFixed(1)));row('   draws | thousand threadgroups',F.map(f=>{const o=f.g[x.k];return o?(o.dr||(o.tg/1000).toFixed(0)+'k'):'-'}))}

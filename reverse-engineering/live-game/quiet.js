@@ -1,0 +1,4 @@
+// quiet.js <dir> [step]: which of the quiet passes record any command, over every step-th frame of a folder.
+const fs=require('fs');const[dir,step=6]=process.argv.slice(2);const want=[7,8,16,18,19,20,27,45,46,47,48,68,72,80];const fr=fs.readdirSync(dir).filter(x=>x.endsWith('.txt')).sort().filter((_,i)=>i%step===0);const T={};
+for(const f of fr){process.argv[2]=dir+'/'+f;delete require.cache[require.resolve('./chains.js')];const{L,C,byFn}=require('./chains.js');const has={};for(const l of L){const m=l.match(/^(\S+) .* @(\d+)$/);if(!m||!/^(draw|disp|ind|copy|clear|build)/.test(m[1]))continue;for(const a of C[m[2]]||[])if(byFn.has(a)){const p=byFn.get(a);if(want.includes(p)){(has[p]??={})[m[1]]=(has[p][m[1]]||0)+1}break}}for(const p in has){const t=T[p]??={n:0,ex:f,ops:has[p]};t.n++}}
+console.log('frames',fr.length);for(const p of want)console.log(p,T[p]?`ran in ${T[p].n}, e.g. ${T[p].ex} ${JSON.stringify(T[p].ops)}`:'never');

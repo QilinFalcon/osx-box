@@ -1,0 +1,305 @@
+141506060	platform:/data/effects/HeatHaze
+142009840	ProfileStatGroups.asmx/Init
+142228fd0	Game Environment: %s
+142228fd0	Game Environment
+143751fc0	platform:/shaders/v2/fxdb
+14036b070	platform:/data/licensePlateFilter
+14041bb90	platform:/shaders/v2
+14045ef10	platform:/shaders/v2
+1409616c0	common:/data/ColorLUTColorblindVariations
+140cba630	platform:/shaders/v2
+140cbb0e0	common:/data/RegionTintMap/RegionTintMap.xml
+140cbb250	common:/data/studioconfig
+140cbb320	platform:/data/anim/hair_accessories/secmotionhairaccessory
+140cbb550	platform:/data/predefinedPoseSetData
+140cbc0f0	platform:/shaders/v2
+140cbcae0	platform:/data/fonts/fontmap
+140cbd110	platform:/shaders/v2
+140cbfdc0	platform:/data/lighting/meshlightemitteranimation
+140cc01c0	platform:/shaders/v2
+140cc0550	platform:/shaders/v2
+140cc1f50	platform:/shaders/v2
+140cc89c0	platform:/shaders/v2
+140ccb860	platform:/shaders/v2
+140d04fb0	flash.events.Event
+140f012a0	platform:/levels/americas/map/powergrids
+140f03ad0	flash.geom.Transform
+140febd50	platform:/shaders/v2
+1411bcfd0	platform:/data/lighting/GoboIntensityMultipliers
+1411bcfd0	platform:/data/lighting/GoboIntensityMult
+1412b8b50	platform:/data/effects/gradientmaps
+1412b8bc0	platform:/data/effects/footagepostfx
+1412b8cf0	platform:/shaders/v2
+141505be0	platform:/shaders/v2
+141505cd0	platform:/shaders/v2
+141505dd0	platform:/shaders/v2
+141505f10	platform:/shaders/v2
+1415060c0	platform:/data/effect
+1415065a0	platform:/shaders/v2
+1415dd770	platform:/shaders/v2
+1415dda60	platform:/data/effects/ptfx/ptxvolumesinfo
+1415ddb40	platform:/shaders/v2
+1415de160	platform:/data/effects/ptxCurlNoiseVectors
+1415e0000	platform:/shaders/v2
+1415e1470	platform:/shaders/v2
+1415e1aa0	platform:/shaders/v2
+1415e4ee0	platform:/shaders/v2
+1415e6340	common:/data/effects
+1415e6da0	platform:/shaders/v2
+1415e91e0	platform:/shaders/v2
+1415ea730	common:/data/effects
+14162c870	flash.geom.ColorTransform
+14194c0a0	%s/%d/gameservices/%s
+1419c61e0	Core.Animal.Big.%d
+1419c61e0	Kwzm6Ivquit6Uml6-l
+141ad65a0	Movement Events
+141ad6630	Movement Events
+141ad66c0	Movement Events
+141ad6750	Movement Events
+141ad67e0	Reaction Events
+141ad6870	Ped Event Scanner
+141adc9b0	platform:/shaders/v2
+141b23ba0	VehicleSequencedBehaviourHelper
+141b5e210	flash.display.Graphics
+141ba2c20	Vehicle AI Tasks
+141be4d30	Vehicle AI Tasks
+141bea380	Ped Component Tunables
+141c1acf0	platform:/shaders/v2
+141c542f0	platform:/shaders/v2
+141c7beb0	platform:/anim/animdirectorcategories
+141c7beb0	platform:/anim/animmapping
+141c8c1a0	PedIntelligence
+141c8c230	Ped Component Tunables
+141c8c2d0	Ped Component Tuna
+141c99740	platform:/shaders/v2
+141c9c5f0	Ped Target Evaluator
+141c9c690	Player Targetting
+141ca8d40	common:/data/GlintsProfiles.xml
+141cb65a0	platform:/shaders/v2
+141cbc2d0	common:/data/DiffractionProfiles.xml
+141cc4200	Vehicle AI Tasks
+141cdd460	Dispatch Tuning
+141cebb10	platformcrc:/data/levels
+141cfc810	Traversal Tasks
+141d02080	platform:/data/metadata/playerswitchsettings
+141d02160	platform:/data/metadata/playerswitchestablishingshots
+141d0cc00	common:/data/cover/CoverGenerationTuning_Default.meta
+141d0cc00	erGenerationTuning_Vehicle.meta
+141d12a90	platform:/data/lighting/photomodelightpresets
+141d17140	platform:/shaders/v2
+141d1eda0	swapweapontunables
+141d25c00	Vehicle AI Tasks
+141d25c90	Vehicle AI Tasks
+141d25d20	Vehicle AI Tasks
+141d25db0	Vehicle AI Tasks
+141d25e40	Vehicle AI Tasks
+141d25ed0	Vehicle AI Tasks
+141d25f60	Vehicle AI Tasks
+141d25ff0	Vehicle AI Tasks
+141d26080	Vehicle AI Tasks
+141d26110	Vehicle AI Tasks
+141d261a0	Vehicle AI Tasks
+141d26230	Vehicle AI Tasks
+141d262c0	Vehicle AI Tasks
+141d26350	Vehicle AI Tasks
+141d263e0	Vehicle AI Tasks
+141d26470	Vehicle AI Tasks
+141d26500	Vehicle AI Tasks
+141d286d0	Investigation Tasks
+141d2a080	Vehicle AI Tasks
+141d2acb0	platform:/data/ai/scavengerlayouts.zmt
+141d2b210	common:/data/water/OceanWaveSimParams%d
+141d2dbb0	Entity Component Tunables
+141d40b40	platform:/data/lighting/cameraLight
+141d46ca0	Ped Component Tunables
+141d4f4c0	common:/data/boathullblacklist.xml
+141d53050	platform:/data/lighting/vehiclelightdata
+141d56200	Ped Component Tunables
+141d562a0	Ped Component Tunables
+141d56340	Ped Component Tunables
+141d563f0	Ped Component Tunables
+141d564a0	Uji%Htrutsjsy%Yzsfgqjx
+141d5c400	platform:/data/effects/animimgfilters
+141d5d4e0	Ped Component Tunables
+141d64fa0	platform:/data/effects/lensflares
+141d65f10	platformcrc:/data/streaming
+141d77c00	platform:/data/lighting/meshlightemitters
+141d842a0	TransportAnalyseEntryExitTuneables
+141d85a70	common:/data/effects/DeadEyeTargets
+141d8c9b0	Horse Collision Response Tunables
+141d8ca50	Horse Avoidance Tunables
+141d91d10	Vehicle AI Tasks
+141d91da0	Vehicle AI Tasks
+141d91e30	Vehicle AI Tasks
+141d91ec0	Vehicle AI Tasks
+141d91f50	Vehicle AI Tasks
+141d92040	Vehicle AI Tasks
+141d973e0	Environmental Melee
+141d97470	Environmental Melee
+141d97500	Environmental Melee
+141d97590	Environmental Melee
+141d97620	Environmental Melee
+141d976b0	Environmental Melee
+141d97740	Environmental Melee
+141d977d0	Environmental Melee
+141d987d0	Vehicle Public Transport Component
+141d9a6b0	Dispatch Tuning
+141d9a740	Dispatch Tuning
+141d9a7d0	Dispatch Tuning
+141d9a860	Dispatch Tuning
+141da28f0	Tactical Analysis
+141da2990	Tactical Analysis
+141da2a30	Tactical Analysis
+141da2ad0	Tactical Analysis
+141da2b70	AI Dialogue Manager
+141da2cd0	VehicleAiEventResponse
+141da2d70	VehicleAiEventResponse
+141dacd70	Foliage Detector Tunables
+141dace10	ScriptedInteractableTunables
+141dad2c0	Situational Clip Sets
+141dad400	Ped Component Tunables
+141dad4a0	Ped Component Tunables
+141dad540	Ped Component Tunables
+141dad9f0	Hdpdime
+141db2630	weaponControlGraphTuning
+141db5bc0	Vehicle AI Tasks
+141db8060	Ped Component Tunables
+141dbc710	RealEstateTunables
+141dc1810	Formation movement
+141dc18a0	Formation movement
+141dc1930	Formation movement
+141dc19c0	Formation movement
+141dc1a50	Formation movement
+141dc4b70	TransportQueryHelpersTunables
+141dc5590	platform:/data/lighting/dynamiclodlightgobomap
+141dc9110	platform:/shaders/v2
+141dc91b0	platform:/shader
+141dc9460	platform:/shaders/v2
+141dcd800	Entity Component Tunables
+141dd0dc0	PedWanderSpeedModifierHelper
+141dd0e60	I2TINKNJW-JQUJ
+141dd0f00	Path Following Tunables
+141dd0fa0	Path Following Tunables
+141dd1040	Path Following Tunables
+141dd10e0	Path Following Tunables
+141dd1180	Path Following Tunables
+141dd1220	Path Following Tunables
+141dd12c0	Path Following Tunables
+141dd1360	Path Following Tunables
+141dd1400	Path Following Tunables
+141dd14a0	Path Following Tunables
+141dd1540	Path Following Tunables
+141ddaa50	DownedStateTunables
+141ddd560	$(animscript_overri
+141ddf5d0	LookAt Interest Manager
+141de08e0	TransportTransitionHelpersTunables
+141de49f0	platform:/data/mapdatacullboxes
+141de7210	Investigation Tasks
+141de72b0	Investigation Tasks
+141de7350	Investigation Tasks
+141de73f0	Investigation Tasks
+141de7490	Investigation Tasks
+141df02d0	Relationship Tuning
+141df0370	Relationship Tuni
+141df0420	Scavenger Dispatch Manager Tunables
+141df7c00	packlist_rel.txt
+141df7c00	audio:/
+141df8210	platform:/shaders/v2
+141dfd1c0	Gameplay Components
+141dfd250	Gameplay Components
+141dff830	Vehicle AI Tasks
+141dff8c0	Boat Stay On Line Tunables
+141dff970	Boat Throttle Kick Tunables
+141e09be0	platform:/shaders/v2
+141e0bac0	platform:/data/tcData
+141e0e830	platform:/shaders/v2
+141e0ed20	Path Following Tunables
+141e0edc0	Path Following Tunables
+141e117e0	Player Buddy Interaction
+141e11890	ddy Interact
+141e19350	commoncrc:/data/dlclist.xml
+141e323e0	Conversation Tunables
+141e32480	Conversation Tunables
+141e32520	Crowd Manager Tunables
+141e67b30	Driver Personality
+141e71430	Scenario Point Manager
+141e777e0	platform:/shaders/v2
+141e85e10	Hand Holding Tunables
+141eb9020	Path Following Tunables
+141eb9b60	Ped Component Tunables
+141eb9fd0	common:/shaders/sga_spsdb/
+141ebe5f0	common:/data/vehicles/propSets/propSetModOffsets
+141ebe5f0	common:/data/vehicles/propSets/propSetVehicleOffsets
+141f81fd0	Weapon Conductor
+141f8dce0	platform:/shaders/v2
+141fb3f90	platform:/shaders/v2
+141fde650	Vehicle AI Tasks
+141fe2d90	platform:/shaders/v2
+141fe7220	Dispatch Tuning
+141ff7c10	Vehicle AI Tasks
+14200ae70	platform:/shaders/v2
+14202cd40	Pickup Light Tunables
+142078d90	Ambient Bird Spawn Tunables
+142078e30	Flock Spawn Manager Tunables
+1420985d0	presence.asmx/GetPresenceServers
+142098680	presence.asmx/GetPresenceSe
+1420987d0	legalpolicies.asmx/GetAcceptedVersion
+1420a1b50	entitlements.asmx/GetMSStorePurchaseAccessToken
+1421b8f70	platformcrc:/data/startup
+1421b8f70	commoncrc:/data/contentpatch.xml
+1421b8f70	ta/contentpatch
+142213420	NoDismemberment
+142228290	utsrqponm/
+142228290	ayer 
+142228290	network 
+142228290	animmisc 
+142228a40	Streaming Requests: %d
+142228a40	TileHeap: used (%I64uMb) - total (%I64uMb)
+142228fd0	Game Env
+142228fd0	Game Environment:
+142228fd0	Pjvn)UxljunC
+142228fd0	Conole Type: %s
+142236a40	audio:/Core.Metadata.rpf
+142237d50	audio:/Core.Metadata.rpf
+1425c8a30	common:/data/RegionTintMap
+142620140	common:/data/watertune.xml
+1426205c0	platform:/shaders/v2
+1428d83c0	common:/data/effects/PostFXSplineStore
+1428f5dd0	platform:/shaders/v2
+142902a30	platform:/shaders/v2
+14292fbc0	platform:/data/deeplinks/DeepLinkTypeParserData
+1429eb630	CScriptProgramRunnerNode%i
+142bc3a30	platform:/anim/facial_clipset_groups/facial_clipset_groups
+142bc3ab0	platform:/anim/facial_clipset_groups/facial_clips
+142f20760	platform:/data/licenses/retaillicenses
+1433a6560	platform:/shaders/v2
+1433a76c0	platform:/shaders/v2
+14374f160	platform:/shaders/v2
+14374f160	platform:/shaders/v2/fxdb
+14374f2d0	platform:/shaders/v2/fxdb
+143751e70	platform:/shaders/v2
+14375e0b0	platform:/data/substitutions
+143811d40	common:/data/vehicles/compressedRecipeTints
+1438fa660	UPPER_ARM_RIGHT
+1438fa660	iltbo
+143d973f0	build_version_a
+143d973f0	build_version_d
+143d973f0	build_version
+143d973f0	Game Version Major
+143d973f0	Game Version Majo
+143d973f0	Game Version 
+143d973f0	Game Versio
+143dc46f0	GeoLocation.asmx/GetLocationInfoFromIP
+143dcd3d0	%s/%d/wcfgameservices/%s
+143dcdfa0	DeviceLink.asmx/CreateFormatted
+143dceec0	DeviceLink.asmx/Query
+143dcf250	DeviceLink.asmx/Cancel
+143dcf780	accounts.svc/GetScAuthLinkToken
+143dcfe00	legalpolicies.asmx/AcceptVersion
+143ecc410	feedstaticcontent.asmx/GetFilteredContentCollectionForPlayerAccount
+144adf620	Kdof K
+145392e20	platform:/shaders/v2
+145787800	platform:/shaders/v2
+141150770	HEAD_BODY_ARMOR_HEAVY
+1415c9690	METAL_GRATING_SOLID
+14211e500	METAL_GRATING_SOLID

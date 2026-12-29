@@ -1,0 +1,6 @@
+// by_speed.js <book>.frames: this run's frames by the speed the scene mod noted (waits.log, a row each 5 s; both end now)
+const fs=require('fs'),R=f=>fs.readFileSync(f,'utf8').trim().split('\n');const w=R(__dirname+'/../scenemod/waits.log').map(l=>/^(\d+) speed ([\d.]+) short (\d+) wanted-asked (\d+)/.exec(l)).filter(Boolean).map(m=>m.slice(1).map(Number));
+let k=w.length-1;while(k>0&&w[k-1][0]<w[k][0])k--;const run=w.slice(k),f=R(process.argv[2]).slice(1).map(l=>l.split(',').map(Number)),fe=f.at(-1)[1]/1000,we=run.at(-1)[0];
+const B=[[0,.5,'standing'],[.5,8,'0.5-8'],[8,20,'8-20'],[20,32,'20-32'],[32,99,'32+']];console.log('speed        slices  fps  gap  gpu  idle:nothing handed in  other idle  draws passes compute  texture asks/5s');
+for(const[a,b,n]of B){const s=run.filter(x=>x[1]>=a&&x[1]<b),fr=s.flatMap(x=>f.filter(y=>{const t=y[1]/1000-fe+we;return t>x[0]-5&&t<=x[0]&&y[8]>1000&&y[2]<400}));if(!fr.length)continue;const m=i=>fr.reduce((t,x)=>t+x[i],0)/fr.length;
+console.log(n.padEnd(12),String(s.length).padStart(4),(1000/m(2)).toFixed(1).padStart(7),m(2).toFixed(1),m(3).toFixed(1),m(11).toFixed(1).padStart(10),(m(12)+m(13)+m(14)).toFixed(1).padStart(16),m(8).toFixed(0).padStart(12),m(6).toFixed(0),m(7).toFixed(0).padStart(6),(s.reduce((t,x)=>t+x[3],0)/s.length).toFixed(0).padStart(10))}

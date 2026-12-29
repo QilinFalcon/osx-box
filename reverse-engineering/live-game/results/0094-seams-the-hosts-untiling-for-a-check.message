@@ -1,0 +1,12 @@
+Seams: this host's untiling of a level of a title's texture, for a check (no ABI change)
+
+For the seams layer's check streamed_rows_against_the_hosts_untiling only; without that
+switch nothing here is called. seams_pass::untile_a_level_of makes the layout this host
+makes for a texture resource's description (resource::texture_layout) and runs its own
+untiler (Layout::detile) on the resource's memory, into rows of the caller's. No texture
+of this host's is needed: during loading most streamed textures have none here yet
+(seams182), so the check that reads this host's texture back could compare few.
+
+Goes with the check and with 0087.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

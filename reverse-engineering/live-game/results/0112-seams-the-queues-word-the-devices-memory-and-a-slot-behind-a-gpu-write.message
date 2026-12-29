@@ -1,0 +1,17 @@
+Seams: the queue's word for a list of the layer's, the device's memory, and a slot behind a GPU write (no ABI change)
+
+Three answers for the streamed textures of the seams layer, cut against 4ee380f.
+
+- wait_for_a_list_of_its_own: the layer's bringing thread waits on the event the queue
+  signals behind each commit (Metal::wait, bounded) in place of asking every millisecond.
+- memory_of_the_device: what the device has allocated and the working set the system
+  recommends (the bridge's entry 20, as the governor asks it). The layer makes no new heap
+  of tiles without room for it.
+- A slot that shows a texture of the layer's and has a write of the GPU's own order
+  waiting is waited for, 200 ms at most, before its entry is made anew, so the entry is
+  written at once and not behind that write; past the bound it goes behind and an error
+  line says so.
+
+Temporary, with patch 0107 and with this host's queue and device.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

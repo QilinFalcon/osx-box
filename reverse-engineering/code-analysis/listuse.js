@@ -1,0 +1,6 @@
+// listuse.js <list numbers,comma>: functions that touch the draw list table (directly, or are callers/callees of the known list users) and mention the offset of a given list.
+const fs=require('fs'),cp=require('child_process');const{find,S,calls}=require('./reachjs.js');const want=process.argv[2].split(',').map(Number);
+const txt=fs.readFileSync(process.argv[3],'utf8');const F=new Set;for(const m of txt.matchAll(/\b(14[0-5][0-9a-f]{6})\b/g)){const i=find(parseInt(m[1],16));if(i>=0)F.add(S[i])}
+for(const h of '14329d1a0 14111c550 1432b1170 1406eea00 1432ae3d0 1435984b0 141304de0 141258ae0 1411544c0 1415b4ab0 140fdaae0 1404adb70'.split(' '))F.add(parseInt(h,16));
+const out=[];for(const f of F){const h=f.toString(16),p='pc/'+h+'.c';if(!fs.existsSync(p))try{cp.execSync('node dc.js -q '+h,{stdio:'ignore',timeout:20000})}catch{}if(!fs.existsSync(p)){out.push(h+' no code');continue}const t=fs.readFileSync(p,'utf8');const hit=[];for(const n of want){for(const o of[0x30*n,0x30*n+0x20,0x30*n+0x24,0x30*n+0x28]){const m=t.match(new RegExp('.*\\b0x'+o.toString(16)+'\\b.*'));if(m)hit.push('L'+n+'+'+(o-0x30*n).toString(16)+': '+m[0].trim().slice(0,110))}}if(hit.length)out.push(h+'\n   '+hit.join('\n   '))}
+console.log('functions checked',F.size);console.log(out.join('\n'))

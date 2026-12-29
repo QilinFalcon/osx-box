@@ -1,0 +1,219 @@
+diff -ruN a38/apps/winmac/src/seams_pass_host.rs b38/apps/winmac/src/seams_pass_host.rs
+--- a38/apps/winmac/src/seams_pass_host.rs	2026-12-24 07:27:31
++++ b38/apps/winmac/src/seams_pass_host.rs	2026-12-24 07:37:45
+@@ -142,6 +142,7 @@
+     keep_work_of_the_host: host::keep_work_of_the_host,
+     take_work_of_the_host,
+     texture_of_target,
++    colour_target_view,
+     fixed_state_described,
+ };
+ 
+@@ -276,6 +277,19 @@
+         layer_count: texture.layer_count,
+         sample_count: texture.sample_count,
+         has_stencil: texture.has_stencil,
++    })
++}
++
++fn colour_target_view(view: seams::pass::bound::ViewOfTheHost) -> Option<seams::live::host::ColourTargetViewOfTheHost> {
++    let described = host::colour_target_described(view.0)?;
++    Some(seams::live::host::ColourTargetViewOfTheHost {
++        pixel_format: described.pixel_format,
++        texture_type: described.texture_type,
++        is_a_view: described.is_a_view,
++        reorders_components: described.swizzle != 0,
++        level: described.level,
++        first_slice: described.first_slice,
++        slice_count: described.slice_count,
+     })
+ }
+ 
+diff -ruN a38/crates/winmac-gpu/src/list/metal/seams_pass.rs b38/crates/winmac-gpu/src/list/metal/seams_pass.rs
+--- a38/crates/winmac-gpu/src/list/metal/seams_pass.rs	2026-12-24 07:27:31
++++ b38/crates/winmac-gpu/src/list/metal/seams_pass.rs	2026-12-24 07:37:58
+@@ -14,7 +14,7 @@
+ use crate::pipeline::metal::MetalPipeline;
+ use crate::seams_pass::{
+     Argument, ClearNotCompared, ClearedPlanes, CompletesRectangles, ComputePipeline, DepthStencilDescribed, FixedStateDescribed, LateFill, LateWord, NoRenderPipeline, NotStaged, RecordHolds, RecordWord, RenderPipeline,
+-    RenderStage, Staged, TargetFacts, TargetTexture,
++    RenderStage, Staged, TargetFacts, TargetTexture, ColourTargetDescribed,
+ };
+ 
+ /// The roots of the title's two signatures in `Bindings::roots`.
+@@ -312,6 +312,22 @@
+     let written = !(depth && depth_is_read_only && (!has_stencil || stencil_is_read_only));
+     let kept = TargetOfAPass { texture, resource: record.resource as usize, written };
+     Some(TargetTexture { handle: attached.texture, facts, kept })
++}
++
++pub(crate) fn colour_target_described(view: u64) -> Option<ColourTargetDescribed> {
++    let metal = crate::metal::metal()?;
++    let record = crate::descriptor::rtv_record(view)?;
++    let (attached, _, _, slice_count, _) = super::attachment(&record, false)?;
++    let texture = metal.texture_described(attached.texture)?;
++    Some(ColourTargetDescribed {
++        pixel_format: texture.format,
++        texture_type: texture.kind,
++        is_a_view: texture.is_view != 0,
++        swizzle: texture.swizzle as u32,
++        level: u32::from(attached.level) + texture.parent_level as u32,
++        first_slice: u32::from(attached.slice) + texture.parent_slice as u32,
++        slice_count,
++    })
+ }
+ 
+ pub(crate) fn stage_compute_arguments(
+diff -ruN a38/crates/winmac-gpu/src/metal/bridge.rs b38/crates/winmac-gpu/src/metal/bridge.rs
+--- a38/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 07:27:31
++++ b38/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 07:37:45
+@@ -21,7 +21,7 @@
+ 
+ /// The library's version of the entries, structs and stream commands;
+ /// raised with any change (tools/macos/metal-bridge.sh has the same).
+-pub(crate) const ABI: u64 = 49;
++pub(crate) const ABI: u64 = 50;
+ 
+ /// The library's entries, by their index in `__wine_unix_call_funcs`.
+ #[derive(Clone, Copy, Debug)]
+@@ -59,6 +59,7 @@
+     VmDetach = 28,
+     HostMemory = 29,
+     HdrDisplay = 30,
++    TextureDescribed = 31,
+ }
+ 
+ /// Entry 26 (`archive_stats`): binary archive and Metal 4 / Metal 3 compiler summary.
+@@ -289,6 +290,25 @@
+     pub(crate) ok: u64,
+     pub(crate) handle: u64,
+     pub(crate) resource_id: u64,
++}
++
++/// Entry 31 (`texture_described`): what a texture of the library is, asked of the object: `MTLPixelFormat`,
++/// `MTLTextureType`, levels, slices and samples; for a view of another texture, the level and slice of that
++/// texture it starts at and its swizzle (as [`ViewArgs::swizzle`]; 0: the format's own order).
++#[repr(C)]
++#[derive(Default, Clone, Copy, Debug)]
++pub(crate) struct TextureDescribedArgs {
++    pub(crate) texture: u64,
++    pub(crate) ok: u64,
++    pub(crate) format: u64,
++    pub(crate) kind: u64,
++    pub(crate) levels: u64,
++    pub(crate) slices: u64,
++    pub(crate) samples: u64,
++    pub(crate) is_view: u64,
++    pub(crate) parent_level: u64,
++    pub(crate) parent_slice: u64,
++    pub(crate) swizzle: u64,
+ }
+ 
+ #[repr(C)]
+diff -ruN a38/crates/winmac-gpu/src/metal/mod.rs b38/crates/winmac-gpu/src/metal/mod.rs
+--- a38/crates/winmac-gpu/src/metal/mod.rs	2026-12-24 05:04:30
++++ b38/crates/winmac-gpu/src/metal/mod.rs	2026-12-24 07:37:45
+@@ -821,6 +821,14 @@
+         (desc.ok != 0).then_some(Object { handle: desc.handle, resource_id: desc.resource_id })
+     }
+ 
++    /// What the library's texture `texture` is, asked of the object itself. Changes nothing.
++    pub(crate) fn texture_described(&self, texture: Handle) -> Option<bridge::TextureDescribedArgs> {
++        let mut described = bridge::TextureDescribedArgs { texture, ..Default::default() };
++        // SAFETY: the entry's struct.
++        unsafe { self.bridge.call(Call::TextureDescribed, &mut described) };
++        (described.ok != 0).then_some(described)
++    }
++
+     /// A sampler that heaps can hold.
+     pub(crate) fn sampler(&self, mut desc: SamplerArgs) -> Option<Object> {
+         // SAFETY: the entry's struct.
+diff -ruN a38/crates/winmac-gpu/src/seams_pass.rs b38/crates/winmac-gpu/src/seams_pass.rs
+--- a38/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 07:27:31
++++ b38/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 07:37:45
+@@ -250,6 +250,31 @@
+ }
+ 
+ /// As [`stage_compute_arguments`], for `stage` of the render pipeline of `pipeline_object`.
++/// What this host attaches for a colour target view of the title, for a check of the layer: the texture as
++/// Metal itself describes it, and the level and slices of the title's texture this host draws into.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct ColourTargetDescribed {
++    /// `MTLPixelFormat` of the texture attached, read from the object.
++    pub pixel_format: u64,
++    /// `MTLTextureType` of the texture attached, read from the object.
++    pub texture_type: u64,
++    /// The texture attached is a view of the title's texture and not that texture.
++    pub is_a_view: bool,
++    /// `MTLTextureSwizzle` per channel in bytes 0-3 where the view reorders them; 0: the format's own order.
++    pub swizzle: u32,
++    /// Counted in the title's texture, not in a view of it.
++    pub level: u32,
++    /// The first slice, or the first depth plane of a 3D texture; counted in the title's texture.
++    pub first_slice: u32,
++    pub slice_count: u32,
++}
++
++/// What [`texture_of_target`] attaches for the colour view `view`, described. Nothing for a depth view and
++/// for a view this host attaches nothing for. Asking changes nothing here.
++pub fn colour_target_described(view: u64) -> Option<ColourTargetDescribed> {
++    crate::list::metal::seams_pass::colour_target_described(view)
++}
++
+ pub fn stage_render_arguments(
+     list: usize,
+     pipeline_object: usize,
+diff -ruN a38/tools/macos/metal-bridge.sh b38/tools/macos/metal-bridge.sh
+--- a38/tools/macos/metal-bridge.sh	2026-12-24 07:27:31
++++ b38/tools/macos/metal-bridge.sh	2026-12-24 07:37:45
+@@ -188,7 +188,7 @@
+ typedef uint64_t u64;
+ 
+ // Raised whenever an entry, an argument struct or a stream command changes.
+-#define ABI 49
++#define ABI 50
+ 
+ static id<MTLDevice> device;
+ static id<MTLCommandQueue> queue;
+@@ -9131,6 +9131,33 @@
+     return 0;
+ }
+ 
++// 31 (ABI 50): what a texture of this library is, asked of the object itself: its format (MTLPixelFormat),
++// type (MTLTextureType), levels, slices and samples, and, where it is a view of another texture, the level and
++// slice of that texture it starts at and its channel order (as `swizzle` of make_view; 0: the format's own).
++// For a check of the seams layer; changes nothing.
++struct texture_described_args { u64 texture, ok, format, type, levels, slices, samples, is_view, parent_level, parent_slice, swizzle; };
++static NTSTATUS texture_described(void *p)
++{
++    struct texture_described_args *a = p;
++    @autoreleasepool {
++        id<MTLTexture> t = OBJ(a->texture);
++        if (!t) return 0;
++        a->format = t.pixelFormat;
++        a->type = t.textureType;
++        a->levels = t.mipmapLevelCount;
++        a->slices = t.arrayLength;
++        a->samples = t.sampleCount;
++        a->is_view = t.parentTexture != nil;
++        a->parent_level = t.parentRelativeLevel;
++        a->parent_slice = t.parentRelativeSlice;
++        MTLTextureSwizzleChannels s = t.swizzle;
++        if (s.red != MTLTextureSwizzleRed || s.green != MTLTextureSwizzleGreen || s.blue != MTLTextureSwizzleBlue || s.alpha != MTLTextureSwizzleAlpha)
++            a->swizzle = (u64)s.red | (u64)s.green << 8 | (u64)s.blue << 16 | (u64)s.alpha << 24;
++        a->ok = 1;
++    }
++    return 0;
++}
++
+ // 15: a typed buffer view: a texture buffer of `width` texels of `format`
+ // over `buffer` from byte `offset` (16-byte aligned), read and written by
+ // shaders. The converter takes a typed view's heap entry as {address,
+@@ -9521,6 +9548,7 @@
+     vm_detach,
+     host_memory,
+     hdr_display,
++    texture_described,
+ };
+ OBJC
+ /usr/bin/clang -include "$out/winmac-family.h" -arch "$clang_arch" "$@" -O2 -g -fobjc-arc -fvisibility=hidden \

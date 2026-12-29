@@ -1,0 +1,16 @@
+Seams: this host's own texture for a streamed one, kept for a check (no ABI change)
+
+For the seams layer's check streamed_levels_against_the_host only; without that switch
+nothing here is called. Three words in seams_pass.rs: keep_the_streamed_texture_of
+looks up the texture there is for a resource of the title (texture::texture_there_is:
+the same key as texture(), but nothing made, resized or marked as used), keeps it alive
+and says its handle, format, first level, count of levels and which levels were given
+to an upload; let_the_streamed_texture_go ends the keeping; frame_now gives the frame.
+The layer reads the texture back with a list of its own (0080) and compares on the CPU.
+
+The library is not touched, so the ABI number set aside for this (69) is not used.
+
+Goes with the check: all of this patch is deleted when the layer's streamed textures are
+the ones drawn from.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

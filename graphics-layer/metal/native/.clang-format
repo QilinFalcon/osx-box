@@ -1,0 +1,11 @@
+# The layout of the native side. `xcrun clang-format -i native/*.h native/*.m`
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 130
+ObjCBlockIndentWidth: 4
+AllowShortFunctionsOnASingleLine: All
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: false
+AllowShortEnumsOnASingleLine: true
+IndentCaseLabels: false
+SpacesBeforeTrailingComments: 1

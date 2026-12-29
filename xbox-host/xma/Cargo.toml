@@ -1,0 +1,7 @@
+[package]
+name = "xma"
+version = "0.1.0"
+edition = "2024"
+description = "The frame decoder of XMA2: a port of FFmpeg's, from github.com/HaydnTrigg/xma-rs at 8916faa, without its wrapper for whole streams"
+license = "LGPL-2.1-or-later"
+publish = false

@@ -1,0 +1,9 @@
+// tablerate.js <tag>: descriptor tables and entries per frame in each scene of a stand-in run (own_table counts, only the 5 s steps where our code answered).
+const fs=require('fs'),tag=process.argv[2];if(!tag){console.log('usage: tablerate.js <tag>');process.exit(1)}
+const sc=fs.readFileSync(`data/${tag}.scenes`,'utf8').trim().split('\n').map(l=>l.split(' ')),ab=fs.readFileSync(`data/${tag}.counts.ab`,'utf8').trim().split('\n').map(l=>l.split(' '));
+const side=t=>{let s='A';for(const[x,y]of ab)if(+x<=t)s=y;return s};const rows=[];
+for(const l of fs.readFileSync(`data/${tag}.counts`,'utf8').split('\n')){const m=l.match(/^(\d{10}) .*own_table=(\S+)/);if(m)rows.push([+m[1],Object.fromEntries(m[2].split(',').map(x=>{const[k,v]=x.split(':');return[k,+v]}))])}
+const fr=[];for(const l of fs.readFileSync(process.env.HOME+`/Downloads/winmac-recorder/bench-logs/${tag}.log`,'latin1').split('\n')){if(!l.includes('metal clears by side'))continue;const c=l.replace(/\x1b\[[0-9;]*m/g,''),f=c.match(/frame=(\d+)/);if(f)fr.push([Date.parse(c.slice(0,27))/1e3,+f[1]])}
+const frameAt=t=>{let i=fr.findIndex(x=>x[0]>=t);if(i<1)return NaN;const[a,b]=[fr[i-1],fr[i]];return a[1]+(b[1]-a[1])*(t-a[0])/(b[0]-a[0])};
+for(let i=0;i+1<sc.length;i++){const s={};let f=0;for(let k=1;k<rows.length;k++){const[p,q]=[rows[k-1],rows[k]];if(p[0]<+sc[i][0]+10||q[0]>+sc[i+1][0]||side(p[0]-1)!=='A'||side(q[0]+1)!=='A')continue;const d=frameAt(q[0])-frameAt(p[0]);if(!(d>0))continue;f+=d;for(const n in q[1])s[n]=(s[n]||0)+q[1][n]-p[1][n]}
+const g=n=>Math.round(s[n]/f);console.log(`${sc[i][1]}: ${Math.round(f)} frames; per frame: graphics queue tables ${g('equal')+g('answered')}, async ${g('async_equal')+g('async_answered')}; entries read ${g('reads')}, write ${g('writes')}, constant ${g('constants')}, empty ${g('empty')}, made on first use ${g('made')}`)}

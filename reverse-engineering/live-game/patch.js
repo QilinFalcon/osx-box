@@ -1,0 +1,4 @@
+const fs=require('fs');let s=fs.readFileSync('probe.js','utf8');s=s.replace("const hex=a=>BigInt(a).toString(16);",`// Addresses from the exe (0x140000000 up) are moved to where this run loaded it, read from the newest log.
+const logs='/Users/you/Downloads/winmac-recorder/bench-logs/';const base=(()=>{const f=process.env.RUN_LOG||fs.readdirSync(logs).filter(x=>x.endsWith('.log')).map(x=>[fs.statSync(logs+x).mtimeMs,x]).sort((a,b)=>b[0]-a[0])[0][1];const m=fs.readFileSync(logs+f,'latin1').match(/mapped at\\s+0x([0-9a-f]+) \\(preferred 0x140000000\\)/);return m?BigInt('0x'+m[1]):0x140000000n})();
+const live=a=>{a=BigInt(a);return a>=0x140000000n&&a<0x14b100000n?a-0x140000000n+base:a};exports.exe=a=>{a=BigInt(a);return a>=base&&a<base+0xb100000n?a-base+0x140000000n:a};
+const hex=a=>live(a).toString(16);`);fs.writeFileSync('probe.js',s)

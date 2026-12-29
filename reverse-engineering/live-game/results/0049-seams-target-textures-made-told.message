@@ -1,0 +1,21 @@
+seams: the textures this host makes for the GPU to write, told to the layer; no ABI change
+
+For the sga layer's compare step of the textures it is to make itself
+(`seams/src/live/target_textures_of_the_layer.rs`). Words for a check only: nothing here is
+used to draw, and nothing of the layer's is used by this host.
+
+- `metal/texture.rs`, `make_as`: before a texture the GPU writes is asked of the library, a
+  watch is told what is asked: the title memory it is keyed by, Metal's format, type, extent,
+  layers, levels, samples, usage and storage, whether it is made with more usage than a
+  texture of the title asks (a texture stood there with less), and whether it is placed in
+  the alias pool. Called outside the table's lock, on the making thread.
+- `seams_pass`: `TargetTextureMade`, `tell_of_target_textures_made(watch)`, and
+  `memory_of_a_texture(object)`: the title memory this host knows a texture resource by.
+- `apps/winmac`: `TargetTextureChecks` of the layer filled with both.
+
+Bridge and stream untouched: ABI stays 52. Needs the seams commit that declares
+`TargetTextureChecks`; apply both together.
+
+Made against the winmac-recorder tree with bridge ABI 52 (`diff -ruN a49 b49`, apply with
+`patch -p1`). Checked: `cargo check -p winmac-gpu -p winmac --target arm64ec-pc-windows-msvc`
+passes against that seams commit. Nothing run, no GPU.

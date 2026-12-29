@@ -1,0 +1,3 @@
+// cluster <lo> <hi>: functions that touch globals in a range, with how often, and shaders or strings they mention.
+const {T,find,S,E}=require('./reachjs.js');const lo=parseInt(process.argv[2],16),hi=parseInt(process.argv[3],16);const m=new Map;for(let o=3;o+8<T.length;o++){if((T[o-1]&0xc7)!==5)continue;for(const im of [0,1,4]){const y=0x140001000+o+4+im+T.readInt32LE(o);if(y>=lo&&y<hi){const i=find(0x140001000+o);if(i<0)continue;const w=[0x89,0xc7,0x88,0xc6,0x11,0x29,0x7f].includes(T[o-2]);const e=m.get(S[i])||{r:0,w:0,g:new Set,sz:E[i]-S[i]};w?e.w++:e.r++;e.g.add(y);m.set(S[i],e);break}}}
+for(const [a,e] of [...m].sort((x,y)=>x[0]-y[0]))console.log(a.toString(16),'size',e.sz,'reads',e.r,'writes',e.w,'globals',[...e.g].slice(0,6).map(x=>x.toString(16)).join(' '));

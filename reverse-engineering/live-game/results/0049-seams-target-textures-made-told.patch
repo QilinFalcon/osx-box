@@ -1,0 +1,129 @@
+diff -ruN a49/apps/winmac/src/run.rs b49/apps/winmac/src/run.rs
+--- a49/apps/winmac/src/run.rs	2026-12-24 08:08:34
++++ b49/apps/winmac/src/run.rs	2026-12-24 08:24:55
+@@ -208,6 +208,7 @@
+                 clear_notice: Some(&crate::seams_pass_host::PASS_HOST),
+                 present: Some(&crate::seams_pass_host::PASS_HOST),
+                 work_checks: Some(crate::seams_pass_host::WORK_CHECKS),
++                target_texture_checks: Some(crate::seams_pass_host::TARGET_TEXTURE_CHECKS),
+                 resource_checks: Some(crate::seams_pass_host::RESOURCE_CHECKS),
+             },
+             report_path,
+diff -ruN a49/apps/winmac/src/seams_pass_host.rs b49/apps/winmac/src/seams_pass_host.rs
+--- a49/apps/winmac/src/seams_pass_host.rs	2026-12-24 08:16:52
++++ b49/apps/winmac/src/seams_pass_host.rs	2026-12-24 08:24:55
+@@ -169,6 +169,37 @@
+     }
+ }
+ 
++pub(crate) const TARGET_TEXTURE_CHECKS: seams::live::host::TargetTextureChecks = seams::live::host::TargetTextureChecks {
++    memory_of_a_texture: host::memory_of_a_texture,
++    tell_of_textures_made,
++};
++
++static TEXTURES_MADE_FOR_THE_LAYER: OnceLock<fn(&seams::live::host::TextureMadeByTheHost)> = OnceLock::new();
++
++fn tell_of_textures_made(watch_of_the_layer: fn(&seams::live::host::TextureMadeByTheHost)) {
++    let _ = TEXTURES_MADE_FOR_THE_LAYER.set(watch_of_the_layer);
++    host::tell_of_target_textures_made(|made| {
++        let Some(watch_of_the_layer) = TEXTURES_MADE_FOR_THE_LAYER.get() else {
++            return;
++        };
++        watch_of_the_layer(&seams::live::host::TextureMadeByTheHost {
++            memory: made.memory,
++            pixel_format: made.pixel_format,
++            texture_type: made.texture_type,
++            width: made.width,
++            height: made.height,
++            depth: made.depth,
++            layer_count: made.layer_count,
++            mip_count: made.mip_count,
++            sample_count: made.sample_count,
++            usage: made.usage,
++            storage_mode: made.storage_mode,
++            with_more_usage_than_asked: made.with_more_usage_than_asked,
++            placed_in_a_pool: made.placed_in_a_pool,
++        });
++    });
++}
++
+ pub(crate) const WORK_CHECKS: seams::live::host::WorkChecks = seams::live::host::WorkChecks {
+     keep_work_of_the_host: host::keep_work_of_the_host,
+     take_work_of_the_host,
+diff -ruN a49/crates/winmac-gpu/src/metal/texture.rs b49/crates/winmac-gpu/src/metal/texture.rs
+--- a49/crates/winmac-gpu/src/metal/texture.rs	2026-12-23 07:00:15
++++ b49/crates/winmac-gpu/src/metal/texture.rs	2026-12-24 08:24:55
+@@ -2305,6 +2305,23 @@
+     // mac (`WINMAC_METAL_ALIAS_SHARE`): a target of the title's alias pool is placed in the pool's heap,
+     // over the targets the title has share its pages (`super::poolheap`).
+     let placed = if target && drop == 0 { super::poolheap::place(memory, &args) } else { None };
++    if target {
++        crate::seams_pass::a_target_texture_is_made(&crate::seams_pass::TargetTextureMade {
++            memory: memory as u64,
++            pixel_format: args.format,
++            texture_type: args.kind,
++            width: args.width,
++            height: args.height,
++            depth: args.depth,
++            layer_count: args.layers,
++            mip_count: args.levels,
++            sample_count: args.samples,
++            usage: args.usage,
++            storage_mode: args.storage,
++            with_more_usage_than_asked: more != 0,
++            placed_in_a_pool: placed.is_some(),
++        });
++    }
+     let placed = placed.and_then(|(heap, offset, placement)| match m.placed_texture(heap.handle(), offset, &args) {
+         Some(made) => Some((made, (heap, placement))),
+         None => {
+diff -ruN a49/crates/winmac-gpu/src/seams_pass.rs b49/crates/winmac-gpu/src/seams_pass.rs
+--- a49/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 08:16:52
++++ b49/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 08:25:58
+@@ -404,6 +404,46 @@
+     crate::list::metal::seams_pass::insert(list, words, upload_bytes, placed, late, records);
+ }
+ 
++/// A Metal texture the GPU writes, as this host is about to ask the library for it: Metal's numbers, and the
++/// title memory this host knows the texture by. For a check of the layer, which describes such textures itself.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct TargetTextureMade {
++    pub memory: u64,
++    pub pixel_format: u64,
++    pub texture_type: u64,
++    pub width: u64,
++    pub height: u64,
++    pub depth: u64,
++    pub layer_count: u64,
++    pub mip_count: u64,
++    pub sample_count: u64,
++    pub usage: u64,
++    pub storage_mode: u64,
++    /// This host had a texture for the memory with less usage and makes one with that usage and more.
++    pub with_more_usage_than_asked: bool,
++    pub placed_in_a_pool: bool,
++}
++
++static TARGET_TEXTURE_WATCH: OnceLock<fn(&TargetTextureMade)> = OnceLock::new();
++
++/// From now on `watch` is called, on the making thread, each time this host is about to make a texture the GPU
++/// writes. The watch must not call back into this host's textures.
++pub fn tell_of_target_textures_made(watch: fn(&TargetTextureMade)) {
++    let _ = TARGET_TEXTURE_WATCH.set(watch);
++}
++
++pub(crate) fn a_target_texture_is_made(made: &TargetTextureMade) {
++    if let Some(watch) = TARGET_TEXTURE_WATCH.get() {
++        watch(made);
++    }
++}
++
++/// The title memory this host knows the texture of resource object `object` by; nothing for a buffer and for no
++/// object. Asking changes nothing here.
++pub fn memory_of_a_texture(object: usize) -> Option<u64> {
++    crate::resource::texture_memory(object as crate::object::This).map(|(memory, _)| memory as u64)
++}
++
+ /// The layer's function that inserts the list it has open for a list object, if it has one.
+ pub type Notice = fn(list: usize);
+ 

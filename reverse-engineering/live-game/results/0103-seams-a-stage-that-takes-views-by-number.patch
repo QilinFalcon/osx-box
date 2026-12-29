@@ -1,0 +1,12 @@
+diff -ruN a101/crates/winmac-gpu/src/list/metal/seams_pass.rs b101/crates/winmac-gpu/src/list/metal/seams_pass.rs
+--- a101/crates/winmac-gpu/src/list/metal/seams_pass.rs	2026-12-24 14:34:17
++++ b101/crates/winmac-gpu/src/list/metal/seams_pass.rs	2026-12-24 14:35:32
+@@ -433,7 +433,7 @@
+         .zip(&t.static_samplers)
+         .map(|(words, decoded)| seams_metal4::arguments::FixedSampler { words: *words, compares: decoded.filter & 0x80 != 0 })
+         .collect();
+-    Some(LaidOutStage { parameters, fixed_samplers })
++    Some(LaidOutStage { parameters, fixed_samplers, takes_views_by_number: t.heap })
+ }
+ 
+ /// The bytes program `stage_index` of `p` reads its arguments from, for `arguments` as the roots of the

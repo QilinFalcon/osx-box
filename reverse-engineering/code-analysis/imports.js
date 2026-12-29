@@ -1,0 +1,6 @@
+// imports.js <text>: imported functions (name, address of the pointer in .rdata) whose DLL or name contains the text.
+const fs = require('fs'), b = fs.readFileSync(process.env.HOME + '/Downloads/GTA6 Xbox Own Dump/game_scarlett_master.exe'), pe = b.readUInt32LE(0x3c), n = b.readUInt16LE(pe + 6), opt = pe + 24, sec = opt + b.readUInt16LE(pe + 20);
+const S = [...Array(n)].map((_, i) => { const o = sec + i * 40; return [b.readUInt32LE(o + 12), b.readUInt32LE(o + 16), b.readUInt32LE(o + 20)]; });
+const at = r => { const s = S.find(s => r >= s[0] && r < s[0] + s[1]); return s ? r - s[0] + s[2] : -1; }, str = o => b.toString('latin1', o, b.indexOf(0, o)), want = (process.argv[2] || '').toLowerCase();
+const walk = (dir, size, name, look, slots) => { for (let o = at(b.readUInt32LE(opt + 112 + dir * 8)); o > 0 && b.readUInt32LE(o + name); o += size) { const dll = str(at(b.readUInt32LE(o + name))), l = at(b.readUInt32LE(o + look) || b.readUInt32LE(o + slots)), t = b.readUInt32LE(o + slots); for (let i = 0; ; i++) { const v = b.readBigUInt64LE(l + i * 8); if (!v) break; const f = v >> 63n ? '#' + (v & 0xffffn) : str(at(Number(v)) + 2); if ((dll + ' ' + f).toLowerCase().includes(want)) console.log((0x140000000 + t + i * 8).toString(16), dll, f); } } };
+walk(1, 20, 12, 0, 16); walk(13, 32, 4, 16, 12);

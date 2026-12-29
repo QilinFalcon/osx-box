@@ -1,0 +1,5 @@
+// node places.js <listing files...>: the GPU time of every place of the game, as the untimed frames tell it: middle and largest of the frames, ms a frame, with its programs' names
+const fs=require('fs');let cs={};try{cs=Object.fromEntries(fs.readFileSync(__dirname+'/../local/recordings/program-names.tsv','utf8').trim().split('\n').map(l=>l.split('\t')))}catch{}
+const by={},files=process.argv.slice(2);files.forEach((f,i)=>{for(const p of fs.readFileSync(f,'utf8').split(/\n(?=\s*\d+  )/)){const h=p.match(/^\s*\d+  (.+?) from (\+0x[0-9a-f]+)/),t=p.match(/\(([\d.]+) ms\)/);if(!h||!t)continue;const x=by[h[1]+' '+h[2]]??={t:Array(files.length).fill(0),n:0,p:new Set};x.t[i]+=+t[1];x.n++;for(const m of p.matchAll(/=([0-9a-f]{16})/g))x.p.add((cs[m[1]]||m[1]).replace(/_[0-9a-f]{8}_Wrapped$/,''))}});
+const o=Object.entries(by).map(([k,x])=>[x.t.slice().sort((a,b)=>a-b)[files.length>>1],Math.max(...x.t),k,x.n/files.length,[...x.p]]).sort((a,b)=>b[0]-a[0]);
+for(const x of o.slice(0,60))console.log(x[0].toFixed(3),'most',x[1].toFixed(2),x[2],'pieces',x[3].toFixed(1),x[4].slice(0,9).join(' '));

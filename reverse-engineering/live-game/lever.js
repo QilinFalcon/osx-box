@@ -1,0 +1,5 @@
+// Scales the draw distance reference and reports what the main view accepts, averaged over samples.
+const {read,readAll,write}=require('./probe.js');const wait=ms=>Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,ms);const pool=read(0x14712b5f0,8).readBigUInt64LE(),base=read(pool,8).readBigUInt64LE();const ref=read(0x147128834,4).readFloatLE();
+function sample(){const s=Array(10).fill(0);let c=0,k=0;for(let i=0;i<40;i++){const v=read(base,0xc40);c=v.readFloatLE(0xc2c);const n=[...Array(10)].map((_,b)=>v.readUInt32LE(0x294+b*0x30));if(n.some(x=>x)){k++;n.forEach((x,b)=>{if(x>s[b])s[b]=x})}wait(23)}return{scale:c.toPrecision(4),max:s.join(' '),total:s.reduce((a,b)=>a+b)}}
+console.log('ref',ref,'normal',sample());for(const f of [4,16,0.25]){const b=Buffer.alloc(4);b.writeFloatLE(ref*f);write(0x147128834,b);wait(1500);const now=read(0x147128834,4).readFloatLE();console.log('x'+f,'held',Math.abs(now/ref-f)<.01,sample());require('child_process').execSync('./shot lever'+f)}
+const b=Buffer.alloc(4);b.writeFloatLE(ref);write(0x147128834,b);wait(1500);console.log('restored',sample());

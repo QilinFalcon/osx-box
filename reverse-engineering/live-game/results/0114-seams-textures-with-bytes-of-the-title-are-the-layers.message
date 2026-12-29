@@ -1,0 +1,27 @@
+Seams: textures with bytes of the title's are the layer's, made by its own library (bridge entry 36 gone)
+
+Cut against the recorder with patch 0111 in it (bridge ABI 78; the head of caller-recorder
+read 1aa64d2 then). Needs the seams layer from the commit that carries this patch: streamed
+descriptions of six words, the layer's library entries 48 to 55, no StreamedTexturesOfTheHost.
+
+- The streamed textures of the layer are made by the layer's own native library: this
+  host's maker for them goes (the functions of seams_pass.rs for tiles, textures, views,
+  heaps, staging and the device's memory, the bridge's entry 36 with its struct and call).
+  The table keeps the place of 36 with the entry that does nothing, so no number behind it
+  moves and the ABI number stays; the bridge no longer compiles
+  metal4_streamed_textures.m and metal4_tile_heaps.m.
+- The services of the layer's deleted check go: keep_the_streamed_texture_of,
+  let_the_streamed_texture_go, frame_now, texture_there_is, levels_uploaded.
+- A read view of placed memory whose description says nothing of the GPU writes it gets
+  no texture of this host's (descriptor/host.rs, placed_texture): the layer's own heap of
+  views shows it, and what this host still draws itself reads a view over nothing. With
+  that this host's upload, untiling and page watching are no longer reached from a view
+  of placed memory. They still stand in the source (metal/texture.rs, mips.rs,
+  metal/mipcard.rs, winmac-formats/src/texture.rs): textures on resource objects that
+  copies fill pass through the same code.
+
+Checked: cargo check -p winmac for arm64ec against the layer's branch, no errors
+(warnings not compared with before). Not run: this host's own tests (those of placed read views expect a texture of
+this host's and go with it), the bridge's build, the game.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

@@ -1,0 +1,7 @@
+// listrules.js <filler fn>: every draw list the filler can append to (list n has its capacity at 0x20+0x30n of the view) and the if-tests around each append.
+const fs=require('fs');const f=process.argv[2];const L=fs.readFileSync(__dirname+'/pc/'+f+'.c','utf8').split('\n');const ind=l=>l.match(/^ */)[0].length;
+// join wrapped conditions
+const cond=i=>{let t=L[i].trim(),k=i;while((t.match(/\(/g)||[]).length>(t.match(/\)/g)||[]).length&&k<i+6)t+=' '+L[++k].trim();return t};
+const out={};L.forEach((l,i)=>{const m=l.match(/== \*\((\w+) \+ (0x[0-9a-f]+)\)\)$/);if(!m||!/if \(/.test(l))return;const o=parseInt(m[2],16);if(o<0x20||(o-0x20)%0x30)return;const n=(o-0x20)/0x30;if(n>40)return;let d=ind(l);const C=[];for(let k=i-1;k>0&&d>0;k--){const t=L[k].trim();if(!t)continue;const e=ind(L[k]);if(e<d&&!/^[{}]/.test(t)&&!/^label_/.test(t)){if(/^(if|else|while|switch|case|do)/.test(t)){if(/^else$/.test(t)){let q=k-1;while(q>0&&!(ind(L[q])===e&&/^(if|else if)/.test(L[q].trim())))q--;C.push('NOT '+cond(q))}else C.push(cond(k))}d=e}}
+ let lab='';for(let k=i-1;k>i-12&&k>0;k--){const t=L[k].trim();if(/^label_/.test(t)){lab=t;break}}(out[n]??=[]).push({line:i+1,lab,C:C.reverse().filter(c=>!/^while|^do|result != \&data_14940bff0|arg2 & r15\[2\]/.test(c))})});
+for(const n of Object.keys(out).map(Number).sort((a,b)=>a-b)){console.log('LIST '+n);for(const s of out[n])console.log('  line '+s.line+' '+s.lab+'\n     '+s.C.map(c=>c.slice(0,150)).join('\n     '))}

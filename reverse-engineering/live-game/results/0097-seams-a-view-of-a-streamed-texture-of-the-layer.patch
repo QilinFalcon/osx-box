@@ -1,0 +1,78 @@
+diff -ruN a97/apps/winmac/src/seams_pass_host.rs b97/apps/winmac/src/seams_pass_host.rs
+--- a97/apps/winmac/src/seams_pass_host.rs	2026-12-24 13:46:12
++++ b97/apps/winmac/src/seams_pass_host.rs	2026-12-24 13:46:12
+@@ -249,6 +249,11 @@
+         host::let_go_of_the_layers(texture.0);
+     }
+ 
++    fn view_from(&self, texture: TextureHandle, first_level: u32) -> Option<streamed::MadeView> {
++        let (handle, resource_id) = host::streamed_view_of_the_layer(texture.0, first_level)?;
++        Some(streamed::MadeView { handle: TextureHandle(handle), resource_id })
++    }
++
+     fn heap(&self, tile_count: u32) -> Option<streamed::HeapHandle> {
+         host::streamed_tile_heap(tile_count, STREAMED_PAGE_KIBIBYTE_COUNT).map(streamed::HeapHandle)
+     }
+diff -ruN a97/crates/winmac-gpu/src/metal/bridge.rs b97/crates/winmac-gpu/src/metal/bridge.rs
+--- a97/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 13:46:12
++++ b97/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 13:46:12
+@@ -21,7 +21,7 @@
+ 
+ /// The library's version of the entries, structs and stream commands;
+ /// raised with any change (tools/macos/metal-bridge.sh has the same).
+-pub(crate) const ABI: u64 = 69;
++pub(crate) const ABI: u64 = 70;
+ 
+ /// The library's entries, by their index in `__wine_unix_call_funcs`.
+ #[derive(Clone, Copy, Debug)]
+diff -ruN a97/crates/winmac-gpu/src/seams_pass.rs b97/crates/winmac-gpu/src/seams_pass.rs
+--- a97/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 13:46:12
++++ b97/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 13:46:12
+@@ -555,6 +555,14 @@
+     Some((answers[0], answers[1] as u32, tile_counts))
+ }
+ 
++/// A view of such a texture that shows the levels from `first_level` on: its handle, released as the
++/// texture's is, and the id an entry of a heap names it by (ABI 70).
++#[cfg(windows)]
++pub fn streamed_view_of_the_layer(texture: u64, first_level: u32) -> Option<(u64, u64)> {
++    let answers = crate::metal::made()?.seams_streamed_textures(4, [texture, u64::from(first_level), 0, 0, 0, 0, 0])?;
++    Some((answers[0], answers[1]))
++}
++
+ /// A heap of `tile_count` tiles for such textures.
+ #[cfg(windows)]
+ pub fn streamed_tile_heap(tile_count: u32, page_kibibyte_count: u32) -> Option<u64> {
+diff -ruN a97/tools/macos/metal-bridge.sh b97/tools/macos/metal-bridge.sh
+--- a97/tools/macos/metal-bridge.sh	2026-12-24 13:46:12
++++ b97/tools/macos/metal-bridge.sh	2026-12-24 13:46:12
+@@ -188,7 +188,7 @@
+ typedef uint64_t u64;
+ 
+ // Raised whenever an entry, an argument struct or a stream command changes.
+-#define ABI 69
++#define ABI 70
+ 
+ static id<MTLDevice> device;
+ static id<MTLCommandQueue> queue;
+@@ -9311,6 +9311,8 @@
+ // 3: one change of the pages of a texture, between two commits. words: texture, heap or 0, page KiB, the
+ //    address and the count of pairs of u32 (level, first tile), the address and the count of u32 levels that
+ //    lose their pages. answers: how many levels changed.
++// 4 (ABI 70): a view of a texture of call 1 from a level to its last. words: texture, first level. answers:
++//    handle (released by call 3 as the texture is), the id an entry of a heap names it by.
+ enum { SEAMS_STREAMED_MOST_LEVELS = 17 };
+ struct seams_streamed_textures_args { u64 what, words[7], ok, answers[2 + SEAMS_STREAMED_MOST_LEVELS]; };
+ #if WINMAC_SEAMS
+@@ -9342,6 +9344,11 @@
+             if (!heap) return 0;
+             make_resident(heap);
+             a->answers[0] = hand_out(heap);
++        } else if (a->what == 4) {
++            id<MTLTexture> view = seamsViewOfAStreamedTextureFrom(OBJ(w[0]), (uint32_t)w[1]);
++            if (!view) return 0;
++            a->answers[0] = hand_out(view);
++            a->answers[1] = view.gpuResourceID._impl;
+         } else if (a->what == 3 && mtl4_queue && w[4] <= SEAMS_STREAMED_MOST_LEVELS) {
+             id<MTLTexture> t = OBJ(w[0]);
+             SeamsStreamedTextureMadeAs made_as = seamsHowAStreamedTextureWasMade(device, t, (uint32_t)w[2]);

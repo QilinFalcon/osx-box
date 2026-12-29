@@ -1,0 +1,6 @@
+// Binary Ninja's local server. The token stays in its settings file and is never printed.
+const fs=require('fs'),os=require('os');const T=JSON.parse(fs.readFileSync(os.homedir()+'/Library/Application Support/Binary Ninja/settings.json','utf8'))['ui.mcp.token'];
+let sid,id=0;async function rpc(method,params,note){const h={'Content-Type':'application/json','Accept':'application/json, text/event-stream','Authorization':'Bearer '+T};if(sid)h['Mcp-Session-Id']=sid;
+const r=await fetch('http://127.0.0.1:24642/mcp',{method:'POST',headers:h,body:JSON.stringify({jsonrpc:'2.0',...(note?{}:{id:++id}),method,params}),signal:AbortSignal.timeout(60000)});sid=r.headers.get('mcp-session-id')||sid;const t=await r.text();if(note)return;try{return JSON.parse(t)}catch{const l=t.split('\n').find(x=>x.startsWith('data:'));return l?JSON.parse(l.slice(5)):{status:r.status}}}
+exports.init=async()=>{await rpc('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'local-client',version:'1.0'}});await rpc('notifications/initialized',{},true)};
+exports.call=async(n,a={})=>{const r=await rpc('tools/call',{name:n,arguments:a});if(!r.result)return r;return r.result.structuredContent??r.result.content?.map(c=>c.text).join('\n')};

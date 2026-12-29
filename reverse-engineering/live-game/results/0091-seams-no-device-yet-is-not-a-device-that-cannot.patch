@@ -1,0 +1,14 @@
+diff -ruN a91/apps/winmac/src/seams_pass_host.rs b91/apps/winmac/src/seams_pass_host.rs
+--- a91/apps/winmac/src/seams_pass_host.rs	2026-12-24 13:00:37
++++ b91/apps/winmac/src/seams_pass_host.rs	2026-12-24 13:00:37
+@@ -236,8 +236,8 @@
+ }
+ 
+ impl seams_metal4::streamed_textures_of_the_layer::StreamedTextureMaker for WinMac {
+-    fn tile_measures(&self) -> (bool, u64) {
+-        host::streamed_tile_measures(STREAMED_PAGE_KIBIBYTE_COUNT).unwrap_or((false, 0))
++    fn tile_measures(&self) -> Option<(bool, u64)> {
++        host::streamed_tile_measures(STREAMED_PAGE_KIBIBYTE_COUNT)
+     }
+ 
+     fn texture(&self, description: seams_metal4::streamed_texture::StreamedTextureDescription) -> Option<streamed::MadeTexture> {

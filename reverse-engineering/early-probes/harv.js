@@ -1,0 +1,3 @@
+const fs=require('fs');const c=new Map();const ok=/^(hp|fx|npc|mp|sp|lod|rpf|ptfx|vfx|sfx|gps|fov|aabb|rgb|xyz|dlc|ptr|cctv|hdr|dof)$/;
+for(const f of ['strings.txt','progs.txt','hs.txt','sysnames.tsv'])for(const l of fs.readFileSync(f,'latin1').split('\n')){if(l.length>300)continue;for(const m of l.match(/[A-Z]?[a-z]+|[A-Z]+(?![a-z])/g)||[]){const w=m.toLowerCase();if((w.length>1&&w.length<16&&/[aeiouy]/.test(w))||ok.test(w))c.set(w,(c.get(w)||0)+1)}}
+const e=[...c].sort((a,b)=>b[1]-a[1]);console.log(e.length,e.filter(x=>x[1]>2).length,e.filter(x=>x[1]>9).length);fs.writeFileSync('harv.txt',e.map(x=>x[0]+' '+x[1]).join('\n'));

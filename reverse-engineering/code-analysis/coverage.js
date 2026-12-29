@@ -1,0 +1,3 @@
+// coverage.js: for every function of layer/sga_abi.h, the sections of SGA-LAYER-SPEC.md that name its address. Few sections = badly described.
+const fs = require('fs'), h = fs.readFileSync('layer/sga_abi.h', 'utf8'), s = fs.readFileSync('SGA-LAYER-SPEC.md', 'utf8').split(/^## /m).slice(1).map(t => [t.split('.')[0], t.toLowerCase()]);
+for (const m of h.matchAll(/\{"([a-z_0-9]+)", 0x([0-9A-F]+), 0x/g)) { const a = "0x" + (0x140000000 + parseInt(m[2], 16)).toString(16), at = s.filter(x => x[1].includes(a)).map(x => x[0]); console.log(m[1].padEnd(30), a, at.length ? at.join(' ') : '---', fs.readdirSync('layer').some(f => f.endsWith('.rs') && !/standin|abi/.test(f) && fs.readFileSync('layer/' + f, 'utf8').toLowerCase().includes(m[1])) ? 'named in own code' : ''); }

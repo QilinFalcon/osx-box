@@ -1,0 +1,18 @@
+# Programs of the game that are translated with an option of their own.
+# <first digits of the BLAKE3 of the container> <option> [value]
+#   uav_size_level0        the size of a written texture is asked of its first level
+#   keeps_group_memory     the halves of a wave keep their order in the memory of a group
+#   frame_seconds_at <n>   the byte of its constants where the seconds of a frame stand
+#   min_gather_samples     the least of four texels is taken from a gather
+
+07f451a14b13fecb uav_size_level0
+03e3e26783a5799b keeps_group_memory
+fd8393c7f4e0e3da keeps_group_memory
+7168dd781ca7efb9 keeps_group_memory
+d2b169b82f67ec5b keeps_group_memory
+edb8e66237fc38e6 keeps_group_memory
+049459e0c78e0d50 keeps_group_memory
+11276d0c8bbe180a keeps_group_memory
+# the exposure
+00fae01469d3945d frame_seconds_at 932
+2dc60219 min_gather_samples

@@ -1,0 +1,126 @@
+diff -ruN a87/apps/winmac/src/run.rs b87/apps/winmac/src/run.rs
+--- a87/apps/winmac/src/run.rs	2026-12-24 12:51:26
++++ b87/apps/winmac/src/run.rs	2026-12-24 12:51:54
+@@ -220,6 +220,7 @@
+                 work_checks: Some(crate::seams_pass_host::WORK_CHECKS),
+                 target_texture_checks: Some(crate::seams_pass_host::TARGET_TEXTURE_CHECKS),
+                 resource_checks: Some(crate::seams_pass_host::RESOURCE_CHECKS),
++                streamed_textures: Some(&crate::seams_pass_host::PASS_HOST),
+             },
+             // The loader shows the system an empty import directory; the layer finds imports by name in the real one.
+             import_directory_of_the_game: (prepared.import_directory_rva != 0).then_some(prepared.import_directory_rva),
+diff -ruN a87/apps/winmac/src/seams_pass_host.rs b87/apps/winmac/src/seams_pass_host.rs
+--- a87/apps/winmac/src/seams_pass_host.rs	2026-12-24 12:51:26
++++ b87/apps/winmac/src/seams_pass_host.rs	2026-12-24 12:51:54
+@@ -272,6 +272,27 @@
+     }
+ }
+ 
++impl seams::live::host_checks::StreamedTexturesOfTheHost for WinMac {
++    fn keep(&self, texture: ObjectOfTheHost) -> Option<seams::live::host_checks::KeptOfTheHost> {
++        let kept = host::keep_the_streamed_texture_of(texture.0)?;
++        Some(seams::live::host_checks::KeptOfTheHost {
++            texture: TextureHandle(kept.texture),
++            pixel_format_metal_number: kept.pixel_format,
++            first_level: kept.first_level,
++            level_count: kept.level_count,
++            levels_uploaded: kept.levels_uploaded,
++        })
++    }
++
++    fn let_go(&self, texture: TextureHandle) {
++        host::let_the_streamed_texture_go(texture.0);
++    }
++
++    fn frame(&self) -> u64 {
++        host::frame_now()
++    }
++}
++
+ impl seams::pass::list_of_its_own_host::ListOfItsOwnHost for WinMac {
+     fn commit(&self, finished: &RecordedList) -> Option<seams::pass::list_of_its_own_host::CommitNumber> {
+         host::commit_a_list_of_its_own(finished.words(), finished.upload_bytes()).map(seams::pass::list_of_its_own_host::CommitNumber)
+diff -ruN a87/crates/winmac-gpu/src/metal/texture.rs b87/crates/winmac-gpu/src/metal/texture.rs
+--- a87/crates/winmac-gpu/src/metal/texture.rs	2026-12-24 12:51:26
++++ b87/crates/winmac-gpu/src/metal/texture.rs	2026-12-24 12:51:54
+@@ -1902,6 +1902,28 @@
+ }
+ 
+ /// The Metal texture for title texture `resource`, made on first use.
++/// The texture there is now for `resource`, for a check of the seams layer: looked up as [`texture`] keys it,
++/// and nothing made, resized or marked as used.
++pub(crate) fn texture_there_is(resource: This) -> Option<Arc<MetalTexture>> {
++    let (memory, desc) = crate::resource::texture_memory(resource)?;
++    let class = match pixel(&desc) {
++        f if format::compressed(f) => format::view_class(f),
++        _ => 0,
++    };
++    let key = (crate::resource::memory_key(memory as u64, &desc)?, class);
++    let shard = shard(memory as usize).0.read().unwrap_or_else(|e| e.into_inner());
++    shard.map.get(&key).cloned()
++}
++
++impl MetalTexture {
++    /// A bit for each level of the title's, of the first slice, that bytes were given to an upload for or that
++    /// was found all zeros (which a fresh texture holds).
++    pub(crate) fn levels_uploaded(&self) -> u32 {
++        let state = self.state.lock().unwrap_or_else(|e| e.into_inner());
++        (0..self.mips.min(32)).filter(|level| state.hashes.get(*level as usize).is_some_and(|hash| *hash != 0)).fold(0, |bits, level| bits | 1 << level)
++    }
++}
++
+ pub(crate) fn texture(resource: This) -> Option<Arc<MetalTexture>> {
+     let (memory, desc) = crate::resource::texture_memory(resource)?;
+     texture_of(memory as usize, &desc, None)
+diff -ruN a87/crates/winmac-gpu/src/seams_pass.rs b87/crates/winmac-gpu/src/seams_pass.rs
+--- a87/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 12:51:26
++++ b87/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 12:51:54
+@@ -558,6 +558,48 @@
+     crate::metal::memory::bury(handle);
+ }
+ 
++/// This host's own texture for a texture resource of a title, kept for a check of the seams layer that reads it
++/// back: its handle, Metal's pixel format, the level of the title's that is its level 0, the levels the title's
++/// texture has, and a bit for each level of the title's that has been given to an upload.
++#[derive(Clone, Copy, Debug)]
++pub struct StreamedTextureKept {
++    pub texture: u64,
++    pub pixel_format: u64,
++    pub first_level: u32,
++    pub level_count: u32,
++    pub levels_uploaded: u32,
++}
++
++static STREAMED_TEXTURES_KEPT: Mutex<Vec<std::sync::Arc<crate::metal::texture::MetalTexture>>> = Mutex::new(Vec::new());
++
++/// The texture there is now for `resource`, kept alive until [`let_the_streamed_texture_go`] is called for it.
++/// Makes nothing and changes nothing of the texture. Goes with the layer's check.
++pub fn keep_the_streamed_texture_of(resource: usize) -> Option<StreamedTextureKept> {
++    let texture = crate::metal::texture::texture_there_is(resource as crate::object::This)?;
++    let kept = StreamedTextureKept {
++        texture: texture.handle,
++        pixel_format: texture.format,
++        first_level: texture.drop,
++        level_count: texture.mips,
++        levels_uploaded: texture.levels_uploaded(),
++    };
++    STREAMED_TEXTURES_KEPT.lock().unwrap_or_else(|e| e.into_inner()).push(texture);
++    Some(kept)
++}
++
++/// Ends one keeping of [`keep_the_streamed_texture_of`].
++pub fn let_the_streamed_texture_go(texture: u64) {
++    let mut kept = STREAMED_TEXTURES_KEPT.lock().unwrap_or_else(|e| e.into_inner());
++    if let Some(place) = kept.iter().position(|one| one.handle == texture) {
++        kept.swap_remove(place);
++    }
++}
++
++/// The number of the frame this host is in.
++pub fn frame_now() -> u64 {
++    crate::frame::current()
++}
++
+ /// A Metal texture the GPU writes, as this host is about to ask the library for it: Metal's numbers, and the
+ /// title memory this host knows the texture by. For a check of the layer, which describes such textures itself.
+ #[derive(Clone, Copy, Debug, PartialEq, Eq)]

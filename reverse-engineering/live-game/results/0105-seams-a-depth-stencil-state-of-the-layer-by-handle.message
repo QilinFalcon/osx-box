@@ -1,0 +1,12 @@
+seams: a depth-stencil state of the layer, made once and named by a handle
+
+Bridge entry 39 (ABI 74) makes a depth-stencil state from the sga layer's
+words with that layer's own native code (metal4_depth_stencil.m) and hands out
+its handle; the state stands for the life of the process. The pass host of the
+bridge gives the layer's encoder the state for a handle, as it gives a
+pipeline. WinMac's adapter of the layer's host passes the making through.
+
+A fixed state of a pass list now carries the handle where it carried the whole
+description, so the encoder no longer looks the state up by key and lock for
+every fixed state at check and at encode. Needs the seams commit that changes
+the list; neither side works with the other's older form.

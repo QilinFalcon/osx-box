@@ -1,0 +1,2 @@
+// node names_of_programs.js <cache folder of the host> > names.tsv: hash and the engine's own name of each program the game handed over (the name stands in the console's container)
+const fs=require('fs'),D=process.argv[2]+'/shader-containers';let n=0;for(const d of fs.readdirSync(D)){const p=D+'/'+d;if(!fs.statSync(p).isDirectory())continue;for(const f of fs.readdirSync(p)){const m=fs.readFileSync(p+'/'+f).toString('latin1').match(/\b(?:CS|PS|VS|MS|AS|GS|HS|DS)_[A-Za-z0-9_]{3,}/);if(m){console.log(f.slice(0,16)+'\t'+m[0]);n++}}}console.error(n,'names');

@@ -1,0 +1,381 @@
+WinMac side of "records of counts kept and bounded for the lists of the sga layer"
+(seams branch seams-mesh-records). Against winmac-recorder 45cbbaa. A unified diff (apply
+with `git apply -p1` or `patch -p1` in the repository; the header lines above the first
+`diff` are ignored). NEVER COMPILED: made by editing copies of the four files, no build.
+
+What it does
+  - Stream::seams_record + Kind::SeamsRecord = 49: the command the bridge encodes already
+    (K_SEAMS_RECORD, patches 0007/0008). Operands: kind (0 draw, 1 indexed draw, 2 dispatch,
+    3 mesh), buffer handle, offset, widest, index of the word of the NEXT seams list.
+  - Fix::SeamsRecord: the record's buffer and offset are resolved again at every submission,
+    as Resolving::WrapOrNothing (no scratch in place of memory that is gone: handle 0, the
+    bridge makes no copy, the word stays empty, the layer's encoder leaves the draw out).
+  - seams_pass::{RecordHolds, RecordWord, keep_record_for_a_list}; insert and insert_pass
+    take `records: &[RecordWord]` and record one K_SEAMS_RECORD for each directly in front of
+    the list (after everything else they record, so nothing stands between).
+  - apps/winmac PassHost: keep_for_a_list keeps a record (no more NotOfferedYet) when the
+    bridge says it encodes command 49 and the record lies inside a buffer that is mapped;
+    insert/insert_pass split the open addresses into buffers and records.
+  - The check of a pass (compare_pass) is NOT changed: `late_for_the_host` still leaves a
+    record out and counts it. A pass that reads a record is not compared today
+    (NotComparable::ReadsARecord), and the bridge takes K_SEAMS_RECORD only in front of
+    K_SEAMS_LIST and K_SEAMS_PASS_LIST, not in front of the compare command.
+
+What to look at when applying
+  - `crate::resource::buffer_bytes(buffer_object as This)` is called with the object the
+    layer read in the game (the one the game hands ExecuteIndirect). Recording::indirect
+    does the same with its `records` argument.
+  - The bound is the clamp kernel's: draws 2^24 vertices and 2^26 vertex instances;
+    dispatches 65,535 a dimension (x up to `widest`), 2^20 groups; mesh x <= 65,535 and
+    y, z <= 1; and the budget word of the command buffer. A mesh record with y or z above 1
+    is cut to one row, as for the host's own mesh draws from records.
+  - rustfmt: the `use` line of seams_pass_host.rs may need wrapping.
+
+diff -ruN a/apps/winmac/src/seams_pass_host.rs b/apps/winmac/src/seams_pass_host.rs
+--- a/apps/winmac/src/seams_pass_host.rs	2026-12-24 04:40:43
++++ b/apps/winmac/src/seams_pass_host.rs	2026-12-24 04:41:48
+@@ -6,7 +6,7 @@
+ use seams::live::host::{DispatchOfTheHost, During, LateFill, PassChecks, PassCountsOfTheHost};
+ use seams::pass::bound::{BoundArgument, BoundArguments, BoundTarget, CountsRecord, DispatchCounts, PipelineObject};
+ use seams::pass::host::{
+-    CompletesRectangles, ComputePipeline, Heaps, LateAddress, ListObject, MemoryOfTheGame, NotSupplied, OfTheHost, PassHost, RenderPipeline, Staged, StagedBytes,
++    CompletesRectangles, ComputePipeline, CountsInARecord, Heaps, LateAddress, ListObject, MemoryOfTheGame, NotSupplied, OfTheHost, PassHost, RenderPipeline, Staged, StagedBytes,
+     TargetKept, TargetTexture,
+ };
+ use seams_metal4::GpuAddress;
+@@ -153,8 +153,42 @@
+     placed.into_iter().filter_map(|(bytes, at)| Some((made_here(bytes.0)?, at.0 as usize))).collect()
+ }
+ 
+-/// The open addresses of a list for this host. One of a record is left out and counted: this host keeps no
+-/// record for a list yet (`keep_for_a_list`), so the layer records none.
++fn record_holds(holds: CountsInARecord) -> host::RecordHolds {
++    match holds {
++        CountsInARecord::Draw => host::RecordHolds::Draw,
++        CountsInARecord::IndexedDraw => host::RecordHolds::IndexedDraw,
++        CountsInARecord::Dispatch => host::RecordHolds::Dispatch,
++        CountsInARecord::MeshThreadgroups => host::RecordHolds::MeshThreadgroups,
++    }
++}
++
++/// The open addresses of a list that wait for a bounded copy of a record, for this host.
++fn records_for_the_host(late: &[LateAddress]) -> Vec<host::RecordWord> {
++    late.iter()
++        .filter_map(|open| match open.memory {
++            MemoryOfTheGame::Record { record, holds } => Some(host::RecordWord {
++                word: open.word.index_in_words(),
++                buffer_object: record.buffer_object,
++                byte_offset: record.byte_offset,
++                holds: record_holds(holds),
++            }),
++            MemoryOfTheGame::Buffer { .. } => None,
++        })
++        .collect()
++}
++
++/// The open addresses of a list that are of buffers, for this host.
++fn buffers_for_the_host(late: &[LateAddress]) -> Vec<host::LateWord> {
++    late.iter()
++        .filter_map(|open| {
++            let bytes = open.memory.bytes_of_a_buffer()?;
++            Some(host::LateWord { word: open.word.index_in_words(), address: bytes.address, byte_count: bytes.byte_count })
++        })
++        .collect()
++}
++
++/// The open addresses of a list for the check of a pass. One of a record is left out and counted: the check
++/// has no bounded copies, and a pass that reads a record is not compared.
+ fn late_for_the_host(late: &[LateAddress]) -> Vec<host::LateWord> {
+     late.iter()
+         .filter_map(|open| {
+@@ -346,12 +380,14 @@
+     }
+ 
+     fn keep_for_a_list(&self, list: ListObject, memory: &MemoryOfTheGame) -> Result<(), NotSupplied> {
+-        // A record needs a copy with bounded counts in front of the list, which this host does not make yet.
+-        let MemoryOfTheGame::Buffer { .. } = memory else {
+-            return Err(NotSupplied::NotOfferedYet);
++        let kept = match *memory {
++            MemoryOfTheGame::Record { record, holds } => host::keep_record_for_a_list(list.0, record.buffer_object, record.byte_offset, record_holds(holds)),
++            MemoryOfTheGame::Buffer { .. } => {
++                let bytes = memory.bytes_of_a_buffer().ok_or(NotSupplied::MemoryNotVisibleToTheGpu)?;
++                host::keep_for_a_list(list.0, bytes.address, bytes.byte_count)
++            }
+         };
+-        let bytes = memory.bytes_of_a_buffer().ok_or(NotSupplied::MemoryNotVisibleToTheGpu)?;
+-        match host::keep_for_a_list(list.0, bytes.address, bytes.byte_count) {
++        match kept {
+             true => Ok(()),
+             false => Err(NotSupplied::MemoryNotVisibleToTheGpu),
+         }
+@@ -362,7 +398,7 @@
+     }
+ 
+     fn insert(&self, list: ListObject, finished: &RecordedList, placed: Vec<(StagedBytes, UploadOffset)>, late: &[LateAddress]) {
+-        host::insert(list.0, finished.words(), finished.upload_bytes(), placed_for_the_host(placed), &late_for_the_host(late));
++        host::insert(list.0, finished.words(), finished.upload_bytes(), placed_for_the_host(placed), &buffers_for_the_host(late), &records_for_the_host(late));
+     }
+ 
+     fn insert_pass(
+@@ -375,7 +411,16 @@
+         draw_count: u32,
+     ) {
+         let targets = targets.into_iter().filter_map(|kept| made_here(kept.0)).collect();
+-        host::insert_pass(list.0, finished.words(), finished.upload_bytes(), placed_for_the_host(placed), targets, &late_for_the_host(late), draw_count);
++        host::insert_pass(
++            list.0,
++            finished.words(),
++            finished.upload_bytes(),
++            placed_for_the_host(placed),
++            targets,
++            &buffers_for_the_host(late),
++            &records_for_the_host(late),
++            draw_count,
++        );
+     }
+ 
+     fn tell_before_it_records(&self, notice_of_the_layer: fn(ListObject)) {
+diff -ruN a/crates/winmac-gpu/src/list/metal/seams_pass.rs b/crates/winmac-gpu/src/list/metal/seams_pass.rs
+--- a/crates/winmac-gpu/src/list/metal/seams_pass.rs	2026-12-24 04:40:43
++++ b/crates/winmac-gpu/src/list/metal/seams_pass.rs	2026-12-24 04:41:32
+@@ -13,8 +13,8 @@
+ use winmac_shader::emit::root::Visibility;
+ use crate::pipeline::metal::MetalPipeline;
+ use crate::seams_pass::{
+-    Argument, CompletesRectangles, ComputePipeline, LateFill, LateWord, NoRenderPipeline, NotStaged, RenderPipeline, RenderStage, Staged, TargetFacts,
+-    TargetTexture,
++    Argument, CompletesRectangles, ComputePipeline, LateFill, LateWord, NoRenderPipeline, NotStaged, RecordHolds, RecordWord, RenderPipeline,
++    RenderStage, Staged, TargetFacts, TargetTexture,
+ };
+ 
+ /// The roots of the title's two signatures in `Bindings::roots`.
+@@ -367,6 +367,47 @@
+     kept
+ }
+ 
++/// The library's number for what a record holds (`K_SEAMS_RECORD`) and how many bytes of the title's the
++/// record is: D3D12's draw, indexed draw, dispatch and mesh dispatch arguments.
++fn kind_and_byte_count(holds: RecordHolds) -> (u64, u64) {
++    match holds {
++        RecordHolds::Draw => (0, 16),
++        RecordHolds::IndexedDraw => (1, 20),
++        RecordHolds::Dispatch => (2, 12),
++        RecordHolds::MeshThreadgroups => (3, 12),
++    }
++}
++
++/// Where a record of the title's is in its memory and how long it is; nothing when the object is no buffer
++/// or the record does not lie inside it.
++fn span_of_record(buffer_object: usize, byte_offset: u64, holds: RecordHolds) -> Option<(u64, u64)> {
++    let (_, byte_count) = kind_and_byte_count(holds);
++    let (base, buffer_byte_count) = crate::resource::buffer_bytes(buffer_object as This)?;
++    let end = byte_offset.checked_add(byte_count)?;
++    (end <= buffer_byte_count).then(|| (base as u64 + byte_offset, byte_count))
++}
++
++pub(crate) fn keep_record_for_a_list(list: usize, buffer_object: usize, byte_offset: u64, holds: RecordHolds) -> bool {
++    span_of_record(buffer_object, byte_offset, holds).is_some_and(|(address, byte_count)| keep_for_a_list(list, address, byte_count))
++}
++
++/// Records, directly in front of the list of the sga layer that is recorded next, the records of counts that
++/// list reads: the library bounds a copy of each there, with the clamp of this host's own indirect commands,
++/// and gives the list's word the copy's address. A record that is not mapped now is recorded all the same
++/// (it is resolved again at submission); one whose word is outside the list or that is no record of a buffer
++/// is left out and counted, and its word stays empty for good.
++fn bounded_copies_for_the_next_list(r: &mut super::Recording, word_count: usize, records: &[RecordWord]) {
++    let widest = crate::indirect::widest();
++    for &RecordWord { word, buffer_object, byte_offset, holds } in records {
++        let Some((va, len)) = span_of_record(buffer_object, byte_offset, holds).filter(|_| word < word_count) else {
++            crate::seams_pass::note_a_late_word_not_taken();
++            continue;
++        };
++        let at = r.bindings.translate_cached(va, len).filter(|place| place.left as u64 >= len).map_or((0, 0), |place| (place.handle, place.offset));
++        r.current.stream.seams_record(kind_and_byte_count(holds).0, at, widest, word, va, len);
++    }
++}
++
+ /// The late fills of the staged bytes a list uses, moved to where the list put the bytes.
+ fn late_fills_placed(placed: Vec<(StagedBytes, usize)>) -> ArgFixes {
+     placed.iter().flat_map(|(bytes, at)| bytes.late_fills.iter().map(move |fill| fill.moved_by(*at))).collect()
+@@ -387,13 +428,14 @@
+         .collect()
+ }
+ 
+-pub(crate) fn insert(list: usize, words: &[u64], upload_bytes: &[u8], placed: Vec<(StagedBytes, usize)>, late: &[LateWord]) {
++pub(crate) fn insert(list: usize, words: &[u64], upload_bytes: &[u8], placed: Vec<(StagedBytes, usize)>, late: &[LateWord], records: &[RecordWord]) {
+     let late_fills = late_fills_placed(placed);
+     with_for_a_pass_of_the_sga_layer(list as This, |r| {
+         r.flush_clears_before_dispatch("a pass of the sga layer");
+         r.end_pass();
+         r.current.stream.barrier();
+         let late_words = late_words_now(r, words.len(), late);
++        bounded_copies_for_the_next_list(r, words.len(), records);
+         let words_unit = r.current.stream.seams_list(words, upload_bytes);
+         r.current.stream.fix_bytes(&late_fills);
+         r.current.stream.fix_seams_words(words_unit, &late_words);
+@@ -410,6 +452,7 @@
+     placed: Vec<(StagedBytes, usize)>,
+     targets: Vec<TargetOfAPass>,
+     late: &[LateWord],
++    records: &[RecordWord],
+     draw_count: u32,
+ ) {
+     let late_fills = late_fills_placed(placed);
+@@ -426,6 +469,7 @@
+             r.current.keep.push(texture);
+         }
+         let late_words = late_words_now(r, words.len(), late);
++        bounded_copies_for_the_next_list(r, words.len(), records);
+         let words_unit = r.current.stream.seams_pass_list(words, upload_bytes, u64::from(draw_count));
+         r.current.stream.fix_bytes(&late_fills);
+         r.current.stream.fix_seams_words(words_unit, &late_words);
+diff -ruN a/crates/winmac-gpu/src/metal/stream.rs b/crates/winmac-gpu/src/metal/stream.rs
+--- a/crates/winmac-gpu/src/metal/stream.rs	2026-12-24 04:40:43
++++ b/crates/winmac-gpu/src/metal/stream.rs	2026-12-24 04:41:32
+@@ -118,7 +118,10 @@
+     /// A whole render pass of the sga layer: that layer's encoder opens the pass on the list's targets, encodes
+     /// the list and ends the pass ([`Stream::seams_pass_list`]). Only the Metal 4 command path takes it.
+     SeamsPassList = 48,
+-    // 49 is the bridge's entry for a record of the sga layer; nothing here records it yet.
++    /// A record of counts that the next list of the sga layer reads ([`Stream::seams_record`]). The library
++    /// bounds a copy of it in front of that list and gives the list the copy's address. Only the Metal 4
++    /// command path takes it.
++    SeamsRecord = 49,
+     // 50 was the first step of the sga layer's check of a pass with the texture named; 52 took its place.
+     /// The sga layer's check of a pass against a pass of this stream, second step, after that pass: the
+     /// layer's list of the same pass is run onto the kept contents and the two are compared
+@@ -261,6 +264,9 @@
+     /// title memory, or 0 while nothing is mapped there (the layer's encoder leaves out the command that
+     /// would read it).
+     SeamsWord { unit: usize, byte: usize },
++    /// As `Place`, for the record of a [`Kind::SeamsRecord`]: both words are 0 while no wrap holds the whole
++    /// record, never the scratch buffer (the library then makes no copy and the list's word stays empty).
++    SeamsRecord { handle: usize, offset: usize },
+ }
+ 
+ /// How a title address is resolved again when a stream is submitted.
+@@ -571,6 +577,17 @@
+         }
+     }
+ 
++    /// A record of counts the list of the sga layer recorded NEXT reads, by a word of that list: `kind` is the
++    /// library's number for what the record holds (0 draw, 1 indexed draw, 2 dispatch, 3 mesh threadgroups),
++    /// `at` the record's buffer and offset now ((0, 0): not mapped), `widest` as for [`Stream::indirect`],
++    /// `word` the index of the list's word that takes the address of the bounded copy. `va` and `len` are
++    /// the record in title memory, resolved again at every submission. Nothing but more records may be
++    /// recorded between this and the list.
++    pub(crate) fn seams_record(&mut self, kind: u64, at: (Handle, u64), widest: u32, word: usize, va: u64, len: u64) {
++        self.push(Kind::SeamsRecord, &[kind, at.0, at.1, u64::from(widest), word as u64]);
++        self.fixups.push(Fixup { va, len, fix: Fix::SeamsRecord { handle: self.last_op + 1, offset: self.last_op + 2 } });
++    }
++
+     /// A whole render pass of the sga layer, with the operands of [`Stream::seams_list`] and how many draws it
+     /// holds. No pass of this
+     /// stream is open when it is recorded. The upload bytes are kept last, so [`Stream::fix_bytes`] after this
+@@ -975,6 +992,7 @@
+                 Fix::PairIndex { unit, byte, first, uav } => Fix::PairIndex { unit: unit + u, byte, first, uav },
+                 Fix::WrapOffset { unit, byte } => Fix::WrapOffset { unit: unit + u, byte },
+                 Fix::SeamsWord { unit, byte } => Fix::SeamsWord { unit: unit + u, byte },
++                Fix::SeamsRecord { handle, offset } => Fix::SeamsRecord { handle: handle + w, offset: offset + w },
+             },
+             ..*f
+         }));
+@@ -1272,7 +1290,7 @@
+                     let res = resolve(f.va, f.len, Resolving::RootView);
+                     last_root = Some((f.va, res));
+                     res
+-                } else if matches!(f.fix, Fix::SeamsWord { .. }) {
++                } else if matches!(f.fix, Fix::SeamsWord { .. } | Fix::SeamsRecord { .. }) {
+                     resolve(f.va, f.len, Resolving::WrapOrNothing)
+                 } else {
+                     resolve(f.va, f.len, Resolving::Wrap)
+@@ -1280,7 +1298,7 @@
+             })
+             .collect();
+         let moved = self.fixups.iter().zip(&now).any(|(f, &(handle, offset, wrap_offset, gpu, id))| match f.fix {
+-            Fix::Place { handle: h, offset: o } => self.words[h] != handle || self.words[o] != offset,
++            Fix::Place { handle: h, offset: o } | Fix::SeamsRecord { handle: h, offset: o } => self.words[h] != handle || self.words[o] != offset,
+             Fix::Gpu { word } => self.words[word] != gpu,
+             Fix::Bytes { unit, byte } | Fix::SeamsWord { unit, byte } => read_u64(&self.bytes, unit, byte) != gpu,
+             Fix::PairIndex { unit, byte, first, uav } => {
+@@ -1294,7 +1312,7 @@
+         let (mut words, mut bytes) = (self.words.clone(), self.bytes.clone());
+         for (f, &(handle, offset, wrap_offset, gpu, id)) in self.fixups.iter().zip(&now) {
+             match f.fix {
+-                Fix::Place { handle: h, offset: o } => (words[h], words[o]) = (handle, offset),
++                Fix::Place { handle: h, offset: o } | Fix::SeamsRecord { handle: h, offset: o } => (words[h], words[o]) = (handle, offset),
+                 Fix::Gpu { word } => words[word] = gpu,
+                 // SAFETY: as in `read_u64`.
+                 Fix::Bytes { unit, byte } | Fix::SeamsWord { unit, byte } => unsafe {
+diff -ruN a/crates/winmac-gpu/src/seams_pass.rs b/crates/winmac-gpu/src/seams_pass.rs
+--- a/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 04:40:43
++++ b/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 04:41:48
+@@ -52,6 +52,28 @@
+     pub byte_count: u64,
+ }
+ 
++/// What the GPU reads from a record of counts of the title's, which says how long the record is and how its
++/// counts are bounded.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum RecordHolds {
++    Draw,
++    IndexedDraw,
++    Dispatch,
++    MeshThreadgroups,
++}
++
++/// A word of a list that takes, each time the list is submitted, the address of a copy of a record of the
++/// title's that is made on the GPU in front of the list, with its counts bounded as this host bounds the
++/// records of its own indirect commands. The record is named as the title names it to its list: the buffer's
++/// object and a byte offset. While no wrap holds the whole record no copy is made and the word is 0.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct RecordWord {
++    pub word: usize,
++    pub buffer_object: usize,
++    pub byte_offset: u64,
++    pub holds: RecordHolds,
++}
++
+ /// What came of staging: the bytes are the caller's `into`; [`StagedBytes`] is what this host still does with
+ /// them (it fills addresses into them when the list is submitted), owned by the caller and given back with
+ /// the place the bytes went to ([`insert`]), or dropped.
+@@ -202,10 +224,11 @@
+     placed: Vec<(StagedBytes, usize)>,
+     targets: Vec<TargetOfAPass>,
+     late: &[LateWord],
++    records: &[RecordWord],
+     draw_count: u32,
+ ) {
+     COUNTS.passes_inserted.fetch_add(1, Ordering::Relaxed);
+-    crate::list::metal::seams_pass::insert_pass(list, words, upload_bytes, placed, targets, late, draw_count);
++    crate::list::metal::seams_pass::insert_pass(list, words, upload_bytes, placed, targets, late, records, draw_count);
+ }
+ 
+ pub fn compute_pipeline(pipeline_object: usize) -> Option<ComputePipeline> {
+@@ -238,6 +261,14 @@
+     crate::list::metal::seams_pass::keep_for_a_list(list, address, byte_count)
+ }
+ 
++/// As [`keep_for_a_list`], for a record of counts named by its buffer's object and a byte offset. False as
++/// well when the object is no buffer, when the record does not lie inside it, and while the Metal library
++/// does not bound records for the layer's lists: the title's record itself is never given to a list.
++pub fn keep_record_for_a_list(list: usize, buffer_object: usize, byte_offset: u64, holds: RecordHolds) -> bool {
++    let bounded = crate::metal::Metal::encodes_seams_command(crate::metal::stream::Kind::SeamsRecord) == Some(true);
++    bounded && crate::list::metal::seams_pass::keep_record_for_a_list(list, buffer_object, byte_offset, holds)
++}
++
+ /// Whether the Metal library encodes the lists the layer hands in ([`insert`], [`insert_pass`]). While it does
+ /// not, nothing may be recorded for a list: the library would refuse the whole stream the list stands in. False
+ /// too before the device is up. Each "no" with the device up is counted, and said once in the log.
+@@ -280,9 +311,9 @@
+ /// a segment is kept until the GPU has finished it. A pipeline and a heap live as long as the title's objects,
+ /// which the title does not free before the GPU has finished the frame; this host's own dispatches rely on the
+ /// same. So the layer must insert before the segment ends: [`notify_before_the_host_records`].
+-pub fn insert(list: usize, words: &[u64], upload_bytes: &[u8], placed: Vec<(StagedBytes, usize)>, late: &[LateWord]) {
++pub fn insert(list: usize, words: &[u64], upload_bytes: &[u8], placed: Vec<(StagedBytes, usize)>, late: &[LateWord], records: &[RecordWord]) {
+     COUNTS.lists_inserted.fetch_add(1, Ordering::Relaxed);
+-    crate::list::metal::seams_pass::insert(list, words, upload_bytes, placed, late);
++    crate::list::metal::seams_pass::insert(list, words, upload_bytes, placed, late, records);
+ }
+ 
+ /// The layer's function that inserts the list it has open for a list object, if it has one.

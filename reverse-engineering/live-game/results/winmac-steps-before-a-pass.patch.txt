@@ -1,0 +1,95 @@
+WinMac side of "a step of the layer before a pass" (seams branch seams-rectangle-records).
+Written against winmac-recorder as read at its head on 24 Dec (after the records patch).
+NOT a diff: the bridge file is being changed by A at the same time, so this names each place
+and gives the lines. NEVER COMPILED. No new stream command.
+
+What the layer needs of the host, all of it:
+  a. the native file seams/metal4/native/metal4_pass_steps.m compiled into the bridge;
+  b. one object `SeamsPassSteps`, made once with the device;
+  c. that object in the new last member `steps` of every SeamsPassHost the bridge builds
+     (K_SEAMS_PASS_LIST and the compare path);
+  d. one bit that tells the Windows side the bridge does (c), so that the layer records no
+     step for a bridge that would refuse the list (SEAMS_LIST_NO_STEPS = 20);
+  e. the count of cut draws said somewhere, beside the count of what was left out.
+The step's compute pass, its barriers, its argument table, its residency set
+(useResidencySet on the command buffer) and its kernels are all in seams/metal4.
+
+What the layer relies on in the bridge (read, not changed):
+  - M4_TLAB (mtl4_tlab_push, mtl4-cmd-state.h) copies a list's upload bytes afresh at every
+    encoding, to a new place of the command buffer's own buffer (bump of tlab_used, or a
+    buffer of its own when that is full); also in the compare path
+    (seams_metal4_encode_pass_list_onto_kept) and when the title submits a list again,
+    since the copy is made in the encoding, from the stream's kept bytes, which the GPU
+    never writes. So a step's results are zeros at every encoding.
+  - That memory is MTLResourceStorageModeShared | HazardTrackingModeUntracked: the GPU may
+    write it. If it is ever made read-only for the GPU, the results need a buffer of ours.
+  - mtl4_tlab_push aligns a piece to 16 bytes. The results of a step are apart from every
+    other piece of the list's upload by 64 bytes WITHIN the upload; for them to lie on
+    64-byte lines of the buffer the upload of a seams list would have to be pushed at a
+    multiple of 64 (not asked for here: nothing reads the neighbouring bytes on the CPU
+    after the copy).
+  - One list at a time is encoded with the object (as with SeamsPassComparison).
+
+--- tools/macos/metal-bridge.sh, the line that builds `seams_flags` (line 94): add the file
++ $seams_native/metal4_pass_steps.m
+  after `$seams_native/metal4_pass_encoder.m`.
+
+--- tools/macos/metal-bridge.sh, beside seams_commands_encoded():
++#if WINMAC_SEAMS
++// The steps a pass list of the seams layer may ask for before its pass; nil if the device
++// gives a kernel not. Made at the first asking, after the device is up.
++static SeamsPassSteps *seams_pass_steps(void)
++{
++    static SeamsPassSteps *steps;
++    static dispatch_once_t once;
++    dispatch_once(&once, ^{ steps = [[SeamsPassSteps alloc] initWithDevice:device]; });
++    return steps;
++}
++#endif
++// Bit of `seams_commands` that is no stream command: pass lists may hold steps.
++#define SEAMS_PASS_LISTS_RUN_STEPS (1ull << 63)
+  and in seams_commands_encoded(), inside `if (mtl4_cmd_active())`, OR into the result:
++            | (seams_pass_steps() ? SEAMS_PASS_LISTS_RUN_STEPS : 0)
+
+--- tools/metal/bridge/mtl4-cmd-submit.h, case K_SEAMS_PASS_LIST, the initializer of
+    `seams_host`: one more member after `[device supportsFamily:MTLGPUFamilyApple10],`
++                    seams_pass_steps(),
+--- the same file, the compare path (the second `const SeamsPassHost seams_host = {`, before
+    seams_metal4_encode_pass_list_onto_kept): THE ONE LINE A's PLACE NEEDS, the same member:
++                    seams_pass_steps(),
+    Without it a pass with a step is refused in the compare path (status 20) and cannot be
+    proved.
+--- the same file, after `seams_note_left_out("pass list", seams_left_out_here);` (optional,
+    for the log; the count is of everything the GPU has run so far, read from shared memory):
++                seams_note_cut_draws(seams_pass_steps().cutDrawCount);
+    with, beside seams_note_left_out:
++// Says when the kernels of the seams layer's steps have cut more draws than last said: a
++// draw of rectangles that asked for more threadgroups than a mesh draw may have draws nothing.
++static void seams_note_cut_draws(uint32_t count)
++{
++    static _Atomic uint32_t said;
++    uint32_t before = atomic_exchange(&said, count);
++    if (count != before)
++        fprintf(stderr, "winmac_metal: steps of the seams layer have cut %u draws to nothing (more threadgroups than a mesh draw may have)\n", count);
++}
+
+--- crates/winmac-gpu/src/metal/mod.rs, beside encodes_seams_command:
++    /// Whether the library gives its encoder of pass lists the steps of the sga layer (bit 63 of
++    /// `InitArgs::seams_commands`, which is no stream command). False before the device is up.
++    pub(crate) fn seams_pass_lists_run_steps() -> bool {
++        SEAMS_COMMANDS.get().is_some_and(|commands| commands >> 63 & 1 != 0)
++    }
+--- crates/winmac-gpu/src/seams_pass.rs, beside lists_can_be_encoded:
++/// Whether a pass list may hold a step of the layer before its pass ([`insert_pass`]).
++pub fn runs_steps_before_a_pass() -> bool {
++    crate::metal::Metal::seams_pass_lists_run_steps()
++}
+--- apps/winmac/src/seams_pass_host.rs, in `impl PassHost for WinMac`:
++    fn runs_steps_before_a_pass(&self) -> bool {
++        host::runs_steps_before_a_pass()
++    }
+    (the trait gives `false` by default, so WinMac builds without this and records no step.)
+
+The record a step reads is an ordinary `MemoryOfTheGame::Record { holds: CountsInARecord::Draw }`
+open word: K_SEAMS_RECORD kind 0 fills it, with the host's bound of a draw (2^24 vertices,
+2^26 vertex instances). Nothing new there.

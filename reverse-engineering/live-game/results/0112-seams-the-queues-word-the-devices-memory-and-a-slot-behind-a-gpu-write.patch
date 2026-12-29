@@ -1,0 +1,108 @@
+diff -ruN a112/apps/winmac/src/seams_pass_host.rs b112/apps/winmac/src/seams_pass_host.rs
+--- a112/apps/winmac/src/seams_pass_host.rs	2026-12-24 15:21:25
++++ b112/apps/winmac/src/seams_pass_host.rs	2026-12-24 15:27:20
+@@ -244,6 +244,11 @@
+         host::streamed_tile_measures(STREAMED_PAGE_KIBIBYTE_COUNT)
+     }
+ 
++    fn memory_of_the_device(&self) -> Option<streamed::DeviceMemory> {
++        let (allocated, recommended_working_set) = host::memory_of_the_device()?;
++        Some(streamed::DeviceMemory { allocated, recommended_working_set })
++    }
++
+     fn texture(&self, description: seams_metal4::streamed_texture::StreamedTextureDescription) -> Option<streamed::MadeTexture> {
+         let (handle, first_level_in_the_tail, tile_counts) = host::streamed_texture_of_the_layer(description.words(), STREAMED_PAGE_KIBIBYTE_COUNT)?;
+         Some(streamed::MadeTexture { handle: TextureHandle(handle), first_level_in_the_tail, tile_counts })
+@@ -438,6 +443,10 @@
+ 
+     fn finished_up_to(&self) -> seams::pass::list_of_its_own_host::CommitNumber {
+         seams::pass::list_of_its_own_host::CommitNumber(host::lists_of_their_own_finished())
++    }
++
++    fn wait_until_finished(&self, commit: seams::pass::list_of_its_own_host::CommitNumber, at_most: std::time::Duration) {
++        host::wait_for_a_list_of_its_own(commit.0, at_most);
+     }
+ }
+ 
+diff -ruN a112/crates/winmac-gpu/src/descriptor/metal.rs b112/crates/winmac-gpu/src/descriptor/metal.rs
+--- a112/crates/winmac-gpu/src/descriptor/metal.rs	2026-12-24 15:21:25
++++ b112/crates/winmac-gpu/src/descriptor/metal.rs	2026-12-24 15:27:20
+@@ -1849,22 +1849,41 @@
+ 
+     /// Makes the entry of slot `index` again from the seams layer's answer of now, if the slot still shows the
+     /// view of `key` and that is one of a texture of the layer's; whether it did. Written at once: the layer
+-    /// calls when a list already on the queue may read the new entry.
++    /// calls when a list already on the queue may read the new entry, and takes what the entry before showed
++    /// once this returns. A slot with a write of the GPU's own order still waiting ([`Self::set_slot`]) would
++    /// take the entry behind that write, so this waits for it first, [`LATE_WRITE_WAIT`] at most; past that the
++    /// entry goes behind it and the line says so.
+     fn make_anew_for_the_layer(&self, index: u32, key: u64) -> bool {
++        /// How long a slot's waiting GPU write is waited for. It lands with the next submission's stream.
++        const LATE_WRITE_WAIT: std::time::Duration = std::time::Duration::from_millis(200);
+         if index >= self.count {
+             return false;
+         }
+         let i = index as usize;
+-        let _stripe = self.slot_locks[(i >> 8) & (SLOT_LOCKS - 1)].lock().unwrap_or_else(|e| e.into_inner());
+-        if self.keys[i].load(Ordering::Acquire) != key {
+-            return false;
++        let bit = 1u64 << (i & 63);
++        let began = std::time::Instant::now();
++        loop {
++            let stripe = self.slot_locks[(i >> 8) & (SLOT_LOCKS - 1)].lock().unwrap_or_else(|e| e.into_inner());
++            if self.keys[i].load(Ordering::Acquire) != key {
++                return false;
++            }
++            let behind_a_gpu_write =
++                (self.late_bits[i >> 6].load(Ordering::Acquire) | self.deferred_forget_bits[i >> 6].load(Ordering::Acquire)) & bit != 0;
++            if behind_a_gpu_write && began.elapsed() < LATE_WRITE_WAIT {
++                drop(stripe);
++                std::thread::sleep(std::time::Duration::from_millis(1));
++                continue;
++            }
++            let Some(view) = super::view_at(key as u32, (key >> 32) as u32).filter(|view| matches!(**view, View::OfTheLayer(..))) else {
++                return false;
++            };
++            if behind_a_gpu_write {
++                tracing::error!(index, "metal: A SLOT OF A STREAMED TEXTURE OF THE LAYER'S TOOK ITS ENTRY BEHIND A WRITE OF THE GPU'S, NOT AT ONCE");
++            }
++            let made = entry(&view, self.sampler, &mut SlotMeta::default());
++            self.set(index, made, false, None);
++            return true;
+         }
+-        let Some(view) = super::view_at(key as u32, (key >> 32) as u32).filter(|view| matches!(**view, View::OfTheLayer(..))) else {
+-            return false;
+-        };
+-        let made = entry(&view, self.sampler, &mut SlotMeta::default());
+-        self.set(index, made, false, None);
+-        true
+     }
+ 
+     /// Makes slot `index`'s entry from the title's record at `handle`.
+diff -ruN a112/crates/winmac-gpu/src/seams_pass.rs b112/crates/winmac-gpu/src/seams_pass.rs
+--- a112/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 15:21:25
++++ b112/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 15:27:20
+@@ -496,6 +496,23 @@
+     metal.submit(&mut stream).ok()
+ }
+ 
++/// Waits until the GPU has finished the serial `serial`, by the event the queue signals behind each commit,
++/// `at_most` that long.
++#[cfg(windows)]
++pub fn wait_for_a_list_of_its_own(serial: u64, at_most: std::time::Duration) {
++    if let Some(metal) = crate::metal::made() {
++        metal.wait(serial, at_most);
++    }
++}
++
++/// What the device has allocated and the working set the system recommends for it, in bytes; nothing before
++/// the device is up.
++#[cfg(windows)]
++pub fn memory_of_the_device() -> Option<(u64, u64)> {
++    let memory = crate::metal::made()?.memory(0, false);
++    Some((memory.allocated, memory.working_set))
++}
++
+ /// The last serial the GPU has finished, of all this host committed; 0 before the device is up.
+ #[cfg(windows)]
+ pub fn lists_of_their_own_finished() -> u64 {

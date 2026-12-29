@@ -1,0 +1,5 @@
+// prologue.js: for every direct function in layer/sga_abi.h, how many whole instructions cover a 5-byte jump, and whether they can be moved (no rip-relative access, no branch).
+const fs = require('fs'), { execFileSync } = require('child_process'); const h = fs.readFileSync(__dirname + '/../layer/sga_abi.h', 'utf8'); const out = [];
+for (const m of h.matchAll(/\{"(\w+)", 0x(\w+), /g)) { const va = (0x140000000 + parseInt(m[2], 16)).toString(16); const L = execFileSync(__dirname + '/dis.sh', [va, '40']).toString().trim().split('\n').map(l => /^\s*([0-9a-f]+):\s*(.*)$/.exec(l)).filter(Boolean).map(x => [parseInt(x[1], 16), x[2].trim()]); let n = 0; while (n < L.length && L[n][0] < 5) n++; const used = L.slice(0, n), bad = used.find(([, t]) => /%rip|^(j|call|ret|loop)/.test(t)); out.push([m[1], va, L[n]?.[0], bad ? 'NO: ' + bad[1] : 'ok']); }
+if (process.argv[2] === 'list') console.log(out.map(o => o.join(' ')).join('\n')); else { console.log(out.length, 'functions,', out.filter(o => o[3] === 'ok').length, 'can be hooked with a 5-byte jump'); out.filter(o => o[3] !== 'ok').forEach(o => console.log(o.join(' '))); }
+module.exports = out;

@@ -1,0 +1,32 @@
+seams: the heap of views whole on the layer's side (bridge ABI 78)
+
+The seams layer writes the bytes of every stage of its lists itself and reads only its own
+heaps (seams/README.md, "The heap of views of the layer"). What this host did for those lists
+is deleted, and what it tells the layer says more:
+
+- the staging for lists of the layer (stage_arguments for compute and render, the bytes kept
+  for a list, late fills, the copy between a depth texture's two forms before a list of the
+  layer), with `placed` out of insert, insert_pass and compare_pass;
+- the checks of the layer against this host: the entry of the heap of views at a slot, the
+  samplers as this host makes them, what a staged stage reads of a target, the two counts of
+  staging;
+- the answering of the layer's streamed textures in this host's heaps (patch 0107 and the
+  slot written behind a GPU write of 0112): the layer's own heap takes the entry. A pass this
+  host still draws itself reads a view over nothing where the title shows such a texture;
+- what the title said of a record now carries the elements of a buffer view (first, count,
+  structure, raw, format with its texel and kind of numbers), the shape and kind of numbers
+  of a texture view, and the four words a program reads of the view as numbers
+  (descriptor/said_to_seams.rs; descriptor.rs only calls it);
+- three answers of the shader translation, each asked once: the form of the table of pages,
+  the two bits of a stride word, and how many slots the title's heap of views has;
+- bridge: seams_heap_texture takes a shape and a kind of numbers; new entry seams_typed_view,
+  the texture buffer the layer's book of commits keeps for a view with a format. ABI 78 on
+  both sides.
+
+Built in a scratch copy against the layer's branch seams-lead: cargo check -p winmac-gpu
+-p winmac for arm64ec with no new warning. The bridge for arm64 compiles; its link stops at
+_seamsEncodeRayCommand, which metal4_encoder.m of the layer names and the script does not
+list a source for (not of this patch: before the ray encoder came into the layer the bridge
+built whole with these changes). Not run.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>

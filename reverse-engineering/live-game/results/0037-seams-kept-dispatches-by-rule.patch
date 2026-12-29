@@ -1,0 +1,165 @@
+diff -ruN a37/crates/winmac-gpu/src/list/metal/kept_dispatches.rs b37/crates/winmac-gpu/src/list/metal/kept_dispatches.rs
+--- a37/crates/winmac-gpu/src/list/metal/kept_dispatches.rs	1970-01-01 05:30:00
++++ b37/crates/winmac-gpu/src/list/metal/kept_dispatches.rs	2026-12-24 07:18:14
+@@ -0,0 +1,30 @@
++//! How many dispatches of the title this host kept to itself, by the first rule that fits and by program
++//! (`super::rule_that_keeps_dispatches`). A check for the sga layer, counted only while it watches and said in
++//! the log; it goes when that layer no longer asks which dispatches are kept.
++use super::RuleThatKeepsADispatch;
++use std::collections::BTreeMap;
++use std::sync::Mutex;
++
++/// The table is logged whenever this many more dispatches were counted.
++const LOGGED_EVERY: u64 = 1024;
++
++#[derive(Default)]
++struct Counts {
++    total: u64,
++    by_rule_and_program: BTreeMap<(RuleThatKeepsADispatch, String), u64>,
++}
++
++static COUNTS: Mutex<Option<Counts>> = Mutex::new(None);
++
++/// One dispatch of the title for `program` (its hash) arrived and `rule` keeps it.
++pub(super) fn note(rule: RuleThatKeepsADispatch, program: &str) {
++    let mut held = COUNTS.lock().unwrap_or_else(|e| e.into_inner());
++    let counts = held.get_or_insert_with(Counts::default);
++    counts.total += 1;
++    *counts.by_rule_and_program.entry((rule, program.to_owned())).or_default() += 1;
++    if counts.total.is_multiple_of(LOGGED_EVERY) {
++        let table: Vec<String> =
++            counts.by_rule_and_program.iter().map(|((rule, program), count)| format!("{rule:?} {program} {count}")).collect();
++        tracing::info!(total = counts.total, table = table.join(", "), "dispatches of the title this host keeps to itself so far, by first rule and program");
++    }
++}
+diff -ruN a37/crates/winmac-gpu/src/list/metal.rs b37/crates/winmac-gpu/src/list/metal.rs
+--- a37/crates/winmac-gpu/src/list/metal.rs	2026-12-24 07:05:02
++++ b37/crates/winmac-gpu/src/list/metal.rs	2026-12-24 07:18:14
+@@ -42,6 +42,7 @@
+ 
+ mod bindings;
+ mod keep;
++mod kept_dispatches;
+ pub(crate) mod seams_pass;
+ use winmac_shader::native::RootType;
+ 
+@@ -2294,28 +2295,95 @@
+ /// The structure builder's copy kernel, whose dispatch is left out when its arguments make it copy onto itself.
+ const COPY_KERNEL_THAT_MAY_DO_NOTHING: &str = "c42a31951201f9a0";
+ 
+-/// Whether the host does more for a dispatch of `pipeline` than run its program with its arguments: it holds the
+-/// program back, runs code of its own for it, may leave it out, or works before or after it. Such a dispatch
+-/// cannot be in a list of the sga layer (`seams_pass`); everything named here is in `dispatch_with`.
+-fn host_runs_dispatches_itself(pipeline: This, p: &crate::pipeline::metal::MetalPipeline) -> bool {
+-    let Some((shader, _)) = p.stages.first() else { return true };
++/// Why this host keeps the dispatches of a compute pipeline to itself: the first of its rules that fits, in the
++/// order `dispatch_with` and `Recording::indirect` come to them.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
++pub(crate) enum RuleThatKeepsADispatch {
++    /// The pipeline has no program this host could name.
++    NoProgram,
++    /// The structure builder's, in a frame it does not run whole (`crate::pipeline::held_back`).
++    BuilderHeldBack,
++    /// A ray pass left out while the builder is held (`crate::ray_skip`).
++    RayPassLeftOut,
++    /// `PROGRAMS_THE_BRIDGE_REPLACES`.
++    BridgeReplacesTheProgram,
++    /// `COPY_KERNEL_THAT_MAY_DO_NOTHING`.
++    CopyKernelThatMayDoNothing,
++    /// `PROBE_RAY_PROGRAMS`.
++    ProbeRayProgram,
++    /// A pass of the ambient estimate follows it (`Recording::ambient`).
++    AmbientEstimateFollows,
++    /// The alpha light volume is cleared or scaled behind it (`Recording::alpha_light`).
++    AlphaLightFollows,
++    /// `WINMAC_METAL_BARRIER_AFTER_PIPES`.
++    BarrierAfter,
++    /// `WINMAC_DRAIN_BEFORE`.
++    DrainBefore,
++    /// `WINMAC_METAL_KEEP` (a diagnostic).
++    CopiesAskedFor,
++}
++
++/// `WINMAC_SEAMS_BARRIER_AFTER_NOT_KEPT=1` (off unless set; for one compared run of the sga layer): a pipeline is
++/// not kept for the barrier this host records behind its dispatches alone. This host's own dispatches of it get
++/// their barrier as before.
++fn barrier_after_is_no_reason_to_keep() -> bool {
++    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
++    *ON.get_or_init(|| {
++        let on = crate::switch::on("WINMAC_SEAMS_BARRIER_AFTER_NOT_KEPT");
++        if on {
++            tracing::info!("WINMAC_SEAMS_BARRIER_AFTER_NOT_KEPT: a pipeline with a barrier behind its dispatches is no longer kept from the sga layer for that alone");
++        }
++        on
++    })
++}
++
++/// The first rule by which this host does more for a dispatch of `pipeline` than run its program with its
++/// arguments: it holds the program back, runs code of its own for it, may leave it out, or works before or after
++/// it. Nothing: it only runs the program. Asking counts nothing; everything named here is in `dispatch_with`.
++fn rule_that_keeps_dispatches(pipeline: This, p: &crate::pipeline::metal::MetalPipeline) -> Option<RuleThatKeepsADispatch> {
++    use RuleThatKeepsADispatch as Rule;
++    let Some((shader, _)) = p.stages.first() else { return Some(Rule::NoProgram) };
+     let hash = shader.hash.as_str();
+     let ambient = crate::ambient_estimate::on()
+         && crate::pipeline::ambient_role(pipeline) & (crate::ambient::RESOLVES | crate::ambient::ENDS_REFLECTIONS | crate::ambient_estimate::roles()) != 0;
+-    held_back(pipeline)
+-        || PROGRAMS_THE_BRIDGE_REPLACES.contains(&hash)
+-        || hash == COPY_KERNEL_THAT_MAY_DO_NOTHING
+-        || PROBE_RAY_PROGRAMS.contains(&hash)
+-        || ambient
+-        || crate::pipeline::alpha_light(pipeline)
+-        || p.barrier_after
+-        || drain_before(pipeline).is_some()
+-        || keep::copies_are_asked_for()
++    let rules = [
++        (Rule::BuilderHeldBack, crate::pipeline::held_back(pipeline)),
++        (Rule::RayPassLeftOut, crate::pipeline::ray_pass_is_left_out(pipeline, false)),
++        (Rule::BridgeReplacesTheProgram, PROGRAMS_THE_BRIDGE_REPLACES.contains(&hash)),
++        (Rule::CopyKernelThatMayDoNothing, hash == COPY_KERNEL_THAT_MAY_DO_NOTHING),
++        (Rule::ProbeRayProgram, PROBE_RAY_PROGRAMS.contains(&hash)),
++        (Rule::AmbientEstimateFollows, ambient),
++        (Rule::AlphaLightFollows, crate::pipeline::alpha_light(pipeline)),
++        (Rule::BarrierAfter, p.barrier_after && !barrier_after_is_no_reason_to_keep()),
++        (Rule::DrainBefore, drain_before(pipeline).is_some()),
++        (Rule::CopiesAskedFor, keep::copies_are_asked_for()),
++    ];
++    rules.into_iter().find_map(|(rule, fits)| fits.then_some(rule))
+ }
+ 
++/// Whether the host does more for a dispatch of `pipeline` than run its program with its arguments. Such a
++/// dispatch cannot be in a list of the sga layer (`seams_pass`).
++fn host_runs_dispatches_itself(pipeline: This, p: &crate::pipeline::metal::MetalPipeline) -> bool {
++    rule_that_keeps_dispatches(pipeline, p).is_some()
++}
++
++/// A dispatch of the title has arrived for `pipeline`, direct or from a record: counted if this host keeps such a
++/// dispatch (`kept_dispatches`). Only while the sga layer watches.
++fn note_arriving_dispatch(pipeline: This) {
++    if !crate::seams_observation::watched() {
++        return;
++    }
++    let Some(p) = crate::pipeline::metal_pipeline(pipeline).filter(|p| p.compute) else { return };
++    if let Some(rule) = rule_that_keeps_dispatches(pipeline, p) {
++        let program = p.stages.first().map_or("", |(shader, _)| shader.hash.as_str());
++        kept_dispatches::note(rule, program);
++    }
++}
++
+ fn dispatch_with(this: This, asked: [u32; 3], flags: u32) {
+     with(this, |r| {
+         crate::seams_observation::note_compute_dispatch(r.pipeline, crate::seams_observation::ComputeCounts::Groups(asked));
++        note_arriving_dispatch(r.pipeline as This);
+         if held_back(r.pipeline as This) {
+             return;
+         }
+@@ -3499,6 +3567,9 @@
+             10 => 3,
+             _ => return why(1, "unknown kind"),
+         };
++        if kind == 2 {
++            note_arriving_dispatch(self.pipeline as This);
++        }
+         // What the sga layer knows of the title's indirect dispatch: one record, no count.
+         let one_dispatch_record = kind == 2 && max == 1 && count.is_null();
+         if one_dispatch_record {

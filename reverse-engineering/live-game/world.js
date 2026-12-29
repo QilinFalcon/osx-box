@@ -1,0 +1,4 @@
+// The world list: how many objects of each kind, group and sub-kind, and how large the per-view result lists are.
+const {read,readAll}=require('./probe.js');const p=readAll([[0x14940BFF0-0x30,0x40],[0x1498e6400,0x40],[0x14712b5f0,8]]);console.log('near list',p[0].toString('hex').match(/.{16}/g).join(' '));console.log('masks',p[1].toString('hex').match(/.{16}/g).join(' '));
+const N=60000,b=read(0x14940BFF0,32*N);let n=0,last=0;const k={},g={},s={},cat={};for(let i=0;i<N;i++){const o=b.readBigUInt64LE(i*32);if(!o)continue;if(o<0x10000n||o>0x800000000000n)break;n++;last=i;const w=b.readBigUInt64LE(i*32+24);const kind=Number(w>>33n&15n),grp=Number(w>>30n&7n);k[kind]=(k[kind]||0)+1;g[grp]=(g[grp]||0)+1;const sk=kind+'/'+(b.readUInt32LE(i*32+12)>>>18&255);s[sk]=(s[sk]||0)+1}
+console.log('objects',n,'last',last,'kinds',JSON.stringify(k),'groups',JSON.stringify(g));console.log('kind/sub',Object.entries(s).sort((a,b)=>b[1]-a[1]).slice(0,40).map(x=>x.join(':')).join(' '));

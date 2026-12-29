@@ -1,0 +1,3 @@
+const fs=require('fs');const p=__dirname+'/../RENDER-PIPELINE.md';let s=fs.readFileSync(p,'utf8');
+s=s.replace(/- \*\*When it matters\.\*\*[^\n]*\n/,"- **When it matters** (one run, windows of 600 frames). Loading: 1,606 MiB unpacked in 600 frames. Walking at night, 45 s: 5,526 reads, 424 MiB (9.4 MiB/s). Standing, 48 s: 2,711 reads, 300 MiB (6.2 MiB/s). At 288 MB/s per thread that is about 3% of one native core while walking. So steady frame rate gains little from skipping the untile; loading and bursts are where it can help. An earlier note of 0 reads standing still was wrong: a full-screen message was up. [C]\n");
+fs.writeFileSync(p,s);

@@ -1,0 +1,19 @@
+Seams: what this host does for the layer's heap of views (bridge ABI 73, entry 38)
+
+The seams layer keeps a heap of views of its own (step E1): an entry is made
+where the title has a record made, and copied where the title copies one.
+This host only answers:
+
+- passes on what the title said at the five device methods that make a record
+  of a heap of views (the one for samplers is not among them), and at the
+  two that copy records, after doing its own
+  for the call (seams_pass::tell_of_records): the title's words, nothing this
+  host made of them, and where asked the address the call came from;
+- the device: zeroed shared memory with its buffer's handle, and the two
+  textures of that layer's native code (bridge entry 38);
+- the translation's one answer: the clamp of a heap index and the two slots
+  of the null buffers;
+- bytes the layer staged alone are left out of what a list gives back;
+- for the layer's check, gone with it: this host's entry at a slot.
+
+Nothing changes while the layer's switch heap_of_views is off.

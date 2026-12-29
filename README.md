@@ -1,0 +1,103 @@
+# GTA VI (Xbox Series) on a Mac
+
+Runs your own copy of the Xbox build on Apple silicon: our own replacement for the Xbox's system, and a
+graphics layer that goes from the game's own graphics interface (`rage::sga`) straight to Metal 4.
+For personal use. No game file, picture or decompiled code is in this repository.
+
+    game (Wine + FEX) -> xbox-host        files, memory, sound, input, saves
+                      -> graphics-layer   sga -> Metal 4 -> screen
+                                          shaders by way of shader-translator
+
+## Where things are
+
+| Folder | What is in it |
+|---|---|
+| `xbox-host/` | Answers what the game asks of the Xbox. `src/xbox_system` is users, tasks, store and screen; beside it `audio`, `files`, `graphics`, `input`, `memory`, `saves`, `shader_conversion` |
+| `graphics-layer/` | Takes over the game's graphics interface. `metal/` is the Metal 4 half and knows nothing of the game |
+| `shader-translator/` | The console's shaders to Metal's: the shader crate of Hayt, which comes from WinMac (GPL) |
+| `asset-converter/` | The game's data as LZ4 packs, and the reader for them |
+| `launcher/` | Starts the game in its sandbox; `scripts/` builds, starts and guards |
+| `tools/` | Reads recordings: frame times, passes, shaders, the GPU's clock |
+| `reverse-engineering/` | What we know of the game's code: `tables`, the scripts that make them again, probes |
+| `prototypes/` | Small Metal experiments, and the first version of the layer |
+| `docs/` | `goal.md` first, then `todo.md`; `engine`, `graphics-interface`, `graphics-layer`, `textures` |
+| `local/` | Never in git: the game's program, recordings, dumps, and `play` with the builds and the saves; `toolchain` has Wine, the compilers and Apple's converter |
+
+## Set up a new Mac
+
+Written so that an agent can follow it. After each step `zsh launcher/scripts/check.sh` says what is still missing.
+Nobody has walked through all of it on a second Mac yet: steps 2 and 4 are put together from what made this one.
+
+**What only the owner can do. Ask, do not look for a way around:**
+- Give their own copy of the game, unpacked: `game_scarlett_master.exe` with its `.rpf` files beside it. Version
+  1.0.2.1 is the only one tried. This repository has no game file and does not say where to get one.
+- Sign in at Apple for the Metal Shader Converter, and say yes to installers.
+
+**1. The Mac.** Apple silicon with macOS 27 and Xcode 27. Only an M6 with 32 GB has been tried; the game takes about
+22 GB that cannot be swapped out, so less memory will most likely not do. For step 2 about 20 GB of free disk; for
+step 4 about 220 GB beside the game, and 30 GB that stay free.
+
+    brew install rustup lld
+    export PATH=/opt/homebrew/opt/rustup/bin:$PATH
+    rustup target add arm64ec-pc-windows-msvc        # in this folder: rust-toolchain.toml names the version
+
+**2. Wine, the compilers, the converter.** WinMac's public setup makes them all. It compiles Wine and FEX, and stops
+with instructions where the owner has to sign in; then run it again. Read it before you run it: it is not ours.
+
+    git clone https://github.com/sahib453/WinMac.git ../WinMac
+    git -C ../WinMac checkout a1c33232cd706d63627d2cb363aa3112e57a2f7b
+    (cd ../WinMac && tools/macos/setup-arm64.sh)
+
+    mkdir -p local/toolchain
+    ditto ../WinMac/target/wine-arm64 local/toolchain/wine-arm64
+    ditto ../WinMac/target/llvm-mingw local/toolchain/llvm-mingw
+    ditto ~/Library/Caches/winmac-macos-arm64/arm64ec-sdk local/toolchain/arm64ec-sdk
+    cp /usr/local/lib/libmetalirconverter.dylib local/toolchain/
+    cp ../WinMac/crates/winmac-formats/src/bcpack-tables.bin local/toolchain/
+
+If the setup used a converter from another place, it printed which: copy that one. `ditto` keeps the signature of
+`wine.app`; do not rename or sign that bundle again, or macOS ends Wine at its start. Our own Wine is an older build
+of the same scripts.
+
+**3. The game.** By default at `~/Downloads/GTA6 Xbox Own Dump/game_scarlett_master.exe`. Anywhere else: write
+`GAME="<path>"` into `local/places.sh`, which is not in git; the other names of `launcher/scripts/places.sh` go
+there too.
+
+**4. The light packs.** The game's data as LZ4, which a Mac unpacks fast enough, and its textures in rows, as Metal
+copies them. `make` only reads the game's files
+and may be stopped and started again, but never while the game runs.
+
+    source launcher/scripts/places.sh
+    cargo run --release -p asset-converter --bin light-packs -- make "${GAME:h}" "$LIGHT_PACKS" "$BCPACK_TABLES"
+
+Do **not** run `light-packs free` unless the owner asks for it: it empties the packed pieces inside the game's own files,
+and texture packs cannot be restored from the light ones.
+
+**5. Build and start.**
+
+    zsh launcher/scripts/check.sh && zsh launcher/scripts/build.sh host && zsh launcher/scripts/play.sh first host
+
+The first start converts about 31,000 shader programs behind a window with a bar (over 4 minutes on the M6), then builds
+the pipelines at the title (about 6 more), and some 10,000 again when the story loads: slow frames there are expected
+once. After a macOS update the pipelines are built again. The run's output is in `local/recordings/host-runs/first`,
+the host's own reports in `local/play/run/own`, the player's settings in `local/play/run/settings.toml`
+(`xbox-host/README.md` lists them and the keys).
+
+**Rules that keep the Mac alive:**
+- Start only through `play.sh`. It does not start with over 5 GB wired, and its guard closes the game before memory
+  runs out, which once took the whole Mac down.
+- End the game by its window or `pkill -TERM`, never `-9`: a game killed while the GPU works keeps its memory until
+  the Mac restarts.
+- Fans up before long drives; a hot 14-inch loses frames.
+- `local/play/run/saves` are the player's saves: never delete or overwrite them.
+
+## Build and start
+
+    zsh launcher/scripts/build.sh host-next  # into local/play/host-next
+    zsh launcher/scripts/play.sh <name of the run>
+    cargo test --release                     # everything that needs neither Wine nor the GPU
+
+`launcher/scripts/places.sh` lists what has to lie outside the repository: Wine, the arm64ec compiler and SDK,
+Apple's shader converter, the light packs and the game. Build into the name that is not being played.
+
+A script of `reverse-engineering/<folder>` is run from `local/<folder>`, where its data lies.

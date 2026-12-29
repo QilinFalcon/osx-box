@@ -1,0 +1,5 @@
+// listpass.js: for each render pass function (depth 2), which list numbers of the phase (+0x210 + 0x30*n) it touches.
+const fs=require('fs'),cp=require('child_process');const {calls}=require('./reachjs.js');const P=require('./passes.json');const out={};
+const pc=f=>{const h=f.toString(16),p='pc/'+h+'.c';if(!fs.existsSync(p))try{cp.execSync('node dc.js -q '+h,{stdio:'ignore'})}catch{};return fs.existsSync(p)?fs.readFileSync(p,'utf8'):''};
+for(const r of P){if(r.fn==='?')continue;const root=parseInt(r.fn,16);const fr=[root,...calls(root).filter(c=>c!==0x144ff4760).slice(0,14)];const S=new Set,Z=new Set;for(const f of fr){if(!calls(f).includes(0x144ff4760)&&f!==root)continue;const t=pc(f);for(const m of t.matchAll(/\+ (0x[0-9a-f]{2,3})\b/g)){const o=parseInt(m[1],16);if(o<0||o>=0x30*35)continue;const n=Math.floor(o/0x30),w=o%0x30;if(w===0x24)S.add(n);else if(w===0)Z.add(n)}}if(S.size||Z.size)out[r.id]=[r.fn,[...S].sort((a,b)=>a-b)+' | pointer only: '+[...Z].filter(z=>!S.has(z)).sort((a,b)=>a-b)]}
+for(const id of Object.keys(out).map(Number).sort((a,b)=>a-b))console.log('pass',id,out[id][0],'lists',out[id][1]);

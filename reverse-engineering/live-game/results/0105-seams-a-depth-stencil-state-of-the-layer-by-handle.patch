@@ -1,0 +1,178 @@
+diff -ruN -x bench-logs a105/apps/winmac/src/seams_pass_host.rs b105/apps/winmac/src/seams_pass_host.rs
+--- a105/apps/winmac/src/seams_pass_host.rs	2026-12-24 14:59:39
++++ b105/apps/winmac/src/seams_pass_host.rs	2026-12-24 15:01:10
+@@ -1065,6 +1065,20 @@
+         host::the_gpu_tests_depth_bounds()
+     }
+ 
++    fn make_depth_stencil_state(
++        &self,
++        description: &seams_metal4::render_pass::DepthStencilDescription,
++    ) -> Result<seams_metal4::render_pass::DepthStencilStateHandle, seams_metal4::depth_stencil::DepthStencilStatus> {
++        use seams_metal4::depth_stencil::DepthStencilStatus;
++        match host::depth_stencil_state_of_the_layer(description.words()) {
++            Some(Ok(handle)) => std::num::NonZeroU64::new(handle)
++                .map(seams_metal4::render_pass::DepthStencilStateHandle)
++                .ok_or(DepthStencilStatus::NotAnswered),
++            Some(Err(status)) => Err(DepthStencilStatus::of_word(status)),
++            None => Err(DepthStencilStatus::NotAnswered),
++        }
++    }
++
+     fn tell_before_it_records(&self, notice_of_the_layer: fn(ListObject)) {
+         let _ = NOTICE_OF_THE_LAYER.set(notice_of_the_layer);
+         host::notify_before_the_host_records(notice);
+diff -ruN -x bench-logs a105/crates/winmac-gpu/src/metal/bridge.rs b105/crates/winmac-gpu/src/metal/bridge.rs
+--- a105/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 14:34:17
++++ b105/crates/winmac-gpu/src/metal/bridge.rs	2026-12-24 15:01:10
+@@ -21,7 +21,7 @@
+ 
+ /// The library's version of the entries, structs and stream commands;
+ /// raised with any change (tools/macos/metal-bridge.sh has the same).
+-pub(crate) const ABI: u64 = 73;
++pub(crate) const ABI: u64 = 74;
+ 
+ /// The library's entries, by their index in `__wine_unix_call_funcs`.
+ #[derive(Clone, Copy, Debug)]
+@@ -67,6 +67,19 @@
+     SeamsStreamedTextures = 36,
+     SeamsSampler = 37,
+     SeamsHeapTexture = 38,
++    SeamsDepthStencilState = 39,
++}
++
++/// Entry 39 (`seams_depth_stencil_state`, ABI 74): a depth-stencil state of the seams layer, made by that
++/// layer's native code from its words. `ok`: the entry answered; `status`: that code's word for what became
++/// of the state; `handle`: what a fixed state of a pass list names it by.
++#[repr(C)]
++#[derive(Default, Clone, Copy, Debug)]
++pub(crate) struct SeamsDepthStencilStateArgs {
++    pub(crate) words: [u64; 16],
++    pub(crate) ok: u64,
++    pub(crate) status: u64,
++    pub(crate) handle: u64,
+ }
+ 
+ /// Entry 38 (`seams_heap_texture`, ABI 73): one of the two textures of the seams layer's heap of views, made
+diff -ruN -x bench-logs a105/crates/winmac-gpu/src/metal/mod.rs b105/crates/winmac-gpu/src/metal/mod.rs
+--- a105/crates/winmac-gpu/src/metal/mod.rs	2026-12-24 14:34:17
++++ b105/crates/winmac-gpu/src/metal/mod.rs	2026-12-24 15:01:10
+@@ -910,6 +910,15 @@
+         (a.ok != 0).then_some(if a.status == 0 { Ok(a.resource_id) } else { Err(a.status) })
+     }
+ 
++    /// Entry 39: a depth-stencil state of the seams layer's words; its handle, or that layer's word for why
++    /// none was made. Nothing where the entry did not answer.
++    pub(crate) fn seams_depth_stencil_state(&self, words: [u64; 16]) -> Option<Result<u64, u64>> {
++        let mut a = bridge::SeamsDepthStencilStateArgs { words, ..Default::default() };
++        // SAFETY: the entry's struct.
++        unsafe { self.bridge.call(Call::SeamsDepthStencilState, &mut a) };
++        (a.ok != 0).then_some(if a.status == 0 { Ok(a.handle) } else { Err(a.status) })
++    }
++
+     /// What the library's texture `texture` is, asked of the object itself. Changes nothing.
+     pub(crate) fn texture_described(&self, texture: Handle) -> Option<bridge::TextureDescribedArgs> {
+         let mut described = bridge::TextureDescribedArgs { texture, ..Default::default() };
+diff -ruN -x bench-logs a105/crates/winmac-gpu/src/seams_pass.rs b105/crates/winmac-gpu/src/seams_pass.rs
+--- a105/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 14:59:39
++++ b105/crates/winmac-gpu/src/seams_pass.rs	2026-12-24 15:01:10
+@@ -510,6 +510,15 @@
+     crate::metal::made()?.seams_sampler(words)
+ }
+ 
++/// A depth-stencil state of the seams layer's words (`seams_metal4::depth_stencil`), made by that layer's
++/// native code (bridge entry 39) and kept for the life of the process: the handle a fixed state of a pass
++/// list names it by, or that code's word for why there is none. Nothing before the device is up. Goes with
++/// this host's device.
++#[cfg(windows)]
++pub fn depth_stencil_state_of_the_layer(words: [u64; 16]) -> Option<Result<u64, u64>> {
++    crate::metal::made()?.seams_depth_stencil_state(words)
++}
++
+ /// Zeroed shared memory of `byte_count` bytes that every list reads from now on, for entries the seams layer
+ /// writes: where it is for that layer and where for the GPU. Never released. Goes with this host's device.
+ #[cfg(windows)]
+diff -ruN -x bench-logs a105/tools/macos/metal-bridge.sh b105/tools/macos/metal-bridge.sh
+--- a105/tools/macos/metal-bridge.sh	2026-12-24 14:34:17
++++ b105/tools/macos/metal-bridge.sh	2026-12-24 15:01:10
+@@ -91,7 +91,7 @@
+ seams_native="$(cd "$(dirname "$0")/../../.." && pwd)/gta6-ports/binja/seams/metal4/native"
+ seams_flags=
+ if [ -f "$seams_native/metal4_pass_encoder.m" ]; then
+-    seams_flags="-mmacosx-version-min=$(sw_vers -productVersion | cut -d. -f1).0 -DWINMAC_SEAMS=1 -I$seams_native $seams_native/metal4_encoder.m $seams_native/metal4_texture_copies.m $seams_native/metal4_buffer_copies.m $seams_native/metal4_copy_compare.m $seams_native/metal4_pass_encoder.m $seams_native/metal4_pass_steps.m $seams_native/metal4_sample_counts.m $seams_native/metal4_pass_targets.m $seams_native/metal4_pass_compare.m $seams_native/metal4_present.m $seams_native/metal4_target_textures.m $seams_native/metal4_upscale.m $seams_native/metal4_commit_buffers.m $seams_native/metal4_streamed_textures.m $seams_native/metal4_tile_heaps.m $seams_native/metal4_samplers.m $seams_native/metal4_heap_textures.m"
++    seams_flags="-mmacosx-version-min=$(sw_vers -productVersion | cut -d. -f1).0 -DWINMAC_SEAMS=1 -I$seams_native $seams_native/metal4_encoder.m $seams_native/metal4_texture_copies.m $seams_native/metal4_buffer_copies.m $seams_native/metal4_copy_compare.m $seams_native/metal4_pass_encoder.m $seams_native/metal4_pass_steps.m $seams_native/metal4_sample_counts.m $seams_native/metal4_pass_targets.m $seams_native/metal4_pass_compare.m $seams_native/metal4_present.m $seams_native/metal4_target_textures.m $seams_native/metal4_upscale.m $seams_native/metal4_commit_buffers.m $seams_native/metal4_streamed_textures.m $seams_native/metal4_tile_heaps.m $seams_native/metal4_samplers.m $seams_native/metal4_heap_textures.m $seams_native/metal4_depth_stencil.m"
+ fi
+ 
+ # The launcher needs the same family before the title chooses its output size.
+@@ -188,7 +188,7 @@
+ typedef uint64_t u64;
+ 
+ // Raised whenever an entry, an argument struct or a stream command changes.
+-#define ABI 73
++#define ABI 74
+ 
+ static id<MTLDevice> device;
+ static id<MTLCommandQueue> queue;
+@@ -9435,6 +9435,32 @@
+     return 0;
+ }
+ 
++// 39 (WINMAC_SEAMS, ABI 74): a depth-stencil state of the seams layer, made by that layer's own native code
++// (metal4_depth_stencil.h) from its words and kept for the life of the process. A fixed state of a pass list
++// names it by `handle`. status: that code's SeamsDepthStencilStatus.
++enum { SEAMS_DEPTH_STENCIL_ENTRY_WORDS = 16 };
++struct seams_depth_stencil_state_args { u64 words[SEAMS_DEPTH_STENCIL_ENTRY_WORDS], ok, status, handle; };
++#if WINMAC_SEAMS
++#import "metal4_depth_stencil.h"
++_Static_assert(SEAMS_DEPTH_STENCIL_ENTRY_WORDS == SEAMS_DEPTH_STENCIL_WORD_COUNT, "the words of entry 39 are the layer's");
++#endif
++static NTSTATUS seams_depth_stencil_state(void *p)
++{
++    struct seams_depth_stencil_state_args *a = p;
++    a->ok = 0;
++#if WINMAC_SEAMS
++    @autoreleasepool {
++        if (!device) return 0;
++        SeamsDepthStencilStatus status;
++        id<MTLDepthStencilState> s = seamsMakeDepthStencilState(device, a->words, &status);
++        a->status = status;
++        a->ok = 1;
++        if (s) a->handle = hand_out(s);
++    }
++#endif
++    return 0;
++}
++
+ struct texture_described_args { u64 texture, ok, format, type, levels, slices, samples, is_view, parent_level, parent_slice, swizzle, usage, storage; };
+ static NTSTATUS texture_described(void *p)
+ {
+@@ -9858,6 +9884,7 @@
+     seams_streamed_textures,
+     seams_sampler,
+     seams_heap_texture,
++    seams_depth_stencil_state,
+ };
+ OBJC
+ /usr/bin/clang -include "$out/winmac-family.h" -arch "$clang_arch" "$@" -O2 -g -fobjc-arc -fvisibility=hidden \
+diff -ruN -x bench-logs a105/tools/metal/bridge/mtl4-cmd-submit.h b105/tools/metal/bridge/mtl4-cmd-submit.h
+--- a105/tools/metal/bridge/mtl4-cmd-submit.h	2026-12-24 14:37:15
++++ b105/tools/metal/bridge/mtl4-cmd-submit.h	2026-12-24 15:01:10
+@@ -484,10 +484,17 @@
+ // What the seams layer's encoder asks of this path for a pass list: the textures and pipelines
+ // of its handles, the device (the layer makes its own depth and stencil states of it), this
+ // path's order for the pass, the steps before a pass, and the counts of samples.
++// A depth-stencil state of the seams layer (SeamsPassHost.depthStencilState): the handle entry 39 gave.
++static id<MTLDepthStencilState> seams_depth_stencil_state_of_handle(void *context, uint64_t handle)
++{
++    (void)context;
++    return OBJ(handle);
++}
++
+ static SeamsPassHost seams_pass_host_with(struct seams_pass_books *books, id<MTLDevice> device)
+ {
+     return (SeamsPassHost){
+-        books, seams_texture_of_handle, seams_render_pipeline_of_handle,
++        books, seams_texture_of_handle, seams_render_pipeline_of_handle, seams_depth_stencil_state_of_handle,
+         device, 31, { 0, 0, 0, 0 }, seams_pass_opened, seams_pass_ends,
+         seams_metal4_gpu_has_depth_bounds_test(device),
+         seams_pass_steps(),

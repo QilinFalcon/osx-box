@@ -1,0 +1,1 @@
+const {read,readAll,exe}=require('./probe.js');const gs=JSON.parse(require('fs').readFileSync('graphs.json'));for(const [a,from,n] of gs){const g=read(BigInt('0x'+a),0x130);console.log(a,from,'nodes',n,'vt',exe(g.readBigUInt64LE(0)).toString(16),'+100',exe(g.readBigUInt64LE(0x100)).toString(16),'+f0',g.readUInt32LE(0xf0).toString(16))}

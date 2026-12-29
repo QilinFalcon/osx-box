@@ -1,0 +1,5 @@
+#!/bin/zsh
+# shot <name>: picture of the game window only, 900 wide; FULL=1 keeps every pixel (for a change of sharpness).
+S=/Users/huzefansari/Downloads/gta6-ports/binja/run
+id=$($S/winid | awk '($2=="wine" || $2=="winmac") && $3>1000{print $1; exit}')
+screencapture -x -o -l $id $S/shot-$1.png && { [ -n "${FULL:-}" ] || sips -Z 900 $S/shot-$1.png >/dev/null; } && echo $S/shot-$1.png

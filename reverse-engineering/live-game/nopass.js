@@ -1,0 +1,5 @@
+// nopass.js <tag> <frame>: commands with no known pass, by program and by the nearest functions in their call chain.
+const fs=require('fs');const[tag,f]=process.argv.slice(2);process.argv[2]=f;const{L,C,byFn,h}=require('./chains.js');const N={};
+for(const l of fs.readFileSync('/Users/you/Downloads/winmac-recorder/bench-logs/'+tag+'.log','latin1').replace(/\x1b\[[0-9;]*m/g,'').split('\n')){const m=l.match(/program first seen stage="?\w+"? hash="?(\w+)"? program=(\S+)/);if(m)N[m[1]]=m[2].replace(/_[0-9a-f]{8}$/,'')}
+const T={};let cur='?';for(const l of L){if(l.startsWith('== list'))cur='?';const op=l.split(' ')[0];if(op==='program'){cur=[...l.matchAll(/=([0-9a-f]{16})/g)].map(m=>N[m[1]]||m[1]).join('+');continue}if(!/^(draw|dispatch|indirect|build)/.test(op))continue;const m=l.match(/ @(\d+)$/);const c=m&&C[m[1]]||[];if(c.some(a=>byFn.has(a)))continue;const k=c.slice(0,9).map(h).join('<');const t=T[k]??={n:0,p:{}};t.n++;t.p[cur]=(t.p[cur]||0)+1}
+for(const[k,t]of Object.entries(T).sort((a,b)=>b[1].n-a[1].n).slice(0,28))console.log(t.n,Object.entries(t.p).sort((a,b)=>b[1]-a[1]).slice(0,3).map(x=>x[0]).join(','),'\n     ',k);

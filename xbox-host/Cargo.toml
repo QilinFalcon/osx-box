@@ -1,0 +1,60 @@
+[package]
+name = "host"
+version = "0.1.0"
+edition = "2024"
+description = "Starts the game under Wine on macOS and answers the Xbox's system."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# For `trial`: a host that starts a program without graphics.
+without-the-layer = []
+
+[dependencies]
+host-native = { path = "native" }
+bitflags = "2.13"
+blake3 = { version = "1.8", default-features = false, features = ["std", "pure"] }
+iced-x86 = { version = "1.21", default-features = false, features = ["std", "decoder"] }
+bytemuck = { version = "1.25", features = ["derive"] }
+xma = { path = "xma" }
+asset-converter = { path = "../asset-converter", features = ["originals"] }
+range-alloc = "0.1.5"
+postcard = { version = "1.1", default-features = false, features = ["use-std"] }
+rangemap = "1.10"
+rayon = "1.12"
+realfft = "3.5"
+roxmltree = { version = "0.21", default-features = false, features = ["std"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
+graphics-layer = { path = "../graphics-layer" }
+graphics-layer-metal = { path = "../graphics-layer/metal" }
+zlib-rs = "0.6"
+# Programs written again by hand, which take the place of their translation.
+own-shaders = { path = "../own-shaders" }
+# The translation of the console's programs: what stays of WinMac.
+hayt-shader = { path = "../shader-translator/crates/hayt-shader" }
+opus-pure = "0.2.4"
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Win32_Graphics_Direct3D"] }
+windows-core = "0.62.2"
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Kernel",
+    "Win32_System_Memory",
+    "Win32_System_SystemInformation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+

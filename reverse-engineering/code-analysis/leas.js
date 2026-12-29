@@ -1,0 +1,3 @@
+// leas.js <address>...: instructions that take a fixed address (lea), with their function.
+const fs=require('fs'),{execFileSync}=require('child_process');const b=fs.readFileSync(__dirname+'/../game_scarlett_master.original.exe');const S=0x140001000,O=0x400,E=O+0x145f41000-S;const w=new Set(process.argv.slice(2).map(x=>parseInt(x,16)));
+for(let i=O;i<E-7;i++)if((b[i]&0xf8)===0x48&&b[i+1]===0x8d&&(b[i+2]&0xc7)===5){const t=S+(i-O)+7+b.readInt32LE(i+3);if(w.has(t)){const at=(S+i-O).toString(16);let f='';try{f=(execFileSync('node',[__dirname+'/fn.js',at]).toString().match(/14[0-9a-f]{7}/g)||[]).filter(x=>x!==at)[0]||''}catch(e){}console.log(t.toString(16),'lea at',at,'fn',f)}}

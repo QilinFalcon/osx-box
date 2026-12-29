@@ -1,0 +1,32 @@
+Hayt
+Copyright (C) 2026 Hayt contributors
+
+WinMac
+Copyright (C) 2026 WinMac contributors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. See LICENSE.
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE.
+
+Modified work
+-------------
+crates/hayt-shader is the shader crate of Hayt (https://github.com/dartersfloss/hayt) at commit 2729336, changed here
+from December 2026 on; git holds every change. Hayt is a modified version of WinMac and of earlier GPL-3.0-or-later
+compatibility-layer projects. tools/metal/bridge comes from WinMac, changed likewise. The copyright of their authors in
+the parts that come from them is kept, and their licence is unchanged.
+
+Included third-party material
+-----------------------------
+- crates/hayt-shader/src/gfx10/opcodes.rs: opcode table derived from Mesa (MIT licence, notice kept in the file).
+
+No game files
+-------------
+This repository contains no game executables, data, assets or saves. You need
+your own legally obtained copy. It is not affiliated with, endorsed by or
+sponsored by any game developer, publisher or platform holder. All trademarks
+belong to their owners.

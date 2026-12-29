@@ -1,0 +1,5 @@
+const fs=require('fs');const names={};for(const l of fs.readFileSync(process.argv[2],'utf8').replace(/\x1b\[[0-9;]*m/g,'').split('\n')){const m=l.match(/program first seen stage="?\w+"? hash="?(\w+)"? program=(\S+)/);if(m)names[m[1]]=m[2]}
+const t=fs.readFileSync(process.argv[3],'utf8');const A={};for(const m of t.matchAll(/^arguments (\d+) (.*)$/gm))A[m[1]]=m[2];
+const want=/RaytracingResolve|DummyResolve|RaytraceVBuffer|TraceRays|RayMiss|Primary_Shade|IrradianceCache|RaytraceShadows|GatherVBuffer|ResolveScreenSpace|GenerateShaderBins|GenerateRayBins|Schedule/;const g={};let p='';
+for(const l of t.split('\n')){if(l.startsWith('program'))p=names[l.replace(/ <.*/,'').split('=').pop()]||'?';else if(want.test(p)){const k=p.replace(/_[0-9a-f]{8}$/,'');g[k]??={};let v;if(l.startsWith('indirect'))v='('+A[l.match(/#(\d+)/)[1]]+')';else if(l.startsWith('dispatch'))v=l.replace(/ <.*/,'');else continue;g[k][v]=(g[k][v]||0)+1}}
+for(const [k,v] of Object.entries(g))console.log(k,Object.entries(v).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([a,b])=>b+'x'+a).join('  '));

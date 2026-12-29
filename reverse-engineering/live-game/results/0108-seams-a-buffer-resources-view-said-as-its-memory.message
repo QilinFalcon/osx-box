@@ -1,0 +1,5 @@
+Seams: a view on a buffer resource is said to the layer as the memory it has
+
+The notice of a record made on a resource that is a buffer says the
+resource's memory and the view's elements, the same words as for a view of
+memory the title placed. No ABI change, no change of the layer's types.

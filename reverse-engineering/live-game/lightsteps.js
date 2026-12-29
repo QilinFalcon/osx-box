@@ -1,0 +1,10 @@
+// lightsteps.js <tag> <frame>: lighting (0x1415B4AB0) commands grouped by numbered step: the last sga_BeginPass call placed before the call site in the code.
+const fs=require('fs');const[tag,f]=process.argv.slice(2);process.argv[2]=f;const{L}=require('./chains.js');const ROOT=0x1415b4ab0;const{S,find}=require('../code-analysis/reachjs.js');const END=S[find(ROOT)+1];
+const fd=fs.openSync('/Users/you/Downloads/GTA6 Xbox Own Dump/game_scarlett_master.exe','r');const b=Buffer.alloc(END-ROOT);fs.readSync(fd,b,0,b.length,ROOT-0x140001000+0x400);
+// follow one jump thunk
+const at=(va,n)=>{const x=Buffer.alloc(n);fs.readSync(fd,x,0,n,va-0x140001000+0x400);return x};const BP=0x140369a50;const steps=[];let edx=null;
+for(let i=0;i<b.length-5;i++){if(b[i]===0xba&&b.readUInt32LE(i+1)<0x100)edx=[i,b.readUInt32LE(i+1)];if(b[i]===0xe8){let t=ROOT+i+5+b.readInt32LE(i+1);if(t>0x140001000&&t<0x145f40000){if(t!==BP){const x=at(t,5);if(x[0]===0xe9)t=t+5+x.readInt32LE(1)}if(t===BP&&edx&&i-edx[0]<40)steps.push([ROOT+i,edx[1]])}}}
+const R={};for(const l of L)if(l.startsWith('chain ')){const p=l.split(' ');R[p[1]]=p.slice(2).map(x=>0x140000000+parseInt(x,16))}
+const N={};for(const l of fs.readFileSync('/Users/you/Downloads/winmac-recorder/bench-logs/'+tag+'.log','latin1').replace(/\x1b\[[0-9;]*m/g,'').split('\n')){const m=l.match(/program first seen stage="?\w+"? hash="?(\w+)"? program=(\S+)/);if(m)N[m[1]]=m[2].replace(/_[0-9a-f]{8}$/,'')}
+const T=new Map(steps.map(s=>[s[1],[0,new Set]]));let cur='?';for(const l of L){if(l.startsWith('== list'))cur='?';const op=l.split(' ')[0];if(op==='program'){cur=[...l.matchAll(/=([0-9a-f]{16})/g)].map(m=>N[m[1]]||m[1]).join('+');continue}if(!/^(draw|dispatch|indirect)/.test(op))continue;const m=l.match(/ @(\d+)$/);const r=(R[m&&m[1]]||[]).filter(a=>a>ROOT&&a<END).pop();if(!r)continue;let s=null;for(const x of steps)if(x[0]<r)s=x[1];const t=T.get(s)??T.set(s,[0,new Set]).get(s);t[0]++;t[1].add(cur)}
+console.log('steps found in code',steps.length,'order',steps.map(s=>s[1].toString(16)).join(' '));for(const[s,[n,set]]of T)console.log((s===null?'before':'0x'+s.toString(16))+' | '+n+' | '+[...set].join(' '))

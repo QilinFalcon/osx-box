@@ -1,0 +1,6 @@
+// queue8.js: the draw objects queued for pass 8, by class table, with the flag that lets pass 8 draw them.
+const{read,exe}=require('./probe.js');const q=(b,o=0)=>b.readBigUInt64LE(o);
+const n=read(0x1474f76acn,4).readUInt32LE(0),slot=read(0x1474f76e4n,4).readUInt32LE(0);const list=q(read(0x1474f76b0n,8));console.log('objects',n,'slot',slot);
+const rtti=vt=>{try{const col=q(read(vt-8n,8));const c=read(col,24);if(c.readUInt32LE(0)!==1)return'';const t=read(0x140000000n+BigInt(c.readUInt32LE(12)),96);return t.toString('latin1',16,t.indexOf(0,16))}catch(e){return''}};
+const ps=read(list,8*Math.min(n,64));for(let i=0;i<Math.min(n,64);i++){const o=q(ps,i*8),b=read(o,64),vt=q(b),e=exe(vt)||vt;let f='';try{f=[13,20].map(k=>{const p=q(read(vt+BigInt(8*k),8));return(exe(p)||p).toString(16)}).join(' ')}catch(x){}console.log(i,'table',e.toString(16),rtti(vt),'slots 13,20:',f,'flag11',b[0x11],'bytes',b.subarray(8,40).toString('hex'))}
+const copy=q(read(0x1474f76c0n+BigInt(8*slot),8));let at=copy;console.log('copies from',copy.toString(16));const c=read(copy,0x180);for(let i=0;i<8;i++){const v=q(c,i*0x30);const e=exe(v);console.log(' copy',i,e?e.toString(16):v.toString(16),'flag11',c[i*0x30+0x11])}
