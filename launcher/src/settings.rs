@@ -39,6 +39,16 @@ impl fmt::Display for Size {
     }
 }
 
+/// Who makes the frame between: in the file as `"ours"` or `"metal"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Interpolator {
+    /// The layer's own, made for this game: it knows the engine's cameras and the car the player drives.
+    Ours,
+    /// Apple's MetalFX frame interpolator.
+    Metal,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -65,6 +75,8 @@ pub struct Settings {
     pub everything_ahead: bool,
     /// A frame made up between each two of the game's.
     pub frames_between: bool,
+    /// Who makes it. F10 in the game goes from this one to Metal's, to none, and back.
+    pub interpolator: Interpolator,
     /// Light above the desktop's white, on a screen that has it (HDR): the game's own curve ends
     /// at what the screen can show.
     pub hdr: bool,
@@ -90,6 +102,7 @@ impl Default for Settings {
             rays: true,
             everything_ahead: true,
             frames_between: true,
+            interpolator: Interpolator::Ours,
             hdr: false,
             panel: true,
             trainer: None,
@@ -169,7 +182,10 @@ mod tests {
         for (model, is_one) in [("8cfeeb080b4bd49e", true), ("8cfeeb08", false), ("the woman of the ", false)] {
             assert_eq!(Settings { lucia_as: Some(model.into()), ..Settings::default() }.checked().is_ok(), is_one, "{model}");
         }
-        for wrong in ["convertors = 5", "converters = 0", "panel = \"yes\"", "shown = \"1440p\""] {
+        let read: Settings = toml::from_str("interpolator = \"metal\"").unwrap();
+        assert_eq!(read, Settings { interpolator: Interpolator::Metal, ..Settings::default() });
+        assert_eq!(Settings::default().interpolator, Interpolator::Ours);
+        for wrong in ["convertors = 5", "converters = 0", "panel = \"yes\"", "shown = \"1440p\"", "interpolator = \"apple\""] {
             assert!(toml::from_str::<Settings>(wrong).is_err(), "{wrong}");
         }
     }

@@ -231,7 +231,7 @@ pub const DIRECT_FUNCTIONS: &[DirectFunctionDeclaration] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
+    use graphics_layer_metal::fast_hash::{Set as HashSet};
 
     #[test]
     fn function_names_are_unique() {

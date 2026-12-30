@@ -220,18 +220,6 @@ impl ListWriter {
         OperandWords { first }
     }
 
-    /// Writes `operands` over those of the first command, if that is one of `kind` with as
-    /// many operands. Whether it was.
-    pub(crate) fn write_over_the_first_command(&mut self, kind: u64, operands: &[u64]) -> bool {
-        let head = kind | (operands.len() as u64) << OPERAND_COUNT_SHIFT;
-        let first = HEADER_WORD_COUNT + 1;
-        if self.words.get(HEADER_WORD_COUNT) != Some(&head) || self.words.len() < first + operands.len() {
-            return false;
-        }
-        self.words[first..first + operands.len()].copy_from_slice(operands);
-        true
-    }
-
     pub(crate) fn has_no_command(&self) -> bool {
         self.words.len() == HEADER_WORD_COUNT
     }

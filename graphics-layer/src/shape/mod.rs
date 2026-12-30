@@ -16,7 +16,7 @@ use hash::ShapeHasher;
 
 use crate::image::{Image, Rva};
 use iced_x86::{Decoder, DecoderOptions, FlowControl, Instruction, Mnemonic, OpKind, Register};
-use std::collections::HashMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 use std::ops::Range;
 
 const LONG_MODE_BITNESS: u32 = 64;
@@ -162,7 +162,7 @@ impl<'image, 'bytes> ShapeReader<'image, 'bytes> {
     pub fn new(image: &'image Image<'bytes>) -> Self {
         Self {
             image,
-            shapes: HashMap::new(),
+            shapes: HashMap::default(),
         }
     }
 

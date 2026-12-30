@@ -120,9 +120,31 @@ pub struct ComputeRun {
     before_a_copy: NotWaitedFor,
     /// The game asked that dispatches from here on wait for the ones before.
     order_is_asked: bool,
+    /// The dispatch recorded next writes through nothing but textures the layer made, which stand
+    /// at one address: told for one dispatch, and forgotten with it.
+    the_next_writes_own_textures_only: bool,
+    /// A dispatch since the last wait that showed writes at other addresses may have written
+    /// memory that stands at a second address, or that another object shows.
+    written_at_other_addresses: bool,
     copy_count: u32,
     dispatch_count: u32,
     dispatch_from_record_count: u32,
+    /// Copies back of planes of depth that wait for more of their kind (`copies_back_may_wait`).
+    held_back: HeldBack,
+    /// The planes whose copies back are the last thing the run recorded, each with its texture of numbers,
+    /// mip and layers: until the run records anything else, the numbers hold these planes.
+    just_copied_back: Vec<(TextureHandle, TextureHandle, u32, u32, u32)>,
+}
+
+/// The copies behind dispatches of one pipeline that each wrote other planes, given together behind the last
+/// of them: one pair of barriers towards the queue for all (a gamble, 29 Dec: `docs/todo.md`).
+#[derive(Debug, Default)]
+struct HeldBack {
+    of: Option<PipelineHandle>,
+    planes: Vec<TextureHandle>,
+    commands: Vec<Command>,
+    /// The dispatch recorded next may stand in front of them.
+    the_next_dispatch_may_pass: bool,
 }
 
 /// A finished run: its list, for `PassHost::insert`.
@@ -151,9 +173,13 @@ impl ComputeRun {
             before_a_dispatch: NotWaitedFor::default(),
             before_a_copy: NotWaitedFor::default(),
             order_is_asked: false,
+            the_next_writes_own_textures_only: false,
+            written_at_other_addresses: false,
             copy_count: 0,
             dispatch_count: 0,
             dispatch_from_record_count: 0,
+            held_back: HeldBack::default(),
+            just_copied_back: Vec::new(),
         }
     }
 
@@ -167,7 +193,20 @@ impl ComputeRun {
 
     /// The game asks here that later dispatches see what the ones before wrote.
     pub fn later_dispatches_wait(&mut self) {
+        self.give_the_held_copies_back();
         self.order_is_asked = true;
+    }
+
+    /// Whether a wait between dispatches would, as the run stands, have to show writes at other
+    /// addresses: then what the next dispatch writes changes nothing, and nobody need find it out.
+    pub fn has_written_at_other_addresses(&self) -> bool {
+        self.written_at_other_addresses
+    }
+
+    /// The dispatch recorded next writes through textures of the layer's own alone: nothing of
+    /// the game's memory, which may stand at two addresses or under a second object.
+    pub fn the_next_dispatch_writes_own_textures_only(&mut self) {
+        self.the_next_writes_own_textures_only = true;
     }
 
     /// One dispatch of `pipeline` with the argument bytes staged for it. On an error the run
@@ -179,6 +218,10 @@ impl ComputeRun {
         argument_bytes: &[u8],
         counts: CountsOfTheDispatch,
     ) -> Result<(), NotRecorded> {
+        if !std::mem::take(&mut self.held_back.the_next_dispatch_may_pass) {
+            self.give_the_held_copies_back();
+        }
+        self.just_copied_back.clear();
         let arguments = match argument_bytes.is_empty() {
             true => None,
             false => {
@@ -200,10 +243,12 @@ impl ComputeRun {
             self.recorder.a_program_traces();
         }
         let order_is_asked = std::mem::take(&mut self.order_is_asked);
+        let writes_own_textures_only = std::mem::take(&mut self.the_next_writes_own_textures_only);
         if self.before_a_dispatch.holds_a_copy() || order_is_asked && self.before_a_dispatch.a_dispatch {
             let waited_for = std::mem::take(&mut self.before_a_dispatch);
             self.wait(waited_for.stages(), Stages::DISPATCH);
         }
+        self.written_at_other_addresses |= !writes_own_textures_only;
         self.before_a_dispatch.note_a_dispatch();
         self.before_a_copy.note_a_dispatch();
         if self.set.pipeline != Some(pipeline.handle) {
@@ -251,6 +296,8 @@ impl ComputeRun {
 
     /// One copy between two textures, after everything the run holds.
     pub fn copy(&mut self, copy: TextureCopy) {
+        self.give_the_held_copies_back();
+        self.just_copied_back.clear();
         if self.before_a_copy.a_dispatch || self.before_a_copy.meets(&copy) {
             let waited_for = std::mem::take(&mut self.before_a_copy);
             self.wait(waited_for.stages(), Stages::BLIT);
@@ -269,6 +316,62 @@ impl ComputeRun {
         if commands.is_empty() {
             return;
         }
+        self.give_the_held_copies_back();
+        self.given_whole(commands);
+    }
+
+    /// The copies back of a dispatch of `pipeline` that wrote `planes` wait: for a dispatch of the same pipeline
+    /// that writes other planes (`the_next_dispatch_may_stand_in_front`), and are given with its own; anything
+    /// else the run records, and its end, gives them first. `commands` as `copies_back` makes them: a barrier,
+    /// the copies, a barrier.
+    pub fn copies_back_may_wait(&mut self, pipeline: PipelineHandle, planes: &[TextureHandle], commands: &[Command]) {
+        if commands.len() < 3 {
+            return self.copies_given_whole(commands);
+        }
+        if self.held_back.of != Some(pipeline) {
+            self.give_the_held_copies_back();
+        }
+        let held = &mut self.held_back;
+        if held.commands.is_empty() {
+            held.commands.extend_from_slice(commands);
+        } else {
+            // Before the barrier that ends them.
+            let last = held.commands.pop();
+            held.commands.extend_from_slice(&commands[1..commands.len() - 1]);
+            held.commands.extend(last);
+        }
+        held.of = Some(pipeline);
+        held.planes.extend_from_slice(planes);
+    }
+
+    /// Whether the dispatch recorded next may stand in front of the copies that wait: it is of their
+    /// pipeline and writes none of their planes. Said for one dispatch.
+    pub fn the_next_dispatch_may_stand_in_front(&mut self, pipeline: PipelineHandle, planes: &[TextureHandle]) {
+        let held = &mut self.held_back;
+        held.the_next_dispatch_may_pass =
+            !held.commands.is_empty() && held.of == Some(pipeline) && planes.iter().all(|plane| !held.planes.contains(plane));
+    }
+
+    fn give_the_held_copies_back(&mut self) {
+        let held = std::mem::take(&mut self.held_back);
+        if !held.commands.is_empty() {
+            self.given_whole(&held.commands);
+        }
+    }
+
+    /// The copies back of `planes` (each with its texture of numbers, mip, first layer and layer count) were the
+    /// last thing given to the run. Forgotten with whatever the run records next.
+    pub fn these_were_just_copied_back(&mut self, planes: Vec<(TextureHandle, TextureHandle, u32, u32, u32)>) {
+        self.just_copied_back = planes;
+    }
+
+    /// Whether the copy back of this plane was the last thing the run recorded: its numbers hold it.
+    pub fn was_just_copied_back(&self, plane: &(TextureHandle, TextureHandle, u32, u32, u32)) -> bool {
+        self.just_copied_back.contains(plane)
+    }
+
+    fn given_whole(&mut self, commands: &[Command]) {
+        self.just_copied_back.clear();
         if !self.before_a_copy.is_nothing() {
             let waited_for = std::mem::take(&mut self.before_a_copy);
             self.wait(waited_for.stages(), Stages::BLIT);
@@ -282,16 +385,29 @@ impl ComputeRun {
         self.copy_count += 1;
     }
 
-    /// Later work of `before_stages` in the list waits for its earlier work of `after_stages`,
-    /// and sees what that wrote, also to memory that had another owner: the run is not told
-    /// which of the game's barriers are for aliased memory, so every wait of the run is one.
+    /// Later work of `before_stages` in the list waits for its earlier work of `after_stages`
+    /// and sees what that wrote. The heavy kind of wait, which also shows writes to memory that
+    /// another object or address shows, is asked wherever a copy is on either side, and between
+    /// dispatches where one of them since the last such wait wrote through anything but a texture
+    /// of the layer's own: the game's memory stands at two addresses, and every view of a buffer
+    /// has a texture buffer over it. A texture the layer made has one address and one owner, so a
+    /// dispatch that reads what dispatches wrote into such textures needs the plain wait only.
+    /// Work of other lists is behind the heavy wait every list begins with.
     fn wait(&mut self, after_stages: Stages, before_stages: Stages) {
         self.record_what_runs_side_by_side();
+        let between_dispatches = after_stages == Stages::DISPATCH && before_stages == Stages::DISPATCH;
+        let visibility = match between_dispatches && !self.written_at_other_addresses {
+            true => Visibility::Device,
+            false => Visibility::DeviceAndResourceAlias,
+        };
+        if between_dispatches {
+            self.written_at_other_addresses = false;
+        }
         self.recorder.record(Command::Barrier(Barrier {
             scope: BarrierScope::EncoderToEncoder,
             after_stages,
             before_stages,
-            visibility: Visibility::DeviceAndResourceAlias,
+            visibility,
         }));
     }
 
@@ -315,6 +431,7 @@ impl ComputeRun {
     }
 
     pub fn finish(mut self) -> FinishedRun {
+        self.give_the_held_copies_back();
         self.record_what_runs_side_by_side();
         FinishedRun {
             list: self.recorder.finish(),
@@ -483,6 +600,53 @@ mod tests {
             run.dispatch(&pipeline(7), of_the_last, &[], GIVEN([1, 1, 1])).unwrap();
             assert_eq!(run.finish().list.waits_for_ray_structures(), traces);
         }
+    }
+
+    #[test]
+    fn a_wait_between_dispatches_is_the_heavy_one_only_behind_a_write_at_other_addresses() {
+        let visibilities = |own_textures_only: [bool; 4]| -> Vec<Visibility> {
+            let mut run = ComputeRun::new();
+            for own in own_textures_only {
+                run.later_dispatches_wait();
+                if own {
+                    run.the_next_dispatch_writes_own_textures_only();
+                }
+                dispatch_into(&mut run);
+            }
+            let (commands, _) = commands_of(run);
+            let waits = commands.into_iter().filter_map(|command| match command {
+                Command::Barrier(barrier) => Some(barrier.visibility),
+                _ => None,
+            });
+            waits.collect()
+        };
+        let (plain, heavy) = (Visibility::Device, Visibility::DeviceAndResourceAlias);
+        // Nobody says what the dispatches write: every wait is the heavy one, as before.
+        assert_eq!(visibilities([false; 4]), [heavy; 3]);
+        assert_eq!(visibilities([true; 4]), [plain; 3]);
+        // The wait behind the write at other addresses is heavy, and the ones after it are not.
+        assert_eq!(visibilities([true, false, true, true]), [plain, heavy, plain]);
+        // What the last dispatch writes is behind every wait of the run.
+        assert_eq!(visibilities([true, true, true, false]), [plain; 3]);
+    }
+
+    #[test]
+    fn a_wait_with_a_copy_on_either_side_stays_heavy() {
+        let mut run = ComputeRun::new();
+        run.the_next_dispatch_writes_own_textures_only();
+        dispatch_into(&mut run);
+        run.copy(whole(1, 2));
+        run.the_next_dispatch_writes_own_textures_only();
+        dispatch_into(&mut run);
+        let (commands, _) = commands_of(run);
+        let waits: Vec<Visibility> = commands
+            .into_iter()
+            .filter_map(|command| match command {
+                Command::Barrier(barrier) => Some(barrier.visibility),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(waits, [Visibility::DeviceAndResourceAlias; 2]);
     }
 
     #[test]

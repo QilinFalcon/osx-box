@@ -9,7 +9,7 @@ use crate::memory::pieces::InABuffer;
 use crate::pass::host::BytesOfTheGame;
 use graphics_layer_metal::list::BufferHandle;
 use rangemap::RangeMap;
-use std::collections::HashMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

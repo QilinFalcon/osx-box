@@ -23,7 +23,8 @@ use crate::resources::places::PlacesError;
 use crate::resources::resource::{ResourcePlaces, read_resource};
 use crate::resources::texture::{TexturePlaces, read_texture};
 use graphics_layer_metal::render_pass::TextureHandle;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 /// Why no texture is given for an object.

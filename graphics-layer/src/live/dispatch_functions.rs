@@ -127,7 +127,29 @@ fn record_of_call(call: &DispatchCall) -> Option<RecordLies> {
     }
 }
 
+thread_local! {
+    /// The dispatches this thread records now are left out: see `leave_out_while`.
+    static LEFT_OUT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// How many dispatches were left out so far.
+pub static DISPATCHES_LEFT_OUT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// What `record` makes the game record on this thread goes in without its compute dispatches:
+/// states, waits and what the game notes for itself stay as they are, the GPU does none of the
+/// work. For work whose results nothing in the frame takes.
+pub fn leave_out_while<R>(record: impl FnOnce() -> R) -> R {
+    let before = LEFT_OUT.replace(true);
+    let result = record();
+    LEFT_OUT.set(before);
+    result
+}
+
 fn dispatch(form: DispatchForm, kind: ContextKind, context: usize, call: DispatchCall) {
+    if LEFT_OUT.get() {
+        DISPATCHES_LEFT_OUT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        return;
+    }
     // Read before anything of the game is called: an inner function's gate notes its own.
     let place = super::places_of_passes::where_the_call_returns_to();
     let routed = routed_dispatch(form, kind)

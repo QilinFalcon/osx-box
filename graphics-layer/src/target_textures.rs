@@ -27,7 +27,8 @@ use graphics_layer_metal::pixel_format::TargetPixelFormat;
 use graphics_layer_metal::render_pass::TextureHandle;
 use graphics_layer_metal::target_texture::TargetTextureDescription;
 use graphics_layer_metal::texture_view::ViewTextureType;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 
 /// Why there is no view of a texture of the game's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -168,7 +169,7 @@ impl<M: TargetTextureMaker> TargetTextures<M> {
     pub fn new(maker: M) -> Self {
         Self {
             maker,
-            made: HashMap::new(),
+            made: HashMap::default(),
             going: Waiting::default(),
             hidden: Waiting::default(),
             counts: Counts::default(),

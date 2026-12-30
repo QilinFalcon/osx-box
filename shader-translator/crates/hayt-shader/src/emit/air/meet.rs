@@ -166,11 +166,11 @@ fn places_of(air: &AirModule, done: &HashSet<u32>) -> Option<(Vec<Place>, V)> {
     Some((places, thread))
 }
 
-/// A trial (`HAYT_MEET_FIRSTS`), off: first-lane reads meet too. Measured in the game on 29 Dec 2026
-/// (ten more programs, five sun-shadow variants with 7 to 9 rounds among them): no faster, by eye
-/// a frame or two slower, and no recorded dispatch proves the exchange.
+/// Whether first-lane reads meet too. Never: measured in the game on 29 Dec 2026 (ten more
+/// programs, five sun-shadow variants with 7 to 9 rounds among them) it was no faster, no recorded
+/// dispatch proves the exchange, and the road flickered in a build with it.
 pub(crate) fn first_lanes_too() -> bool {
-    std::env::var_os("HAYT_MEET_FIRSTS").is_some()
+    false
 }
 
 /// The program's end, for the trials' words.

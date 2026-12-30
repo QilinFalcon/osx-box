@@ -45,6 +45,14 @@ static double inStepsOfTheDisplay(double seconds) {
     id<MTLRenderPipelineState> _pipeline;
     MTLPixelFormat _formatOfThePipeline;
     double _theFrameBeforeWasFinishedAt, _pace;
+    // GRAPHICS_LAYER_PACE_BY_THE_SCREEN=1: the time a made frame is asked to stand is set right by what the screen
+    // did. `presentAfterMinimumDuration` counts from when the present is scheduled, not from when the made frame
+    // was lit, so the two can come out closer or farther than asked. The times both were on the screen
+    // (`presentedTime`) say by how much; the next pair is asked for that much more or less, a millisecond at most
+    // a pair, never under -4 ms nor over 10 ms or half of what is wanted.
+    _Atomic(double) _correctionOfThePace;
+    _Atomic(double) _madeWasOnTheScreenAt;
+    _Atomic(double) _wantedBetweenThePair;
 }
 
 - (nullable instancetype)initWithDevice:(id<MTLDevice>)device gamesQueue:(SeamsQueue *)gamesQueue {
@@ -133,6 +141,12 @@ static double inStepsOfTheDisplay(double seconds) {
             double aMadeFrameStands = inStepsOfTheDisplay([self halfThePaceAt:CACurrentMediaTime()]);
             uint64_t last = atomic_load(&self->_lastHandedOver);
             bool theNextIsFinished = last > commit && self->_gamesQueue.finishedCommit >= last;
+            static int byTheScreen = -1;
+            if (byTheScreen < 0) byTheScreen = getenv("GRAPHICS_LAYER_PACE_BY_THE_SCREEN") != NULL;
+            if (byTheScreen && aMadeFrameStands > 0) {
+                atomic_store(&self->_wantedBetweenThePair, aMadeFrameStands);
+                aMadeFrameStands = fmax(0.004, fmin(0.035, aMadeFrameStands + atomic_load(&self->_correctionOfThePace)));
+            }
             bool madeIsShown = withAMadeFrame && !theNextIsFinished && [self put:pictures.made of:pictures on:layer after:0 commit:commit];
             if (withAMadeFrame) atomic_fetch_add_explicit(madeIsShown ? shown : notShown, 1, memory_order_relaxed);
             if (![self put:pictures.picture of:pictures on:layer after:madeIsShown ? aMadeFrameStands : 0 commit:commit])
@@ -191,6 +205,26 @@ static double inStepsOfTheDisplay(double seconds) {
     pictures.lastRead = [_queue commit:open];
     [_queue.metalQueue signalDrawable:drawable];
     seamsSayWhenItIsOnTheScreen(drawable, commit, texture == pictures.made);
+    if (atomic_load(&_wantedBetweenThePair) > 0) {
+        const bool isMade = texture == pictures.made;
+        __weak SeamsScreen *weak = self;
+        [drawable addPresentedHandler:^(id<MTLDrawable> shown) {
+            SeamsScreen *screen = weak;
+            const double at = shown.presentedTime;
+            if (!screen || at <= 0) return;
+            if (isMade) {
+                atomic_store(&screen->_madeWasOnTheScreenAt, at);
+                return;
+            }
+            const double madeAt = atomic_exchange(&screen->_madeWasOnTheScreenAt, 0.0), wanted = atomic_load(&screen->_wantedBetweenThePair);
+            const double stood = at - madeAt;
+            if (madeAt <= 0 || !(stood > 0 && stood < 2 * wanted)) return;
+            const double off = wanted - stood;
+            if (fabs(off) < 0.0005) return;
+            const double step = fmax(-0.001, fmin(0.001, off * 0.2));
+            atomic_store(&screen->_correctionOfThePace, fmax(-0.004, fmin(fmin(0.010, wanted * 0.5), atomic_load(&screen->_correctionOfThePace) + step)));
+        }];
+    }
     if (seconds > 0) [drawable presentAfterMinimumDuration:seconds];
     else [drawable present];
     return true;

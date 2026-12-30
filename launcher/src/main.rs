@@ -12,7 +12,21 @@ mod trainer;
 use guard::Guard;
 use lexopt::prelude::*;
 use progress_window::Progress;
-use settings::Settings;
+use settings::{Interpolator, Settings};
+
+/// What the graphics layer reads to make the frames between itself, as they were confirmed in play on 30 Dec 2026:
+/// the mask that asks whether the two ends move alike, the engine's cameras, the kernels, both fields, the other
+/// picture, the fused passes, and presents paced by the screen. Without the first the layer asks Metal's interpolator.
+const OUR_INTERPOLATOR: [(&str, &str); 8] = [
+    ("GRAPHICS_LAYER_OWN_FRAMES_BETWEEN", "1"),
+    ("GRAPHICS_LAYER_OWN_BETWEEN_VARIANT", "183"),
+    ("GRAPHICS_LAYER_ENGINE_CAMERAS", "1"),
+    ("GRAPHICS_LAYER_OWN_BETWEEN_BY_KERNELS", "1"),
+    ("GRAPHICS_LAYER_OWN_BETWEEN_TWO_FIELDS", "1"),
+    ("GRAPHICS_LAYER_OWN_BETWEEN_OTHER_PICTURE", "1"),
+    ("GRAPHICS_LAYER_OWN_BETWEEN_FUSED", "1"),
+    ("GRAPHICS_LAYER_PACE_BY_THE_SCREEN", "1"),
+];
 use trainer::Trainer;
 use std::error::Error;
 use std::ffi::OsString;
@@ -153,6 +167,14 @@ impl Start {
             .env("FEX_DISKCACHEMAXFILESIZE", (4_u64 << 30).to_string())
             // It ends at 2048 pages of code, and the game has over ten times that.
             .env("FEX_DISABLEL2CACHE", "1");
+        if settings.frames_between && settings.interpolator == Interpolator::Ours {
+            // A value set before the launcher was called stays: a run can try another.
+            for (name, value) in OUR_INTERPOLATOR {
+                if std::env::var_os(name).is_none() {
+                    wine.env(name, value);
+                }
+            }
+        }
         if settings.upscaler {
             wine.env("HOST_DRAWN_SIZE", settings.drawn.to_string());
         }

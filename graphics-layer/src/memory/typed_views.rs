@@ -4,7 +4,8 @@
 //! writes another over it, so what the records show is looked through from time to time
 //! (`Looks`).
 use graphics_layer_metal::library_memory::{MadeTexture, TexelsOfABuffer};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
+use graphics_layer_metal::fast_hash::{Set as HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// How many looks through the records have ended.
@@ -159,7 +160,7 @@ mod tests {
         for (number, offset) in [(1, 0), (2, 64), (3, 128)] {
             views.keep(words(offset, 4), made(number), Looks(0));
         }
-        let shown = HashSet::from([1]);
+        let shown = HashSet::from_iter([1]);
         assert_eq!(
             views.take_those_shown_by_none(&shown, Looks(0)),
             [],

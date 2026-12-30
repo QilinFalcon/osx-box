@@ -5,24 +5,25 @@
 
 use super::*;
 
-/// 1 / (2^w - 1) as a sum: the first part so short that a whole number of `w`
-/// bits times it is exact, the second what is missing. The sum of the two
-/// products is then the quotient rounded once, fused or not.
-fn norm_scale(w: u32) -> (f32, f32) {
-    let whole = 1.0 / f64::from((1u32 << w) - 1);
-    let short = f64::from_bits(whole.to_bits() & (!0 << (f64::MANTISSA_DIGITS - f32::MANTISSA_DIGITS + w)));
-    (short as f32, (whole - short) as f32)
+// Split 1/(2^w - 1) so that every in-range integer times the high part
+// is exact. The rounded low product corrects the last bit of the sum.
+fn norm_scale(w: u32) -> (u32, u32) {
+    match w {
+        2 => (0x3eaa_aaa8, 0x33aa_aaab),
+        8 => (0x3b80_8000, 0x3380_8081),
+        10 => (0x3a80_2000, 0x3080_2008),
+        15 => (0x3800_0000, 0x3080_0100),
+        _ => unreachable!(),
+    }
 }
 
 impl Lower<'_> {
-    /// `x / (2^w - 1)` for a signed whole number of up to `w` bits, as float
-    /// bits, rounded as the console's typed loads do.
-    fn normalized(&mut self, x: V, w: u32) -> V {
-        let (short, rest) = norm_scale(w);
+    fn split_norm(&mut self, x: V, w: u32) -> V {
+        let (hi, lo) = norm_scale(w);
         let f = self.s.m.cast(self.cur, Cast::SiToFp, x, self.s.t.f32);
-        let (short, rest) = (self.s.m.f32(short.to_bits()), self.s.m.f32(rest.to_bits()));
-        let rest = self.s.m.bin(self.cur, Bin::Mul, f, rest);
-        let r = self.fmad(f, short, rest);
+        let (hi, lo) = (self.s.m.f32(hi), self.s.m.f32(lo));
+        let err = self.s.m.bin(self.cur, Bin::Mul, f, lo);
+        let r = self.fmad(f, hi, err);
         self.as_int(r)
     }
 
@@ -144,15 +145,64 @@ impl Lower<'_> {
                 l.s.m.bin(c, Bin::AShr, t, k)
             };
             let f32t = self.s.t.f32;
+            // A normalized format's ends are exactly 1.0 and -1.0. The host
+            // may divide through a reciprocal and land just below 1.0: RDNA
+            // 4 loaded 16_16_UNORM's 65535 as the half 0x3BFF, not 0x3C00.
             let x = match numeric {
-                Numeric::Unorm => self.normalized(field, w),
-                Numeric::Snorm => {
-                    // The two lowest codes are both -1.
+                Numeric::Unorm if self.x.mac.native_metal && matches!(w, 2 | 8 | 10) => {
+                    self.split_norm(field, w)
+                }
+                Numeric::Snorm if self.x.mac.native_metal && w == 16 => {
                     let s = signed(self);
-                    let lowest = self.s.m.i32((1u32 << (w - 1)).wrapping_neg() + 1);
-                    let below = self.s.m.cmp(c, pred::SLT, s, lowest);
-                    let s = self.s.m.select(c, below, lowest, s);
-                    self.normalized(s, w - 1)
+                    // The two lowest codes both represent -1.
+                    let floor = self.s.m.i32((-32767i32) as u32);
+                    let min = self.s.m.cmp(c, pred::SLT, s, floor);
+                    let s = self.s.m.select(c, min, floor, s);
+                    self.split_norm(s, 15)
+                }
+                Numeric::Unorm => {
+                    let top = (1u64 << w) - 1;
+                    let q = if w <= 16 {
+                        let q = self.norm_quotient(field, w);
+                        self.as_float(q)
+                    } else {
+                        let f = self.s.m.cast(c, Cast::UiToFp, field, f32t);
+                        let max = self.s.m.f32((top as f32).to_bits());
+                        self.s.m.bin(c, Bin::SDiv, f, max)
+                    };
+                    let (high, one) = (self.s.m.i32(top as u32), self.s.m.f32(1.0f32.to_bits()));
+                    let at_top = self.s.m.cmp(c, pred::EQ, field, high);
+                    let q = self.s.m.select(c, at_top, one, q);
+                    float(self, q)
+                }
+                Numeric::Snorm => {
+                    let s = signed(self);
+                    let top = (1u32 << (w - 1)) - 1;
+                    let q = if w <= 17 {
+                        // The magnitude's quotient, signed (codes at and
+                        // below -top are -1.0 below).
+                        let (zero, sign) = (self.s.m.i32(0), self.s.m.i32(0x8000_0000));
+                        let neg = self.s.m.cmp(c, pred::SLT, s, zero);
+                        let minus = self.s.m.bin(c, Bin::Sub, zero, s);
+                        let m = self.s.m.select(c, neg, minus, s);
+                        let q = self.norm_quotient(m, w - 1);
+                        let sign = self.s.m.select(c, neg, sign, zero);
+                        let q = self.s.m.bin(c, Bin::Or, q, sign);
+                        self.as_float(q)
+                    } else {
+                        let f = self.s.m.cast(c, Cast::SiToFp, s, f32t);
+                        let max = self.s.m.f32((top as f32).to_bits());
+                        self.s.m.bin(c, Bin::SDiv, f, max)
+                    };
+                    // The lowest value is -1.0 too, as is the one above it.
+                    let (high, one) = (self.s.m.i32(top), self.s.m.f32(1.0f32.to_bits()));
+                    let at_top = self.s.m.cmp(c, pred::SGE, s, high);
+                    let q = self.s.m.select(c, at_top, one, q);
+                    let low = self.s.m.i32(top.wrapping_neg());
+                    let minus_one = self.s.m.f32((-1.0f32).to_bits());
+                    let at_bottom = self.s.m.cmp(c, pred::SLE, s, low);
+                    let q = self.s.m.select(c, at_bottom, minus_one, q);
+                    float(self, q)
                 }
                 Numeric::Uscaled => {
                     let f = self.s.m.cast(c, Cast::UiToFp, field, f32t);
@@ -854,17 +904,29 @@ impl Lower<'_> {
 mod tests {
     use super::norm_scale;
 
+    fn check(code: i32, width: u32) {
+        let (hi, lo) = norm_scale(width);
+        let (hi, lo) = (f32::from_bits(hi), f32::from_bits(lo));
+        let x = code as f32;
+        let expected = (f64::from(code) / f64::from((1 << width) - 1)) as f32;
+        assert_eq!(f64::from(x * hi), f64::from(x) * f64::from(hi));
+        assert_eq!((x * hi + x * lo).to_bits(), expected.to_bits());
+        assert_eq!(x.mul_add(hi, x * lo).to_bits(), expected.to_bits());
+    }
+
     #[test]
-    fn a_normalized_number_of_any_width_is_rounded_as_the_console_does() {
-        for w in 1..=16 {
-            let (short, rest) = norm_scale(w);
-            let most = (1i32 << w) - 1;
-            for code in -most..=most {
-                let x = code as f32;
-                let wanted = (f64::from(code) / f64::from(most)) as f32;
-                assert_eq!((x * short + x * rest).to_bits(), wanted.to_bits(), "{code} of {w} bits");
-                assert_eq!(x.mul_add(short, x * rest).to_bits(), wanted.to_bits(), "{code} of {w} bits, fused");
+    fn metal_unorm_rounds_every_code() {
+        for width in [2, 8, 10] {
+            for code in 0..1 << width {
+                check(code, width);
             }
+        }
+    }
+
+    #[test]
+    fn metal_snorm16_rounds_every_code() {
+        for code in i16::MIN..=i16::MAX {
+            check(i32::from(code).max(-32767), 15);
         }
     }
 }

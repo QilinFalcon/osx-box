@@ -753,7 +753,6 @@ fn fitted_order(start: u32, slots: &[Option<Vec<u8>>], free: &[Vec<u8>]) -> Vec<
     order
 }
 
-/// For Apple's converter ([`Lower::mesh_prologue`]).
 /// Each lane initializes one primitive and can replace only that primitive.
 /// Keep the declared maxima for the signature, but do not ask the rasterizer
 /// to draw indices no lane could have written.
@@ -802,22 +801,9 @@ impl Lower<'_> {
         }
     }
 
-    /// Mesh: the allocation request of the first lane: vertices in the low 12
-    /// bits, primitives above them. Every lane below the count exports its
-    /// primitive, and a program that finds its counts out of range asks for
-    /// one, which its first lane culls. Metal takes the count from any one
-    /// thread at any time. DXIL wants one call ahead of every output, and
-    /// Apple's converter holds it to that ([`Lower::mesh_prologue`]).
-    pub(super) fn announce_primitives(&mut self, counts: V) {
-        let (vertices, void) = (self.s.mesh.expect("mesh").max_vertices, self.s.t.void);
-        let (vertices, shift, mask) = (self.s.m.i32(vertices), self.s.m.i32(12), self.s.m.i32(0x1FF));
-        let primitives = self.s.m.bin(self.cur, Bin::LShr, counts, shift);
-        let primitives = self.s.m.bin(self.cur, Bin::And, primitives, mask);
-        self.s.op(self.cur, "setMeshOutputCounts", Attr::NoUnwind, void, 168, &[vertices, primitives]);
-    }
-
-    /// Mesh, for Apple's converter: the counts and the primitives no lane
-    /// exports, as many as there can be.
+    /// Mesh: the counts and the primitives no lane exports. The console's
+    /// counts come from one lane's allocation request, which DXIL cannot
+    /// express (one call, dominating every output write).
     // Each lane first culls its primitive (all indices 0, zero area)
     // so a lane that never exports a primitive leaves nothing visible.
     pub(super) fn mesh_prologue(&mut self, mesh: Mesh) -> Result<(), Why> {
@@ -827,9 +813,6 @@ impl Lower<'_> {
         }
         if threads > 128 || mesh.max_vertices > 256 || mesh.max_primitives > 256 {
             return Err("a mesh shader beyond the host's limits");
-        }
-        if self.announces_primitives {
-            return Ok(());
         }
         let void = self.s.t.void;
         let e = self.s.entry;

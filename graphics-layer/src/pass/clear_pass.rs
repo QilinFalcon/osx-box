@@ -20,7 +20,7 @@ use super::render_run::{ColourFacts, DepthFacts, FinishedPass, RenderRun, Target
 use crate::resources::clear::ClearedTargets;
 use crate::resources::parts::{NamedParts, named_parts};
 use crate::resources::tracking::ClearValue;
-use graphics_layer_metal::render_pass::{AtEnd, AtStart, PassTargets};
+use graphics_layer_metal::render_pass::{AtEnd, AtStart};
 
 /// The planes of a target a clear reaches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -153,61 +153,10 @@ pub fn targets_of_a_clear(clear: &ClearOfATarget, read: ClearedTexture) -> Resul
     })
 }
 
-/// The clear as a finished pass without a draw, and the targets its list says.
-pub fn pass_of_a_clear(targets: &TargetsAsked) -> Result<(PassTargets, FinishedPass), ClearNotMade> {
+/// The clear as a finished pass without a draw.
+pub fn pass_of_a_clear(targets: &TargetsAsked) -> Result<FinishedPass, ClearNotMade> {
     // A pass without a draw sets no depth-stencil state.
-    RenderRun::begin(targets)
-        .map(|run| (run.targets().clone(), run.finish()))
-        .map_err(ClearNotMade::Targets)
-}
-
-/// The targets of `pass` with the clear of `clear` as their start, where the pass may take the
-/// clear over: `clear` are the targets of a pass that only clears and stores, `pass` those of
-/// the pass that stands next in the same list, with nothing between the two.
-///
-/// It may when every plane the clear clears is a plane the pass attaches, of the same level
-/// and layer of the same texture, and keeps at its start: then the pass after the clear reads
-/// exactly what the clear wrote, over the whole target, which is what a cleared start gives
-/// it. A plane the pass starts undefined or cleared, a plane it does not attach, and a pass
-/// whose shader picks the layer are refused: nothing at all is taken over then.
-pub fn started_by_the_clear(pass: &PassTargets, clear: &PassTargets) -> Option<PassTargets> {
-    if pass.array_length != 0 || clear.array_length != 0 {
-        return None;
-    }
-    let mut started = pass.clone();
-    let mut taken = false;
-    for cleared in clear.colours.iter().flatten() {
-        let AtStart::Cleared(value) = cleared.at_start else {
-            return None;
-        };
-        let slot = started
-            .colours
-            .iter_mut()
-            .flatten()
-            .find(|colour| colour.part == cleared.part && colour.at_start == AtStart::Kept)?;
-        slot.at_start = AtStart::Cleared(value);
-        taken = true;
-    }
-    if let Some(cleared) = clear.depth {
-        let depth = started.depth.as_mut().filter(|depth| depth.part == cleared.part)?;
-        match cleared.depth_at_start {
-            AtStart::Cleared(value) if depth.depth_at_start == AtStart::Kept => {
-                depth.depth_at_start = AtStart::Cleared(value);
-                taken = true;
-            }
-            AtStart::Kept => {}
-            _ => return None,
-        }
-        match (cleared.stencil, depth.stencil.as_mut()) {
-            (Some((AtStart::Cleared(value), _)), Some((at_start, _))) if *at_start == AtStart::Kept => {
-                *at_start = AtStart::Cleared(value);
-                taken = true;
-            }
-            (Some((AtStart::Kept, _)), _) | (None, _) => {}
-            _ => return None,
-        }
-    }
-    taken.then_some(started)
+    RenderRun::begin(targets).map(RenderRun::finish).map_err(ClearNotMade::Targets)
 }
 
 #[cfg(test)]
@@ -346,99 +295,5 @@ mod tests {
         }
         // One layer of two is a pass.
         assert!(targets_of_a_clear(&depth_clear(one_part(2), true, false), read(2, false, Some(DEPTH_AND_STENCIL))).is_ok());
-    }
-
-    use graphics_layer_metal::render_pass::{ColourTarget, DepthTarget, TextureHandle, TexturePart};
-
-    fn part(texture: u64) -> TexturePart {
-        TexturePart {
-            texture: TextureHandle(texture),
-            mip_level: 0,
-            layer: 0,
-        }
-    }
-
-    fn colour(texture: u64, at_start: AtStart<[f64; 4]>) -> Option<ColourTarget> {
-        Some(ColourTarget {
-            part: part(texture),
-            at_start,
-            at_end: AtEnd::Stored,
-        })
-    }
-
-    fn depth(texture: u64, depth_at_start: AtStart<f64>, stencil: Option<AtStart<u32>>) -> Option<DepthTarget> {
-        Some(DepthTarget {
-            part: part(texture),
-            depth_at_start,
-            depth_at_end: AtEnd::Stored,
-            stencil: stencil.map(|at_start| (at_start, AtEnd::Stored)),
-        })
-    }
-
-    fn targets(colours: Vec<Option<ColourTarget>>, depth: Option<DepthTarget>) -> PassTargets {
-        PassTargets {
-            colours,
-            depth,
-            array_length: 0,
-        }
-    }
-
-    const VALUE: [f64; 4] = [0.25, 0.5, 0.75, 1.0];
-
-    #[test]
-    fn a_pass_that_keeps_the_cleared_target_starts_with_the_clear() {
-        let pass = targets(vec![colour(1, AtStart::Kept), None, colour(2, AtStart::Kept)], depth(9, AtStart::Kept, Some(AtStart::Kept)));
-        let started = started_by_the_clear(&pass, &targets(vec![colour(2, AtStart::Cleared(VALUE))], None)).unwrap();
-        assert_eq!(started.colours, vec![colour(1, AtStart::Kept), None, colour(2, AtStart::Cleared(VALUE))]);
-        assert_eq!(started.depth, pass.depth);
-
-        // Depth alone: the stencil plane the clear did not reach stays kept.
-        let depth_alone = targets(Vec::new(), depth(9, AtStart::Cleared(1.0), Some(AtStart::Kept)));
-        let started = started_by_the_clear(&pass, &depth_alone).unwrap();
-        assert_eq!(started.depth, depth(9, AtStart::Cleared(1.0), Some(AtStart::Kept)));
-        assert_eq!(started.colours, pass.colours);
-
-        let both = targets(Vec::new(), depth(9, AtStart::Cleared(0.0), Some(AtStart::Cleared(7))));
-        assert_eq!(started_by_the_clear(&pass, &both).unwrap().depth, depth(9, AtStart::Cleared(0.0), Some(AtStart::Cleared(7))));
-    }
-
-    #[test]
-    fn each_thing_that_differs_keeps_the_clear_a_pass_alone() {
-        let cleared = targets(vec![colour(2, AtStart::Cleared(VALUE))], None);
-        let keeps = |texture: u64| targets(vec![colour(texture, AtStart::Kept)], None);
-        assert!(started_by_the_clear(&keeps(2), &cleared).is_some());
-        // Another texture, another level, another layer.
-        assert_eq!(started_by_the_clear(&keeps(3), &cleared), None);
-        for other_part in [TexturePart { mip_level: 1, ..part(2) }, TexturePart { layer: 1, ..part(2) }] {
-            let mut pass = keeps(2);
-            pass.colours[0].as_mut().unwrap().part = other_part;
-            assert_eq!(started_by_the_clear(&pass, &cleared), None);
-        }
-        // A start that is not "kept": the pass says the contents are lost, or clears itself.
-        for at_start in [AtStart::Undefined, AtStart::Cleared([0.0; 4])] {
-            assert_eq!(started_by_the_clear(&targets(vec![colour(2, at_start)], None), &cleared), None);
-        }
-        // A pass whose shader picks the layer.
-        let layered = PassTargets { array_length: 6, ..keeps(2) };
-        assert_eq!(started_by_the_clear(&layered, &cleared), None);
-        // The target is the depth target of the pass, not a colour target, and the other way round.
-        assert_eq!(started_by_the_clear(&targets(Vec::new(), depth(2, AtStart::Kept, None)), &cleared), None);
-        let depth_cleared = targets(Vec::new(), depth(2, AtStart::Cleared(1.0), None));
-        assert_eq!(started_by_the_clear(&keeps(2), &depth_cleared), None);
-
-        // Depth and stencil cleared, and the pass keeps only one of them or has no stencil: nothing
-        // at all is taken over.
-        let both = targets(Vec::new(), depth(9, AtStart::Cleared(1.0), Some(AtStart::Cleared(0))));
-        for of_the_pass in [
-            depth(9, AtStart::Kept, Some(AtStart::Undefined)),
-            depth(9, AtStart::Undefined, Some(AtStart::Kept)),
-            depth(9, AtStart::Kept, None),
-            depth(8, AtStart::Kept, Some(AtStart::Kept)),
-        ] {
-            assert_eq!(started_by_the_clear(&targets(Vec::new(), of_the_pass), &both), None);
-        }
-        // A pass that only keeps (a clear that reaches no plane) takes nothing over.
-        let nothing = targets(Vec::new(), depth(9, AtStart::Kept, Some(AtStart::Kept)));
-        assert_eq!(started_by_the_clear(&targets(Vec::new(), depth(9, AtStart::Kept, Some(AtStart::Kept))), &nothing), None);
     }
 }

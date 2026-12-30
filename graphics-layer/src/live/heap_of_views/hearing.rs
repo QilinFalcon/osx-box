@@ -8,7 +8,7 @@
 //! the order heard, and said to the heap when it is made.
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use std::collections::HashSet;
+use graphics_layer_metal::fast_hash::{Set as HashSet};
 
 /// A choice: how many records heard before the layer has its heap are kept for it. One more
 /// is lost and counted, and a table it is copied into is never clean.

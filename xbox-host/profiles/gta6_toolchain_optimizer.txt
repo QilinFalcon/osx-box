@@ -1,0 +1,36 @@
+# Compute programs whose library goes through Apple's toolchain after the translator made it, where
+# `HOST_TRANSLATOR_TRIALS` names `toolchain_optimizer`:
+#   link      through the linker alone (`metallib`), which tidies the code
+#   optimize  through the optimizer (`metal-opt -O2`) and then the linker
+# Each was faster that way in four interleaved timings of the recorded street frame, on libraries
+# made with group_alike, halves_meet, checks_on_32_bits and one_counter, and wrote the same bytes
+# (CS_Gather_Classified_10 and _8: the same in all outputs that are the same from run to run).
+# <first digits of the BLAKE3 of the container> <way> <name> <ms before> <ms after>
+
+0184869d6e47e5fa link     CS_Gather_Classified_8 0.3852 0.3770
+0908c3a85098c08c optimize CS_CloudDensityField 0.1825 0.1804
+117143a278e9a631 optimize CS_ScreenSpaceBentConesCheckerboard 0.2031 0.2022
+191ecaed66eea3b1 link     CS_ShadowRenderTiledCascades 0.4670 0.4437
+26b8bbb2e7ae4dc6 optimize CS_SkyView 0.0486 0.0485
+2dc364df5d3278b8 optimize CS_FinalGather_0_1_1_0 0.4488 0.4437
+2fe078146e7045ff optimize CS_Primary_Shade 0.1230 0.1182
+348e1e8c414c7eca optimize CS_SkyMain 0.0624 0.0617
+545138fdb1d94e1b optimize CS_MultipleScattering 0.0523 0.0518
+5964b734c70b91eb optimize CS_VarianceFilterAlpha 0.0576 0.0550
+5b6eed17c131f881 optimize CS_InterpolateStrands 0.0299 0.0284
+5c6224a6bc3a4066 optimize CS_AlphaTransmissionDepthTileGenerationMip1 0.0478 0.0465
+65de113e23fa4fdd link     CS_ShadowRenderTiledMisc 0.0246 0.0232
+6bb493a39685ddcc optimize CS_ScreenProbes_Inject 0.1215 0.1164
+940c2635dc1312f4 optimize CS_FinalGather_1_1_1_0 0.1248 0.1232
+982f3cccd5c04294 optimize CS_ReconstructRaymarchClassifiedNoAlpha 0.2024 0.1955
+9938c251a313fe28 optimize CS_SkyRadianceCache 0.0819 0.0794
+9f017d9011377efa optimize CS_BatchCullPreSkinnedMeshlets 0.0195 0.0193
+a3d1a26ad0c8c2cd optimize CS_GeneratePrecisionVolume 0.0606 0.0594
+a64f464c720ebaed link     CS_CloudMultiScatteringCache_TimeSliced 0.0662 0.0648
+b1317a69b11072be optimize CS_VirtualTable_SortJobs 0.0068 0.0066
+b48d48f8304e5bd3 optimize CS_ScreenProbe_RayMiss 0.0733 0.0721
+bba90b2f0ff2eada link     CS_Gather_Classified_9 0.1023 0.1008
+cb6adcc6da2613ff optimize CS_ScreenProbes_EvaluateRayRequests_RayBinning 0.0277 0.0272
+ce30cb330ef34306 link     CS_Gather_Classified_10 0.7534 0.7386
+de460401bbd12c39 optimize CS_InitDepthPyramidWithCpuOcclusion3x4 0.0483 0.0402
+ef05293f6107fc99 optimize CS_DensityShadowMapCheckerboard 0.1011 0.1003

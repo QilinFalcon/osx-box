@@ -13,7 +13,7 @@ use crate::translation::viewport_scissor::TargetExtent;
 use graphics_layer_metal::arguments::{LaidOutParameter, LaidOutStage, WordSource};
 use graphics_layer_metal::list::{Command, PipelineHandle, RenderStage};
 use graphics_layer_metal::pass_list::InPass;
-use graphics_layer_metal::render_pass::{AtEnd, AtStart, PassCommand, PassTargets, TextureHandle};
+use graphics_layer_metal::render_pass::{AtEnd, AtStart, PassCommand, TextureHandle};
 use std::cell::Cell;
 use std::sync::Mutex;
 
@@ -740,83 +740,5 @@ fn a_pass_without_a_target_goes_on_as_any_other() {
         at.pipeline.set(Ok(NOT_THE_HOSTS));
         assert!(left_out_for(&bench.draw(LIST, &no_target, VERTICES, &at), "no pipeline"));
         assert!(!OPEN.with_borrow(Option::is_some));
-    });
-}
-
-fn a_clear_of(texture: u64) -> (PassTargets, graphics_layer_metal::list::RecordedList) {
-    let targets = PassTargets {
-        colours: vec![Some(graphics_layer_metal::render_pass::ColourTarget {
-            part: graphics_layer_metal::render_pass::TexturePart {
-                texture: TextureHandle(texture),
-                mip_level: 0,
-                layer: 0,
-            },
-            at_start: AtStart::Cleared([0.0, 0.0, 0.0, 1.0]),
-            at_end: AtEnd::Stored,
-        })],
-        depth: None,
-        array_length: 0,
-    };
-    let pass = graphics_layer_metal::pass_list::PassListRecorder::new(&targets).finish();
-    (targets, pass)
-}
-
-fn starts_of_the_passes(bench: &Bench) -> Vec<(u64, bool)> {
-    let passes = bench.host.targets_of_the_passes.lock().unwrap();
-    passes
-        .iter()
-        .map(|targets| {
-            let colour = targets.colours[0].expect("a colour target");
-            (colour.part.texture.0, matches!(colour.at_start, AtStart::Cleared(_)))
-        })
-        .collect()
-}
-
-#[test]
-fn a_clear_that_waits_becomes_the_start_of_the_pass_that_keeps_its_target() {
-    on_a_thread_of_its_own(|| {
-        let bench = Bench::new();
-        let at = MadeUpContext::with(MAKES_ITS_VERTICES);
-        let (targets, pass) = a_clear_of(0x500);
-        super::super::clears_that_wait::hold(bench.host, LIST, targets, pass);
-        assert_eq!(bench.draw(LIST, &one_colour(0x500), VERTICES, &at), Came::Recorded);
-        assert_eq!(bench.host.asked(), Vec::new());
-        assert!(crate::live::compute_pass::put_in_what_this_thread_holds_for(LIST));
-        // One pass, the game's draw in it, cleared at its start.
-        assert_eq!(starts_of_the_passes(&bench), vec![(0x500, true)]);
-        assert_eq!(*bench.host.draw_counts_of_the_passes.lock().unwrap(), vec![1]);
-        // The pass after it keeps what it finds.
-        assert_eq!(bench.draw(LIST, &one_colour(0x500), VERTICES, &at), Came::Recorded);
-        assert!(insert_the_pass_held_for(LIST));
-        assert_eq!(starts_of_the_passes(&bench), vec![(0x500, true), (0x500, false)]);
-    });
-}
-
-#[test]
-fn a_clear_of_another_texture_or_before_other_work_goes_in_alone_where_it_stood() {
-    on_a_thread_of_its_own(|| {
-        let bench = Bench::new();
-        let at = MadeUpContext::with(MAKES_ITS_VERTICES);
-        // Another texture than the pass attaches: the clear first, then the pass as it was.
-        let (targets, pass) = a_clear_of(0x700);
-        super::super::clears_that_wait::hold(bench.host, LIST, targets, pass);
-        assert_eq!(bench.draw(LIST, &one_colour(0x500), VERTICES, &at), Came::Recorded);
-        assert!(insert_the_pass_held_for(LIST));
-        assert_eq!(starts_of_the_passes(&bench), vec![(0x700, true), (0x500, false)]);
-        assert_eq!(*bench.host.draw_counts_of_the_passes.lock().unwrap(), vec![0, 1]);
-
-        // Other work follows in the list, or it closes: the clear goes in at the notice, and a pass
-        // for another list does not take it.
-        let (targets, pass) = a_clear_of(0x500);
-        super::super::clears_that_wait::hold(bench.host, LIST, targets, pass);
-        assert_eq!(bench.draw(OTHER_LIST, &one_colour(0x500), VERTICES, &at), Came::Recorded);
-        assert!(insert_the_pass_held_for(OTHER_LIST));
-        assert_eq!(starts_of_the_passes(&bench)[2..], [(0x500, false)]);
-        assert!(!crate::live::compute_pass::put_in_what_this_thread_holds_for(LIST));
-        assert_eq!(starts_of_the_passes(&bench)[3..], [(0x500, true)]);
-        assert_eq!(bench.host.draw_counts_of_the_passes.lock().unwrap()[3..], [0]);
-        // Nothing waits any more.
-        assert!(!crate::live::compute_pass::put_in_what_this_thread_holds_for(LIST));
-        assert_eq!(starts_of_the_passes(&bench).len(), 4);
     });
 }

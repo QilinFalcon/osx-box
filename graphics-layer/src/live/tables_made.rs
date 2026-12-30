@@ -2,7 +2,7 @@
 //! a draw or a dispatch that has the same records bound takes the same table.
 use super::games_context::GamesContext;
 use crate::reading::tables::{TablePlaces, mark_of_the_records_bound, table_holds_what_is_bound};
-use std::collections::HashMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 
 /// Good only while the list the tables were made for stays open.
 #[derive(Debug, Default)]

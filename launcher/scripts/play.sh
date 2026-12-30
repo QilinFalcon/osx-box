@@ -11,10 +11,10 @@ pgrep -f 'winmac.ex[e] ru[n]' > /dev/null && { echo "the game runs under WinMac"
 pkill -TERM -f 'game_scarlett_maste[r]'
 for i in {1..15}; do game_runs || break; sleep 1; done
 game_runs && { echo "the old game does not end; not started"; exit 1 }
-for i in {1..12}; do wired=$(wired_megabytes); (( wired < ${WIRED_LIMIT:-5120} )) && break; sleep 1; done
+for i in {1..12}; do wired=$(wired_megabytes); (( wired < ${START_WIRED_LIMIT:-5120} )) && break; sleep 1; done
 echo "wired $wired MB"
 # 30 of 32 GB once took the Mac down.
-(( wired > ${WIRED_LIMIT:-5120} )) && { echo "too much is wired: not started"; exit 1 }
+(( wired > ${START_WIRED_LIMIT:-5120} )) && { echo "too much is wired: not started"; exit 1 }
 
 # What the GPU may keep in memory, forgotten at every reboot: macOS' own limit is lower. The same as
 # guard.sh closes the game at. Asks for Touch ID, and only where it is not set yet.

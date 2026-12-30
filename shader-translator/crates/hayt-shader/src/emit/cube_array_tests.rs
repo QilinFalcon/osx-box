@@ -1,5 +1,4 @@
-//! Tests for cube-array lowering (`Options::cube_arrays`, `lower::cube_array`) and for lookups that are
-//! given the direction they began with (`lower::cube`).
+//! Tests for cube-array lowering (`Options::cube_arrays`, `lower::cube_array`).
 
 use super::lower;
 use crate::native::{ComputeIo, HwStage, NativeProgram, ResourceType, RootParam, RootType, StageIo, UsedResource};
@@ -10,8 +9,8 @@ const SAMPLE_L: u32 = 0xF090_0F00;
 const CUBE: u32 = 3 << 3;
 const ARRAY: u32 = 5 << 3;
 
-fn program(before: &[u32], sample: u32) -> Vec<u32> {
-    let mut code = vec![
+fn program(sample: u32) -> Vec<u32> {
+    vec![
         0xBE84_0300, // s_mov_b32 s4, s0
         0xBE85_0380, // s_mov_b32 s5, 0
         0xF40C_0302,
@@ -30,24 +29,16 @@ fn program(before: &[u32], sample: u32) -> Vec<u32> {
         0xE038_1000,
         0x8005_0C10, // buffer_load_dwordx4 v[12:15], v16, s[20:23], 0 offen
         0xBF8C_3F70, // s_waitcnt vmcnt(0)
-    ];
-    code.extend(before);
-    code.extend([
         sample,
         0x0043_040C, // v[4:7], v[12:], s[12:19], s[8:11]
         0xBF8C_3F70, // s_waitcnt vmcnt(0)
         0xE078_1000,
         0x800A_0410, // buffer_store_dwordx4 v[4:7], v16, s[40:43], 0 offen
         0xBF81_0000, // s_endpgm
-    ]);
-    code
+    ]
 }
 
 fn lowered(sample: u32, mac: lower::Mac) -> lower::Lowered {
-    lowered_after(&[], sample, mac)
-}
-
-fn lowered_after(before: &[u32], sample: u32, mac: lower::Mac) -> lower::Lowered {
     let range = |kind, table_offset_dwords, dwords, stride| UsedResource {
         kind,
         root: RootType::Table,
@@ -76,7 +67,7 @@ fn lowered_after(before: &[u32], sample: u32, mac: lower::Mac) -> lower::Lowered
             range(ResourceType::Uav, 16, 4, 0),
         ],
         io: StageIo::Cs(ComputeIo { rsrc2: 1 << 1, threads: [32, 1, 1] }),
-        code: program(before, sample).iter().flat_map(|w| w.to_le_bytes()).collect(),
+        code: program(sample).iter().flat_map(|w| w.to_le_bytes()).collect(),
     };
     let p = ir::build(&native.code, native.wave64, native.vgprs).expect("ir::build");
     let st = structure::structure(&p).expect("structure");
@@ -112,7 +103,7 @@ fn on() -> lower::Mac {
 #[test]
 fn test_programs_decode_as_expected() {
     let text = |sample: u32| {
-        let code: Vec<u8> = program(&[], sample).iter().flat_map(|w| w.to_le_bytes()).collect();
+        let code: Vec<u8> = program(sample).iter().flat_map(|w| w.to_le_bytes()).collect();
         let insts = gfx10::decode(&code).expect("decodes");
         insts.iter().map(|i| i.text(true)).find(|t| t.starts_with("image")).expect("a sample")
     };
@@ -134,41 +125,4 @@ fn other_samples_remain_unchanged() {
     for sample in [SAMPLE_LZ | CUBE, SAMPLE_L | ARRAY] {
         assert_eq!(lowered(sample, on()).dxil, lowered(sample, Default::default()).dxil, "{sample:#x}");
     }
-}
-
-const VOP3_MAD: u32 = 0x141;
-const VOP3_CUBE_ID: u32 = 0x144;
-const VOP3_CUBE_SC: u32 = 0x145;
-const VOP3_CUBE_TC: u32 = 0x146;
-const VOP3_CUBE_MA: u32 = 0x147;
-const VOP3_RCP: u32 = 0x1AA;
-const ONE_AND_A_HALF: u32 = 0x3FC0_0000;
-
-fn vop3(op: u32, to: u32, abs: u32, of: [u32; 3]) -> [u32; 2] {
-    [0xD400_0000 | op << 16 | abs << 8 | to, (256 + of[0]) | (256 + of[1]) << 9 | (256 + of[2]) << 18]
-}
-
-/// The place on a face of the direction v[12:14], as the console's compiler works it out, left in v[12:14].
-/// `of_t` is the direction the second coordinate is worked out of.
-fn place_on_a_face(of_t: [u32; 3], added: u32) -> Vec<u32> {
-    let direction = [12, 13, 14];
-    let mut code = vec![];
-    code.extend(vop3(VOP3_CUBE_MA, 20, 0, direction));
-    code.extend(vop3(VOP3_CUBE_SC, 21, 0, direction));
-    code.extend(vop3(VOP3_CUBE_TC, 22, 0, of_t));
-    code.extend(vop3(VOP3_CUBE_ID, 14, 0, direction));
-    code.extend([0xD400_0000 | VOP3_RCP << 16 | 1 << 8 | 24, 256 + 20]); // v_rcp_f32 v24, |v20|
-    code.extend([0x7E1A_02FF, added]); // v_mov_b32 v13, added
-    code.extend(vop3(VOP3_MAD, 12, 0, [21, 24, 13]));
-    code.push(0x3E1A_3116); // v_mac_f32 v13, v22, v24
-    code
-}
-
-#[test]
-fn a_lookup_is_given_the_direction_it_began_with() {
-    let after = |before: &[u32]| lowered_after(before, SAMPLE_LZ | CUBE, Default::default()).shape.instructions;
-    let from_a_face = after(&[]);
-    assert!(after(&place_on_a_face([12, 13, 14], ONE_AND_A_HALF)) < from_a_face, "neither way is computed");
-    assert!(after(&place_on_a_face([12, 13, 15], ONE_AND_A_HALF)) > from_a_face, "the coordinates are of two directions");
-    assert!(after(&place_on_a_face([12, 13, 14], 0x3F80_0000)) > from_a_face, "the place was moved on the face");
 }

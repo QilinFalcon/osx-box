@@ -97,24 +97,14 @@ fn depth_words(depth: Option<DepthTarget>) -> [u64; DEPTH_WORD_COUNT] {
     ]
 }
 
-fn operands_of(targets: &PassTargets) -> Vec<u64> {
+/// Appends the targets of a pass, the first command of a pass list.
+pub(crate) fn write_targets(writer: &mut ListWriter, targets: &PassTargets) {
     let mut operands = vec![u64::from(targets.array_length), targets.colours.len() as u64];
     for slot in &targets.colours {
         operands.extend(colour_slot_words(*slot));
     }
     operands.extend(depth_words(targets.depth));
-    operands
-}
-
-/// Appends the targets of a pass, the first command of a pass list.
-pub(crate) fn write_targets(writer: &mut ListWriter, targets: &PassTargets) {
-    writer.push_command(KIND_BEGIN_PASS, &operands_of(targets));
-}
-
-/// Writes `targets` over the targets a pass list began with. Whether it was done: only over
-/// targets of as many colour slots.
-pub(crate) fn write_targets_again(writer: &mut ListWriter, targets: &PassTargets) -> bool {
-    writer.write_over_the_first_command(KIND_BEGIN_PASS, &operands_of(targets))
+    writer.push_command(KIND_BEGIN_PASS, &operands);
 }
 
 /// Appends the area of a pass without targets, the first command of its list.

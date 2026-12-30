@@ -243,3 +243,24 @@ impl Module {
         changed
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// Exhaustively verify compensated FMA `fma(a, inv_hi, a * inv_lo)` matches
+    /// IEEE-754 `a / (2^w - 1)` bit-for-bit across all `w` in `2..=16` and `a` in `0..2^w`.
+    #[test]
+    fn norm_quotient_compensated_fma_is_bit_exact_for_all_widths() {
+        for w in 2u32..=16 {
+            let d_u64 = (1u64 << w) - 1;
+            let d = d_u64 as f64;
+            let inv_hi = (1.0f64 / d) as f32;
+            let inv_lo = ((1.0f64 - (inv_hi as f64) * d) / d) as f32;
+            for a in 0u32..(1u32 << w) {
+                let exact = ((a as f64) / d) as f32;
+                let fa = a as f32;
+                let cand = fa.mul_add(inv_hi, fa * inv_lo);
+                assert_eq!(cand.to_bits(), exact.to_bits(), "w={w} a={a}");
+            }
+        }
+    }
+}

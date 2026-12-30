@@ -21,11 +21,6 @@ NS_ASSUME_NONNULL_BEGIN
 // Which way of doing the same is tried in the commit being encoded, on its thread; 0 is the way
 // it is done without a trial. A question for it stands in the code only until its trial is decided.
 extern uint64_t seamsWayOfTheTrial;
-// Three savings on the submitting thread, each a trial of 29 Dec that won nothing while the GPU was the bound and
-// 1 ms a frame together once the layer's own frame between had freed it: 1 dispatches share an encoder, 2 a second
-// residency set, 4 the layer's buffers kept. `GRAPHICS_LAYER_SAVINGS=<their sum>` turns them on but in way 1 of a
-// trial; without it they are on in way 2 alone.
-bool seamsSaves(unsigned saving);
 
 // The kernels, by the number a list names them with.
 enum {
@@ -102,9 +97,6 @@ typedef SeamsMemoryOfSteps (^SeamsMemoryForSteps)(size_t byteCount);
 @interface SeamsPassSteps : NSObject
 // Nil if the device gives a kernel, the argument table or the memory of the count not.
 - (nullable instancetype)initWithDevice:(id<MTLDevice>)device memoryForSteps:(SeamsMemoryForSteps)memoryForSteps;
-// For another thread that encodes at the same time: the kernels and the counts of `other`, an argument table and
-// memory of its own.
-- (nullable instancetype)initBeside:(SeamsPassSteps *)other device:(id<MTLDevice>)device memoryForSteps:(SeamsMemoryForSteps)memoryForSteps;
 // How many draws the kernels gave no threadgroups because they asked for more than a mesh draw
 // may have, in everything the GPU has run so far.
 @property(nonatomic, readonly) uint32_t cutDrawCount;
@@ -149,7 +141,10 @@ enum {
     GRAPHICS_LAYER_STEP_WORDS_OF_A_FIRST_ONE = 8,
     // Two words of zeros: the place of no piece of work.
     GRAPHICS_LAYER_STEP_PLACE_OF_NO_WORK = 72,
-    GRAPHICS_LAYER_STEP_WORD_COUNT = 74,
+    // With GRAPHICS_LAYER_COUNT_DRAWS_OF_NOTHING: the records of draws the steps read, and those that draw nothing.
+    GRAPHICS_LAYER_STEP_COUNT_OF_DRAWS_SEEN = 74,
+    GRAPHICS_LAYER_STEP_COUNT_OF_DRAWS_OF_NOTHING = 75,
+    GRAPHICS_LAYER_STEP_WORD_COUNT = 76,
 };
 
 // The steps encoded from here on belong to the piece of work whose place (a word of 64 bits)

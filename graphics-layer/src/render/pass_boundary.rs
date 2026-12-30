@@ -82,7 +82,7 @@ impl ContextPasses {
 mod tests {
     use super::*;
     use crate::sga::direct_functions::DIRECT_FUNCTIONS;
-    use std::collections::HashSet;
+    use graphics_layer_metal::fast_hash::{Set as HashSet};
 
     const SITE_A: usize = 0x1000;
 

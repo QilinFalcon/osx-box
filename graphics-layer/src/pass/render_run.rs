@@ -41,7 +41,7 @@ use draws::{DrawOfTheList, DrawnByTheResults, Resolved, ResolvedDraw, StepOfTheD
 use graphics_layer_metal::arguments::ArgumentTableIndex;
 use graphics_layer_metal::list::{Command, RecordedList, RenderStage, UPLOAD_PIECE_ALIGNMENT_BYTE_COUNT, UploadOffset};
 use graphics_layer_metal::pass_list::{InPass, PassListRecorder};
-use graphics_layer_metal::render_pass::{PassTargets, AreaWithoutTargets, DepthBounds, PassCommand, STEP_RESULTS_ALIGNMENT_BYTE_COUNT, StepKernel};
+use graphics_layer_metal::render_pass::{AreaWithoutTargets, DepthBounds, PassCommand, STEP_RESULTS_ALIGNMENT_BYTE_COUNT, StepKernel};
 use targets::{TargetsOfThePass, targets_of_the_pass};
 use std::ops::Range;
 use tracking::{SetInTheList, differs};
@@ -445,25 +445,6 @@ impl RenderRun {
                 results,
             },
         });
-    }
-
-    /// The targets as the list of the pass says them.
-    pub fn targets(&self) -> &PassTargets {
-        &self.targets.for_metal
-    }
-
-    /// The clear of `clear`, the targets of a pass that only clears, becomes the start of this
-    /// pass, if it may (`super::clear_pass::started_by_the_clear`). Whether it did; if not,
-    /// nothing has changed.
-    pub fn starts_with_the_clear(&mut self, clear: &PassTargets) -> bool {
-        let Some(started) = super::clear_pass::started_by_the_clear(&self.targets.for_metal, clear) else {
-            return false;
-        };
-        let done = self.recorder.start_as(&self.targets.for_metal, &started);
-        if done {
-            self.targets.for_metal = started;
-        }
-        done
     }
 
     pub fn finish(self) -> FinishedPass {

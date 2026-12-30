@@ -8,7 +8,7 @@ use super::instances::{NamedBottomLevel, TopLevelLayout};
 use super::memory::GameMemory;
 use super::piece_of_work::PieceOfWork;
 use super::refusal::Refusal;
-use super::sizes::usage_of;
+use super::sizes::usage_of_a_top_level;
 use super::structures::{Structure, TopLevel};
 use graphics_layer_metal::list::{BufferBytes, Command};
 use graphics_layer_metal::ray_structures::StructureShape;
@@ -26,7 +26,7 @@ impl Rays {
     ) -> Result<(), Refusal> {
         let instances = instances(memory, inputs)?;
         let layout = TopLevelLayout::holding(inputs.count);
-        let usage = usage_of(BuildOptions {
+        let usage = usage_of_a_top_level(BuildOptions {
             may_be_updated: false,
             ..inputs.options
         });
@@ -104,6 +104,7 @@ impl Rays {
         };
         fresh.write(0, &bytes);
         super::scene_written_down::a_top_level_is_built(target, &instances, &self.structures, &self.pool.buffer);
+        super::solid_count::a_top_level_is_built(memory, &instances, &self.structures);
         self.counts.instances_naming_nothing += u64::from(named_nothing);
         piece.copy(Command::CopyBuffer {
             source: BufferBytes {

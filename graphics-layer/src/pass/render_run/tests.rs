@@ -317,7 +317,6 @@ const ABOVE_THE_GAME: AddressesByTheLayer = AddressesByTheLayer::given_by(|Bytes
 pub(super) const NO_LISTS: ReadBesideTheState = ReadBesideTheState {
     addresses_by_the_layer: ABOVE_THE_GAME,
     heaps_of_the_layer: crate::pass::argument_bytes::made_up::HEAPS,
-    draws_one_pixel: false,
     games_index_lists: GamesIndexLists {
         quads: None,
         polygon: None,
@@ -1261,7 +1260,6 @@ fn quads_and_polygons_are_drawn_through_the_games_lists() {
         writers_of_the_record: WritersOfTheRecord::NotKnown,
         addresses_by_the_layer: ABOVE_THE_GAME,
         heaps_of_the_layer: crate::pass::argument_bytes::made_up::HEAPS,
-        draws_one_pixel: false,
         record_as_the_game_wrote_it: None,
         games_index_lists: GamesIndexLists {
             quads: Some(BoundIndexBuffer {

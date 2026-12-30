@@ -1,6 +1,6 @@
 //! Which streamed texture's view is written into the record at each address, found from both
 //! sides: textures are given back by the thousand while tens of thousands stand.
-use std::collections::HashMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 
 #[derive(Default)]
 pub(super) struct RecordsOfViews {

@@ -13,7 +13,7 @@ use super::answering::LocatedGame;
 use crate::render::pass_boundary::{ContextPasses, TARGET_FUNCTIONS, TargetSetSite};
 use crate::takeover::Seam;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 use std::sync::OnceLock;
 
 /// Any of the functions routed here, with room for the most arguments one of them takes.
@@ -39,7 +39,7 @@ static TARGET_FUNCTION_CODE: [OnceLock<usize>; TARGET_FUNCTIONS.len()] = [const 
 
 thread_local! {
     /// By context: a context is recorded into by one thread at a time.
-    static PASSES: RefCell<HashMap<usize, ContextPasses>> = RefCell::new(HashMap::new());
+    static PASSES: RefCell<HashMap<usize, ContextPasses>> = RefCell::new(HashMap::default());
 }
 
 fn passes_of<Value>(context: usize, with: impl FnOnce(&mut ContextPasses) -> Value) -> Value {

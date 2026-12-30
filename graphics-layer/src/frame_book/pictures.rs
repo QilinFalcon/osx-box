@@ -49,7 +49,8 @@ use graphics_layer_metal::pass_list::read_pass_list;
 use graphics_layer_metal::pixel_format::TargetPixelFormat;
 use graphics_layer_metal::render_pass::{TextureHandle, TexturePart};
 use graphics_layer_metal::texture_view::ViewTextureType;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 use std::hash::{DefaultHasher, Hasher};
 use std::path::{Path, PathBuf};
 

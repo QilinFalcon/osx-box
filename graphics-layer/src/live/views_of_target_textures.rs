@@ -36,7 +36,8 @@ use crate::translation::views_for_programs::{ShownToPrograms, VIEW_WORD_COUNT};
 use graphics_layer_metal::heap::HeapEntry;
 use graphics_layer_metal::render_pass::TextureHandle;
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 /// The name of the report, and of the owner in the heap of views.

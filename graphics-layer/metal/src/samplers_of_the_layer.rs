@@ -5,7 +5,7 @@
 //! entry is written whole and never taken away, and a sampler is never let go of.
 use crate::GpuAddress;
 use crate::sampler::{SAMPLER_ENTRY_BYTE_COUNT, SAMPLER_WORD_COUNT, SamplerDescription, SamplerStatus, sampler_entry};
-use std::collections::HashMap;
+use crate::fast_hash::{Map as HashMap};
 use std::ptr::NonNull;
 
 /// Whoever has the device. The sampler itself is made by the layer's own native code
@@ -76,12 +76,12 @@ impl SamplersOfTheLayer {
         let mut samplers = Self {
             maker,
             programs,
-            made: HashMap::new(),
+            made: HashMap::default(),
             heap: memory(programs.heap_entry_count as usize)?,
             tables: memory(table_entry_count)?,
             table_entries_left: table_entry_count,
             table_entries_used: 0,
-            tables_made: HashMap::new(),
+            tables_made: HashMap::default(),
         };
         let plain = samplers.entry_of(SamplerDescription::PLAIN).map_err(|not_named| match not_named {
             NotNamed::NoSampler(status) => NotMade::NoPlainSampler(status),

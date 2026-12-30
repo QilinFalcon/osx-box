@@ -1,6 +1,6 @@
 # Handover, 28 December 2026
 
-Read `goal.md` first, then this page. `todo-gpu.md` (worktree `binja-air`) and the end of `todo.md` have the details.
+Read `goal.md` first, then `explored.md` (closed leads: do not dig them again, and add a row when a dig ends), then this page. `todo-gpu.md` (worktree `binja-air`) and the end of `todo.md` have the details.
 
 ## What this is
 

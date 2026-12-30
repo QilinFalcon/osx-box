@@ -64,9 +64,6 @@ pub struct ReadBesideTheState {
     pub addresses_by_the_layer: AddressesByTheLayer,
     /// The heaps of the layer its lists read.
     pub heaps_of_the_layer: HeapsOfTheLayer,
-    /// The first pixel of its scissor alone is drawn, to learn what its geometry costs
-    /// (`crate::frame_book::trial`).
-    pub draws_one_pixel: bool,
 }
 
 /// A record of counts in the game's memory: `byte_offset` into `buffer`.
@@ -386,7 +383,6 @@ pub fn resolve(
         }
     }
     let (viewport, scissor) = match (viewport, scissor) {
-        (Ok(viewport), Ok(scissor)) if beside.draws_one_pixel => (viewport, ScissorRectangle { size: [1, 1], ..scissor }),
         (Ok(viewport), Ok(scissor)) => (viewport, scissor),
         (Err(no_pixel), _) | (_, Err(no_pixel)) => {
             return match pipeline.writes_before_the_fragment_stage() {

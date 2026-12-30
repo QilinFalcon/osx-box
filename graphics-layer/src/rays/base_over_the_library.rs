@@ -22,7 +22,7 @@ use graphics_layer_metal::GpuAddress;
 use graphics_layer_metal::list::{BufferHandle, Command, ListRecorder, UploadOffset};
 use graphics_layer_metal::native_library::{NativeLibrary, SharedBuffer, Work};
 use graphics_layer_metal::ray_structures::{MadeStructure, StructureHandle, StructureMaker, StructureShape, StructureSizes};
-use std::collections::HashSet;
+use graphics_layer_metal::fast_hash::{Set as HashSet};
 
 /// The game's memory as the GPU has it: of whoever keeps the layer's memory over the game's
 /// pages.
@@ -86,7 +86,7 @@ impl<D: Device, M: GameMemoryOnTheGpu> BaseOverTheLibrary<D, M> {
             lists,
             lists_run,
             recording: None,
-            held: HashSet::new(),
+            held: HashSet::default(),
         }
     }
 

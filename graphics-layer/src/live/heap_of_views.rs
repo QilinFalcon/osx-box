@@ -197,6 +197,36 @@ pub unsafe fn textures_written_views_show_in_a_built_table(word: u64, layout: us
         .collect()
 }
 
+/// Whether every slot of the table at `word` that a program writes through, by `layout`, shows
+/// a texture of the owner named `owner`. False wherever that is not known: a table in no heap
+/// the layer knows, a slot that shows nothing of an owner's, or anything else in one.
+///
+/// # Safety
+/// `layout` is a live layout of the game.
+pub unsafe fn every_written_view_of_a_built_table_shows_a_texture_of(owner: &str, word: u64, layout: usize) -> bool {
+    let (Some(on), Some(book)) = (ON.get(), BOOK.get()) else {
+        return false;
+    };
+    let Some(first) = book.slot_of_word(on, word) else {
+        return false;
+    };
+    // SAFETY: passed on from the caller.
+    let written = unsafe { entries_of_layout(&on.tables, layout, Writer::Build(&on.only_a_build_takes)) }
+        .filter(|entry| entry.category == Category::WrittenView);
+    let mut textures = None;
+    for entry in written {
+        let slot = first + (entry.byte_place_in_table as u64 / on.record_byte_count) as u32;
+        let Some(own_slot) = book.own_slot_shown_in(slot) else {
+            return false;
+        };
+        let shown = textures.get_or_insert_with(textures::locked).texture_shown_in_its_own_slot(own_slot);
+        if !shown.is_some_and(|(of, _)| of == owner) {
+            return false;
+        }
+    }
+    true
+}
+
 /// Whose texture the record of a view at `record` shows in its own slot: the owner's name and
 /// its number of the texture. Nothing where the record is in no heap the layer knows or
 /// shows no texture of an owner.

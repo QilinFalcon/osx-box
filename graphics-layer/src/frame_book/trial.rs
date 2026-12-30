@@ -11,10 +11,6 @@
 //! second and so on, and between any two everything is drawn (way 0). `leave out <programs> ...`
 //! leaves the draws of all of them out until `trial off`, for a picture without them.
 //!
-//! Where the time of a pass goes: `trial of the parts of <place> every 6 frames`. In way 1 the draws
-//! recorded at that place of the game draw one pixel only (what is left is their geometry), in way 2
-//! they are left out (what is left is the pass's own loading and storing); whole frames lie between.
-//!
 //! `commands timed` until `commands not timed`: in a frame written down whole the dispatches between
 //! two barriers of a piece have their time on the error stream (`SeamsWorkQueue`).
 use crate::pipelines::names::pipelines_of;
@@ -24,33 +20,8 @@ use std::sync::{PoisonError, RwLock};
 static WAYS: AtomicU64 = AtomicU64::new(0);
 static FRAMES_OF_A_WAY: AtomicU64 = AtomicU64::new(1);
 static WAY: AtomicU64 = AtomicU64::new(0);
-static IS_OF_WAYS: AtomicBool = AtomicBool::new(false);
-
-/// How much of a draw is recorded.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PartOfADraw {
-    Whole,
-    OnePixel,
-    Nothing,
-}
-
-const WAYS_OF_PARTS: u64 = 2;
-/// The place whose draws are taken apart, as the book says it.
-static IN_PARTS: RwLock<Option<String>> = RwLock::new(None);
-static IS_IN_PARTS: AtomicBool = AtomicBool::new(false);
-
-/// Asked for every draw, with the place its pass is recorded at.
-pub fn part_of_a_draw_at(place: u64) -> PartOfADraw {
-    if !IS_IN_PARTS.load(Ordering::Relaxed) || way() == 0 {
-        return PartOfADraw::Whole;
-    }
-    let asked = IN_PARTS.read().unwrap_or_else(PoisonError::into_inner);
-    match (asked.as_deref() == Some(&*super::name_of_the_place(place)), way()) {
-        (true, 1) => PartOfADraw::OnePixel,
-        (true, _) => PartOfADraw::Nothing,
-        (false, _) => PartOfADraw::Whole,
-    }
-}
+/// The request `way 1`: every frame goes that way until `trial off` or another request, a switch for the one who plays.
+static HELD: AtomicU64 = AtomicU64::new(u64::MAX);
 
 static WITHOUT: RwLock<Vec<String>> = RwLock::new(Vec::new());
 /// The pipelines whose draws the frame that begins goes without.
@@ -77,14 +48,17 @@ fn way_without(turn: u64, count: u64) -> u64 {
     if turn.is_multiple_of(2) { 0 } else { turn / 2 % count + 1 }
 }
 
-/// Whether a `trial of N ways` is in its way `asked` now: for a question that stands in the code,
-/// which the trials of draws do not touch.
-pub fn is_in_way(asked: u64) -> bool {
-    IS_OF_WAYS.load(Ordering::Relaxed) && way() == asked
-}
-
 pub fn way() -> u64 {
     WAY.load(Ordering::Relaxed)
+}
+
+/// The way after the one held now, of `ways`, is held from the next frame on; which it is. For a key of the one
+/// who plays (the host's F10: the frames between by the layer, by Metal, none).
+pub fn hold_the_next_of(ways: u64) -> u64 {
+    let held = HELD.load(Ordering::Relaxed);
+    let next = if held == u64::MAX { 1 } else { (held + 1) % ways.max(1) };
+    HELD.store(next, Ordering::Relaxed);
+    next
 }
 
 /// Whether `text` was a request for a trial.
@@ -102,10 +76,15 @@ fn a_trial_was_read(words: &[&str]) -> bool {
     let said = |programs: &[&str]| programs.iter().map(|programs| programs.to_string()).collect();
     let mut without = Vec::new();
     let mut all_of_them = false;
-    let mut in_parts = None;
-    let of_ways = matches!(words[..], ["trial", "of", _, "ways", ..]);
     let (ways, frames) = match words[..] {
         ["trial", "off"] => (0, 1),
+        ["way", way] => match way.parse::<u64>() {
+            Ok(way) if way < 16 => {
+                HELD.store(way, Ordering::Relaxed);
+                return true;
+            }
+            _ => return false,
+        },
         ["trial", "without", ref programs @ .., "every", frames, "frames"] => match frames.parse() {
             Ok(frames) if frames > 0 && !programs.is_empty() => {
                 without = said(programs);
@@ -118,22 +97,13 @@ fn a_trial_was_read(words: &[&str]) -> bool {
             all_of_them = true;
             (0, 1)
         }
-        ["trial", "of", "the", "parts", "of", place, "every", frames, "frames"] => match frames.parse() {
-            Ok(frames) if frames > 0 => {
-                in_parts = Some(place.to_string());
-                (0, frames)
-            }
-            _ => return false,
-        },
         ["trial", "of", ways, "ways", "every", frames, "frames"] => match (ways.parse(), frames.parse()) {
             (Ok(ways), Ok(frames)) if frames > 0 => (ways, frames),
             _ => return false,
         },
         _ => return false,
     };
-    IS_OF_WAYS.store(of_ways, Ordering::Relaxed);
-    IS_IN_PARTS.store(in_parts.is_some(), Ordering::Relaxed);
-    *IN_PARTS.write().unwrap_or_else(PoisonError::into_inner) = in_parts;
+    HELD.store(u64::MAX, Ordering::Relaxed);
     *WITHOUT.write().unwrap_or_else(PoisonError::into_inner) = without;
     WITHOUT_ALL_OF_THEM.store(all_of_them, Ordering::Relaxed);
     WAYS.store(ways, Ordering::Relaxed);
@@ -142,14 +112,16 @@ fn a_trial_was_read(words: &[&str]) -> bool {
 }
 
 pub(super) fn a_frame_begins(frame: u64) {
+    let held = HELD.load(Ordering::Relaxed);
+    if held != u64::MAX {
+        WAY.store(held, Ordering::Relaxed);
+        SOME_ARE_LEFT_OUT.store(false, Ordering::Relaxed);
+        return;
+    }
     let turn = frame / FRAMES_OF_A_WAY.load(Ordering::Relaxed);
     let without = WITHOUT.read().unwrap_or_else(PoisonError::into_inner);
     if without.is_empty() {
-        let way = match IS_IN_PARTS.load(Ordering::Relaxed) {
-            true => way_without(turn, WAYS_OF_PARTS),
-            false => turn % WAYS.load(Ordering::Relaxed).max(1),
-        };
-        WAY.store(way, Ordering::Relaxed);
+        WAY.store(turn % WAYS.load(Ordering::Relaxed).max(1), Ordering::Relaxed);
         SOME_ARE_LEFT_OUT.store(false, Ordering::Relaxed);
         return;
     }
@@ -181,15 +153,6 @@ mod tests {
             .collect();
         assert_eq!(ways, [0, 0, 1, 1, 2, 2, 0, 0]);
         assert!(!a_request_was_read("trial of 3 ways every 0 frames"));
-        assert!(!a_request_was_read("trial of the parts of +0x10 every 0 frames"));
-        assert!(a_request_was_read("trial of the parts of +0x10 every 1 frames"));
-        let ways: Vec<u64> = (0..5)
-            .map(|frame| {
-                a_frame_begins(frame);
-                way()
-            })
-            .collect();
-        assert_eq!(ways, [0, 1, 0, 2, 0]);
         assert!(a_request_was_read("trial off"));
         a_frame_begins(3);
         assert_eq!(way(), 0);

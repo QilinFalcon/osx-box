@@ -36,7 +36,7 @@ use graphics_layer_metal::ray_structures::{MadeStructure, StructureShape, Struct
 use graphics_layer_metal::ray_triangles::TRIANGLE_BYTE_COUNT;
 use graphics_layer_metal::ray_words::{RayCommand, Scratch};
 use graphics_layer_metal::stages::{Stages, Visibility};
-use std::collections::HashMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 
 /// What happened since the start.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -48,8 +48,6 @@ pub struct RayCounts {
     pub bottom_levels_loaded: u64,
     pub triangles_loaded: u64,
     pub triangles_built: u64,
-    pub triangles_refitted: u64,
-    pub triangles_copied: u64,
     pub copy_calls: u64,
     pub bottom_levels_built: u64,
     pub bottom_levels_refitted: u64,
@@ -177,7 +175,7 @@ impl Rays {
             first_updates_of_nothing: Vec::new(),
             stand_ins_are_built: false,
             piece: None,
-            sizes: HashMap::new(),
+            sizes: HashMap::default(),
             counts: RayCounts::default(),
         })
     }

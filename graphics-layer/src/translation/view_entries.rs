@@ -362,6 +362,7 @@ pub fn of_said(said: &RecordSaid, bits: BitsOfTheStrideWord) -> Result<ViewShown
             // A view never shows more than its memory has.
             let first_byte = elements.first.saturating_mul(u64::from(element_byte_count)).min(memory_byte_count);
             let byte_count = (u64::from(elements.count) * u64::from(element_byte_count)).min(memory_byte_count - first_byte);
+            crate::rays::solid_count::a_view_of_structures(address + first_byte, elements.structure_byte_count, byte_count);
             Ok(ViewShown::Buffer(BufferShown {
                 address: address + first_byte,
                 byte_count,

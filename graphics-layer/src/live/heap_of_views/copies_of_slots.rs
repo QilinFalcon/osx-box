@@ -217,7 +217,7 @@ mod tests {
                 });
             }
         });
-        let mut list_of = std::collections::HashMap::new();
+        let mut list_of = graphics_layer_metal::fast_hash::Map::default();
         for own_slot in 0..OWN_SLOTS {
             let list: Vec<u32> = copies.hold(own_slot).copies().take(SLOT_COUNT as usize + 1).collect();
             assert!(list.len() <= SLOT_COUNT as usize, "the list of {own_slot} is a circle: {list:?}");

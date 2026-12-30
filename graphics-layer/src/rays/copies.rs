@@ -69,7 +69,6 @@ impl Rays {
             target: structure.handle,
             compacts: compacted_byte_count.is_some(),
         }]);
-        let triangle_count: u64 = standing.geometries.iter().map(|geometry| u64::from(geometry.triangle_count)).sum();
         let copy = BottomLevel {
             structure,
             structure_byte_count,
@@ -83,7 +82,6 @@ impl Rays {
             self.structures.let_go_of(&mut self.pool.ranges, stood, after);
         }
         self.counts.copies += 1;
-        self.counts.triangles_copied += triangle_count;
         self.counts.compactions += u64::from(compacted_byte_count.is_some());
         Ok(())
     }

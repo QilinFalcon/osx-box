@@ -4,28 +4,20 @@ use hayt_shader::emit::{self, Options};
 
 const TABLE: &str = include_str!("../../profiles/gta6_programs.txt");
 
+/// The options for all, and those `HOST_TRANSLATOR_TRIALS` names (by commas) on top of them.
 fn for_all() -> Options {
     let mut options = for_all_but_the_trials();
     for trial in std::env::var("HOST_TRANSLATOR_TRIALS").unwrap_or_default().split(',') {
         match trial {
-            "lds_waits" => options.lds_waits = true,
-            "counted_loops" => options.counted_loops = true,
-            "no_loop_discard" => options.no_loop_discard = true,
-            "meet_together" => options.meet_together = true,
-            "first_lane" => options.first_lane = true,
-            "typed_fuse" => options.typed_fuse = true,
-            "ray_own_lanes" => options.ray_own_lanes = true,
-            "no_whole_wave" => options.halves_whole_wave = false,
-            "no_group_skip" => options.halves_group_skip = false,
-            "no_fast_first" => options.halves_fast_first = false,
-            "no_exec_ballot" => options.halves_exec_ballot = false,
-            "no_lds_rounds" => options.lds_rounds = false,
-            "no_group_alike" => options.group_alike = false,
-            "no_uniform_first" => options.uniform_first = false,
-            "idle_guards" => options.idle_guards = true,
-            "no_halves_meet" => options.halves_meet = false,
-            "no_walk" => options.halves_walk = false,
+            "group_alike" => options.group_alike = true,
+            "checks_on_32_bits" => options.checks_on_32_bits = true,
+            "one_counter" => options.one_counter = true,
+            "folds" => options.folds = true,
+            "halves_meet" => options.halves_meet = true,
+            "uniform_first" => options.uniform_first = true,
+            "lds_order" => options.lds_order = true,
             "keeps_group_memory" => options.halves_whole_wave_no_lds = false,
+            "lds_waits" => options.lds_waits = true,
             _ => {}
         }
     }
@@ -69,11 +61,6 @@ fn for_all_but_the_trials() -> Options {
         air_bounds_check: true,
         native_atomics: true,
         quad_swap: true,
-        // Fewer group barriers and first-lane reads of what every lane holds: timed on 96 recorded
-        // dispatches, the same bytes written (29 Dec 2026).
-        group_alike: true,
-        halves_meet: true,
-        uniform_first: true,
         shader_clean: emit::clean::ALL,
         ..Options::default()
     }

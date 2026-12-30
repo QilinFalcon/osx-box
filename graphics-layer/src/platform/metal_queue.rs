@@ -144,22 +144,12 @@ impl OneQueue {
         if let Some(told) = self.before_a_commit.get() {
             told();
         }
-        let began = Instant::now();
         // SAFETY: the promise of this type.
         let committed = unsafe { self.library.commit_timed_or_not(works, timed.is_some(), handed_in_at.elapsed(), crate::frame_book::trial::way_of_a_commit()) }
             .map_err(|refused| self.refused.set(refused))
             .ok()?;
         if let Some(first_piece) = timed {
             crate::frame_book::was_committed_as(committed.commit, first_piece, works.len());
-        }
-        {
-            static MICROSECONDS: AtomicU64 = AtomicU64::new(0);
-            static COMMITS: AtomicU64 = AtomicU64::new(0);
-            let all = MICROSECONDS.fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
-            let count = COMMITS.fetch_add(1, Ordering::Relaxed) + 1;
-            if count.is_multiple_of(4096) {
-                system::say(&format!("encoding and committing: {count} commits of the game's work took {} ms in all", all / 1000));
-            }
         }
         self.commits.keep(committed.commit, works.iter().map(PieceOfACommit::of).collect());
         self.skipped_commands.fetch_add(committed.skipped_command_count, Ordering::Relaxed);

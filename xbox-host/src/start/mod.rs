@@ -23,6 +23,8 @@ mod the_stop;
 #[cfg_attr(feature = "without-the-layer", allow(dead_code))]
 mod trainer;
 mod watched_imports;
+#[cfg(not(feature = "without-the-layer"))]
+mod water;
 #[cfg_attr(feature = "without-the-layer", allow(dead_code))]
 mod wide_range;
 mod what_happened;
@@ -134,24 +136,6 @@ fn code_of_the_game() -> Option<(*mut u8, &'static [u8])> {
 
 /// Puts something the emulator knows in the place of each instruction it does not. False where
 /// one cannot be written.
-/// `HOST_RECORDING_BLOCKS=<count>`: the game's pool of blocks its recorders write lists into, 32 of 256 KB
-/// as built (`mov r14d, 20h ; mov r15d, 40000h` where the pool is made). A recorder that finds none sleeps.
-fn recording_blocks() {
-    const AT: usize = 0x5C5_FF4A;
-    const AS_BUILT: [u8; 12] = [0x41, 0xBE, 0x20, 0, 0, 0, 0x41, 0xBF, 0, 0, 4, 0];
-    let Some(count) = std::env::var("HOST_RECORDING_BLOCKS").ok().and_then(|text| text.parse::<u32>().ok()) else { return };
-    // SAFETY: inside the game's image; no thread of the game runs yet.
-    unsafe {
-        let at = image_of_the_game().add(AT);
-        if std::slice::from_raw_parts(at, AS_BUILT.len()) != AS_BUILT || !(32..=256).contains(&count) {
-            eprintln!("host: the pool of recording blocks is not where it was looked for, or {count} is no count for it");
-            return;
-        }
-        let written = write(at.add(2), &count.to_le_bytes());
-        eprintln!("host: {count} recording blocks instead of 32: {}", if written { "written" } else { "NOT written" });
-    }
-}
-
 fn replace_instructions() -> bool {
     let image = image_of_the_game();
     // SAFETY: the tables of a loaded image, which Wine has read too; no thread of the game runs
@@ -194,7 +178,6 @@ pub extern "system" fn StartTheGame() -> u32 {
     if !replace_instructions() {
         cannot_start("an instruction the emulator does not know cannot be replaced");
     }
-    recording_blocks();
     let Some(folder) = crate::settings::own_folder() else { cannot_start("the launcher names no folder of the host's own") };
     if let Err(why) = what_happened::keep(&folder) {
         cannot_start(&format!("nothing can be written into {}: {why}", folder.display()));
@@ -222,7 +205,7 @@ pub extern "system" fn StartTheGame() -> u32 {
     let changed = changed.and_then(|()| menus::change());
     let changed = changed.and_then(|()| drawn_things::change()).and_then(|()| controls::change());
     #[cfg(not(feature = "without-the-layer"))]
-    let changed = changed.and_then(|()| interface_plane::change()).and_then(|()| world::change()).and_then(|()| wide_range::change()).and_then(|()| frozen_too_long::change()).and_then(|()| trainer::change());
+    let changed = changed.and_then(|()| interface_plane::change()).and_then(|()| world::change()).and_then(|()| wide_range::change()).and_then(|()| frozen_too_long::change()).and_then(|()| trainer::change()).and_then(|()| water::change());
     if let Err(why) = changed {
         cannot_start(&why);
     }

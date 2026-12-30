@@ -5,7 +5,6 @@
 
 pub mod answering;
 pub mod clears_read;
-mod clears_that_wait;
 pub mod compute_pass;
 pub mod copies_between_addresses;
 pub mod copy_function;

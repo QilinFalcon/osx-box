@@ -168,47 +168,6 @@ impl<L> SubmissionOrder<L> {
         }
     }
 
-    /// As `commit_ready`, with every list that may run now in ONE commit, in the order they would
-    /// have been committed in. A list behind a write of the same commit goes with it, as it would
-    /// have gone behind it. `commit` is told when the first of them was handed in. What they owe
-    /// is paid when the whole commit has run.
-    /// `at_most`: how many lists go into the commit; what else may run stays for the next call.
-    pub fn commit_ready_together<E>(&mut self, state: &impl GameState, at_most: usize, commit: impl FnOnce(Vec<L>, Instant) -> Result<CommitNumber, E>) -> Result<(), E> {
-        let mut lists = Vec::new();
-        let mut first_handed_in_at: Option<Instant> = None;
-        loop {
-            let mut moved = false;
-            for place in 0..self.queues.len() {
-                while lists.len() < at_most && self.head_is_met(place, state) {
-                    let queue = &mut self.queues[place];
-                    let handed_in_at = queue.handed_in_at.pop_front().unwrap_or_else(Instant::now);
-                    queue.taken += 1;
-                    match queue.submitted.pop_front() {
-                        Some(Submitted::List(list)) => {
-                            first_handed_in_at = Some(first_handed_in_at.map_or(handed_in_at, |first| first.min(handed_in_at)));
-                            lists.push(list.list);
-                            for write in list.writes {
-                                self.owed.owe_for_the_next_commit(Payment::Value(write));
-                            }
-                        }
-                        Some(Submitted::Signal { fence, value }) if lists.is_empty() => self.owed.owe(self.last_commit, Payment::Fence { fence, value }),
-                        Some(Submitted::Signal { fence, value }) => self.owed.owe_for_the_next_commit(Payment::Fence { fence, value }),
-                        Some(Submitted::WaitForFence { .. }) | None => {}
-                    }
-                    moved = true;
-                }
-            }
-            if !moved {
-                break;
-            }
-        }
-        if let Some(handed_in_at) = first_handed_in_at {
-            self.last_commit = commit(lists, handed_in_at)?;
-            self.owed.number_the_commit(self.last_commit);
-        }
-        Ok(())
-    }
-
     /// Pays what the finished commits owe. `pay` makes each payment before it is forgotten here.
     pub fn pay(&mut self, finished: CommitNumber, mut pay: impl FnMut(Payment)) {
         while let Some(payment) = self.owed.next_due(finished) {
@@ -271,7 +230,7 @@ impl<L> SubmissionOrder<L> {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
-    use std::collections::HashMap;
+    use graphics_layer_metal::fast_hash::{Map as HashMap};
 
     use super::*;
     use crate::submission::value_wait::{Comparison, ValueSize, WrittenValue};

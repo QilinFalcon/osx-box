@@ -78,8 +78,6 @@ pub const MOST_ARGUMENT_TABLE_TEXTURE_BINDINGS: u32 = 128;
 /// GPU family (a largest offset of 65,528), which was not checked; `gpu_pass` counts at the
 /// last place.
 pub const SAMPLE_COUNT_PLACES: u32 = 8192;
-/// Named in `PassCommand::CountSamples` in place of a place: from there on the pass counts nothing.
-pub const NO_SAMPLE_COUNT_PLACE: u32 = SAMPLE_COUNT_PLACES;
 
 /// The targets of one pass: at least one. A colour slot may be empty.
 #[derive(Clone, Debug, PartialEq)]
@@ -396,8 +394,7 @@ pub enum PassCommand {
     /// that pass the depth and stencil tests are counted, as one 64-bit number at `place` of
     /// the host's buffer of counts (`SeamsPassHost.sampleCounts`). The count is added to what
     /// the place holds, so a place is zero before its first use; one place is named once in a
-    /// pass. A pass without this command counts nothing, and so does a pass from this command with
-    /// `NO_SAMPLE_COUNT_PLACE` on.
+    /// pass. A pass without this command counts nothing.
     CountSamples {
         place: u32,
     },

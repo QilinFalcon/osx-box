@@ -283,7 +283,6 @@ impl<'a> Lower<'a> {
                 // coordinate picked for `v_cubesc_f32`/`v_cubetc_f32` needs a
                 // single post-flush.
                 let (x, y, z) = (f(self, 0)?, f(self, 1)?, f(self, 2)?);
-                self.note_a_direction(inst, [x, y, z], guard);
                 let after = !self.x.mac.dxil_fast_math && self.daz(&[x, y, z]);
                 let (x, y, z) = if after {
                     (x, y, z)

@@ -218,7 +218,6 @@ impl Rays {
             self.build_from_triangles(piece, &sources, &parameters, triangles, built);
             self.structures.is_refitted(build.target);
             self.counts.bottom_levels_refitted += 1;
-            self.counts.triangles_refitted += triangle_count;
             return Ok(());
         }
 

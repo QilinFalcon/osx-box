@@ -2,7 +2,7 @@
 //! whoever writes down what a frame did (`frame_book::written`). A program's name is the
 //! translation's, the same in every run.
 use graphics_layer_metal::list::PipelineHandle;
-use std::collections::HashMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 static NAMES: Mutex<Option<HashMap<u64, Vec<Arc<str>>>>> = Mutex::new(None);

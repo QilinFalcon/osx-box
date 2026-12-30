@@ -29,7 +29,8 @@ use crate::report::{StageReport, count_name_kept_once};
 use crate::resources::texture::TextureFacts;
 use crate::submission::lists_of_the_game::Moment;
 use graphics_layer_metal::list::BufferHandle;
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError};
 

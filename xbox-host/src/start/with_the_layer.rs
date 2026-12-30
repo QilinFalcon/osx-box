@@ -62,6 +62,13 @@ pub fn turn_the_panel() {
     library.show_panel(!PANEL_IS_SHOWN.fetch_xor(true, Ordering::Relaxed));
 }
 
+/// F10: the frames between by the layer's own interpolator (where the run asked for it), by Metal's, none, and
+/// round again. The layer takes the way with the next frame.
+pub fn the_next_way_of_frames_between() {
+    let way = graphics_layer::frame_book::trial::hold_the_next_of(3);
+    eprintln!("host: F10, frames between: {}", ["as the run was started", "by Metal", "none"][way as usize % 3]);
+}
+
 /// A named sampler of the game stands at the number of its name, the same in every run. Found by
 /// raising each anisotropic one alone and looking at a street: this one draws road and pavement.
 const SAMPLER_OF_THE_GROUND: u32 = 75;

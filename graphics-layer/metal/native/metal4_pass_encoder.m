@@ -114,8 +114,6 @@ static SeamsListStatus checkAgainstTheListSoFar(const SeamsCommand *command, Lis
     }
     case GRAPHICS_LAYER_COMMAND_COUNT_SAMPLES: {
         uint64_t place = command->operands[0], bit = 1ull << (place % 64);
-        // Past the last place: nothing is counted from here.
-        if (place == GRAPHICS_LAYER_SAMPLE_COUNT_PLACES) return GRAPHICS_LAYER_LIST_OK;
         if (soFar->placesCounted[place / 64] & bit) return GRAPHICS_LAYER_LIST_NO_PLACE_FOR_THE_SAMPLE_COUNT;
         soFar->placesCounted[place / 64] |= bit;
         soFar->countsSamples = true;
@@ -211,7 +209,7 @@ static SeamsListStatus checkStageTexture(const SeamsCommand *command, const Seam
 
 static SeamsListStatus checkSampleCounting(const SeamsCommand *command, const SeamsPassHost *host) {
     if (command->operandCount != 1) return GRAPHICS_LAYER_LIST_WRONG_OPERAND_COUNT;
-    bool hasThePlace = host->sampleCounts && command->operands[0] <= GRAPHICS_LAYER_SAMPLE_COUNT_PLACES;
+    bool hasThePlace = host->sampleCounts && command->operands[0] < GRAPHICS_LAYER_SAMPLE_COUNT_PLACES;
     return hasThePlace ? GRAPHICS_LAYER_LIST_OK : GRAPHICS_LAYER_LIST_NO_PLACE_FOR_THE_SAMPLE_COUNT;
 }
 
@@ -475,8 +473,7 @@ static void encodePassCommand(id<MTL4RenderCommandEncoder> encoder, PassEncoding
                atIndex:(NSUInteger)operands[1]];
         break;
     case GRAPHICS_LAYER_COMMAND_COUNT_SAMPLES:
-        if (operands[0] == GRAPHICS_LAYER_SAMPLE_COUNT_PLACES) [encoder setVisibilityResultMode:MTLVisibilityResultModeDisabled offset:0];
-        else [encoder setVisibilityResultMode:MTLVisibilityResultModeCounting offset:(NSUInteger)operands[0] * sizeof(uint64_t)];
+        [encoder setVisibilityResultMode:MTLVisibilityResultModeCounting offset:(NSUInteger)operands[0] * sizeof(uint64_t)];
         break;
     case GRAPHICS_LAYER_COMMAND_PASS_BARRIER:
         [encoder barrierAfterEncoderStages:(MTLStages)operands[0]

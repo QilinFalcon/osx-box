@@ -56,6 +56,16 @@ pub(crate) fn optimise(air: &mut AirModule, fast_math: u64) {
     }
     shrink_live_ranges(air);
     dce(air);
+    if super::one_counter() {
+        let counted_once = super::one_counter::count_once(air);
+        if super::one_counter::end_once(air) || counted_once {
+            dce(air);
+        }
+    }
+    if super::checks_on_32_bits() {
+        super::narrow_check::ask_on_32_bits(air);
+        dce(air);
+    }
     if super::halves_meet() {
         let met = super::meet::meet_at_one_barrier(air);
         // A value read where it is not made on every way: the program is not kept.
@@ -66,6 +76,15 @@ pub(crate) fn optimise(air: &mut AirModule, fast_math: u64) {
         let sound = early.is_none();
         super::set_met(met.filter(|_| sound));
     }
+    if super::folds() {
+        for _ in 0..3 {
+            if !super::folds::fold(air) {
+                break;
+            }
+            dce(air);
+        }
+    }
+    super::count_instructions(super::folds::instruction_count(air));
     // A trial for the clock only (the results are wrong): the texture reads whose name holds one
     // of the given words give zero, so what is left of the time is the reckoning.
     if let Ok(which) = std::env::var("HAYT_TRIAL_NO_READS") {
@@ -544,7 +563,7 @@ fn is_arg_rooted_ptr(air: &AirModule, mut v: V) -> bool {
 }
 
 /// Folds constant scalar `zext`/`sext`/`trunc`/`bitcast` (i1..i64 and float).
-fn fold_const_cast(air: &mut AirModule, op: CastOp, v: V, dst_ty: super::bitcode::Ty) -> Option<V> {
+pub(super) fn fold_const_cast(air: &mut AirModule, op: CastOp, v: V, dst_ty: super::bitcode::Ty) -> Option<V> {
     let src_ty = air.value_ty(v)?;
     let src_def = air.type_def(src_ty).clone();
     let dst_def = air.type_def(dst_ty).clone();

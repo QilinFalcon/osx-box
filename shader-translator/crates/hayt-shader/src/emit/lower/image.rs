@@ -601,14 +601,7 @@ impl<'a> Lower<'a> {
                 if *unorm || op == 81 {
                     return Err("a cube sample with texel coordinates or a level query");
                 }
-                // Explicit gradients are given on the face, whose direction is 1 long across it.
-                let before = (kind == 5 && grads == 0 && !*a16)
-                    .then(|| {
-                        let of = |k: usize| inst.read(Reg::V(*regs.get(first + k)?));
-                        self.direction_before([of(0)?, of(1)?, of(2)?])
-                    })
-                    .flatten();
-                let dir = before.unwrap_or_else(|| self.cube_direction(cs[0], cs[1], cs[2]));
+                let dir = self.cube_direction(cs[0], cs[1], cs[2]);
                 cs[..3].copy_from_slice(&dir);
             }
             if *unorm {

@@ -10,7 +10,7 @@
 use graphics_layer_metal::heap::HeapEntry;
 use graphics_layer_metal::streamed_textures_of_the_layer::HearsTheEntries;
 use graphics_layer_metal::view_heap::{KindOfNumbers, TextureShape};
-use std::collections::HashMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// Who has textures of the layer.

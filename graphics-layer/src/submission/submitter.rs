@@ -36,10 +36,6 @@ pub struct Submitter<Q: MetalQueue> {
     order: SubmissionOrder<Vec<Q::Work>>,
     queue: Q,
     stopped: Option<Stopped>,
-    together: fn() -> bool,
-    first_alone: fn() -> bool,
-    lists_in_a_commit: fn() -> usize,
-    pieces_ahead: fn() -> usize,
 }
 
 impl<Q: MetalQueue> Submitter<Q> {
@@ -48,31 +44,7 @@ impl<Q: MetalQueue> Submitter<Q> {
             order: SubmissionOrder::default(),
             queue,
             stopped: None,
-            together: || false,
-            first_alone: || false,
-            lists_in_a_commit: || usize::MAX,
-            pieces_ahead: || 0,
         }
-    }
-
-    /// While `when` says so, all lists that may run at one moment are one commit of the queue.
-    pub fn commit_together_when(&mut self, when: fn() -> bool) {
-        self.together = when;
-    }
-
-    /// How many pieces of the list a dry GPU gets alone are committed ahead of the list's rest; 0 for none.
-    pub fn commit_pieces_ahead(&mut self, pieces: fn() -> usize) {
-        self.pieces_ahead = pieces;
-    }
-
-    /// How many lists at most go into one commit of lists committed together.
-    pub fn commit_at_most(&mut self, lists: fn() -> usize) {
-        self.lists_in_a_commit = lists;
-    }
-
-    /// While `when` says so and lists are committed together, a GPU that has run everything gets the first list alone.
-    pub fn commit_the_first_alone_when(&mut self, when: fn() -> bool) {
-        self.first_alone = when;
     }
 
     pub fn list(&mut self, queue: GameQueue, list: ListInParts<Q::Work>) {
@@ -112,40 +84,6 @@ impl<Q: MetalQueue> Submitter<Q> {
         self.order.pay(finished, |payment| game.pay(payment));
         let queue = &mut self.queue;
         let mut last = self.order.last_commit();
-        if (self.together)() {
-            // A GPU with nothing left to run gets the first list at once and the rest behind it: it would stand
-            // still while all of them are encoded.
-            let has_run_dry = (self.first_alone)() && finished >= last;
-            // After that in runs of `lists_in_a_commit` where it says a count, so the GPU has the earlier ones while
-            // the later ones are encoded.
-            let in_a_commit = (self.lists_in_a_commit)().max(1);
-            let mut at_most = if has_run_dry { 1 } else { in_a_commit };
-            loop {
-                let before = self.order.last_commit();
-                let mut count = 0;
-                self.order.commit_ready_together(game, at_most, |lists: Vec<Vec<Q::Work>>, handed_in_at| {
-                    count = lists.len();
-                    let mut work: Vec<Q::Work> = lists.into_iter().flatten().collect();
-                    // Of the list a dry GPU gets alone, the first pieces go ahead of the rest where a count is said.
-                    let ahead = if has_run_dry && at_most == 1 { (self.pieces_ahead)() } else { 0 };
-                    if work.is_empty() {
-                        Ok(before)
-                    } else if ahead > 0 && work.len() > ahead {
-                        let rest = work.split_off(ahead);
-                        queue.commit(work, handed_in_at)?;
-                        queue.commit(rest, handed_in_at)
-                    } else {
-                        queue.commit(work, handed_in_at)
-                    }
-                })?;
-                if count < at_most && at_most == in_a_commit {
-                    break;
-                }
-                at_most = in_a_commit;
-            }
-            self.order.pay(finished, |payment| game.pay(payment));
-            return Ok(());
-        }
         self.order.commit_ready(game, |work: Vec<Q::Work>, handed_in_at| {
             // A list that only waits or writes: what it writes is due with the work before it.
             if !work.is_empty() {
@@ -189,7 +127,7 @@ impl<Q: MetalQueue> Submitter<Q> {
 #[cfg(test)]
 mod tests {
     use std::cell::{Cell, RefCell};
-    use std::collections::HashMap;
+    use graphics_layer_metal::fast_hash::{Map as HashMap};
 
     use super::*;
     use crate::submission::value_wait::{Comparison, ValuePlace, ValueSize, ValueWait, ValueWrite, WrittenValue};
@@ -297,71 +235,6 @@ mod tests {
         assert_eq!(submitter.go_on(&game), Ok(()));
         assert_eq!(submitter.queue.commits, [[1], [2], [3]]);
         assert_eq!(game.payments.get(), 0);
-    }
-
-    #[test]
-    fn together_lists_that_may_run_at_one_moment_are_one_commit_in_their_order() {
-        let mut submitter = Submitter::new(FakeQueue::default());
-        submitter.commit_together_when(|| true);
-        let game = FakeGame::default();
-        let mut graphics = of_work(1);
-        graphics.write_behind_the_work(write(0x10, 1));
-        graphics.wait(wait(0x20, 1));
-        graphics.work(3);
-        let mut compute = ListInParts::default();
-        compute.wait(wait(0x10, 1));
-        compute.work(2);
-        compute.write_behind_the_work(write(0x20, 1));
-        submitter.list(QUEUES[0], graphics);
-        submitter.list(QUEUES[1], compute);
-        assert_eq!(submitter.go_on(&game), Ok(()));
-        assert_eq!(submitter.queue.commits, [[1, 2, 3]]);
-        assert_eq!(game.payments.get(), 0);
-        assert!(submitter.all_submitted_is_committed());
-    }
-
-    #[test]
-    fn together_nothing_is_paid_before_the_one_commit_has_run_and_then_all_of_it() {
-        let mut submitter = Submitter::new(FakeQueue::default());
-        submitter.commit_together_when(|| true);
-        let game = FakeGame::default();
-        let mut first = of_work(1);
-        first.write_behind_the_work(write(0x10, 1));
-        submitter.list(QUEUES[0], first);
-        submitter.signal(QUEUES[0], Fence(0x99), 1);
-        submitter.list(QUEUES[0], of_work(2));
-        submitter.signal(QUEUES[0], Fence(0x99), 2);
-        assert_eq!(submitter.go_on(&game), Ok(()));
-        assert_eq!(submitter.queue.commits, [[1, 2]]);
-        assert_eq!(game.payments.get(), 0);
-        submitter.queue.finished = submitter.last_commit().0;
-        assert_eq!(submitter.go_on(&game), Ok(()));
-        assert_eq!(game.payments.get(), 3);
-        assert!(submitter.is_idle());
-        // What comes later is a commit of its own, and a signal alone is due with the work before it.
-        submitter.signal(QUEUES[0], Fence(0x99), 3);
-        assert_eq!(submitter.go_on(&game), Ok(()));
-        assert_eq!(game.payments.get(), 4);
-    }
-
-    #[test]
-    fn together_a_gpu_that_has_run_dry_gets_the_first_list_alone() {
-        let mut submitter = Submitter::new(FakeQueue::default());
-        submitter.commit_together_when(|| true);
-        submitter.commit_the_first_alone_when(|| true);
-        let game = FakeGame::default();
-        for work in 1..=3 {
-            submitter.list(QUEUES[0], of_work(work));
-        }
-        assert_eq!(submitter.go_on(&game), Ok(()));
-        assert_eq!(submitter.queue.commits, [vec![1], vec![2, 3]]);
-        // The GPU still has work: what comes now goes together.
-        for work in 4..=5 {
-            submitter.list(QUEUES[0], of_work(work));
-        }
-        assert_eq!(submitter.go_on(&game), Ok(()));
-        assert_eq!(submitter.queue.commits, [vec![1], vec![2, 3], vec![4, 5]]);
-        assert!(submitter.all_submitted_is_committed());
     }
 
     #[test]

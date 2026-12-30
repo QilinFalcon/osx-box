@@ -1502,3 +1502,89 @@ The programs' AIR read as a graph (blocks, dominators, equal values), all 1,378 
   a thread of high rank that waits for the GPU: as ours does (metal4_screen.m). 25 FPS does not fit 120 Hz: half
   of 40 ms becomes 16.7 and 23.3 ms. The user finds ours choppier than MetalFX's: not explained (same showing code).
 - play.sh takes its start limit from WIRED_LIMIT (default 5120); one.sh takes a start screen of 11 draws too.
+
+## 30 Dec, 01:00: the second bumper found and fixed; where the memory goes
+
+- CAUSE of the ghost at the own car (the user's frames, dump-user 4447: a second bumper with exhausts on the road
+  below the car; MetalFX clean): the mask's test by depth holds the distance a place has NOW (the field's nearness
+  is of the picture now) against what stood at its other end before. Road that comes towards the camera was
+  farther then, by about as much as the bumper is in front of it: "seen in both", and half of the bumper is mixed in.
+- FIX, variant bit 16 (`VARIANT_MOTIONS_AGREE`, maskOfTheFrame): an end is not seen where the motion of the thing
+  found there (dilated motion before / now) differs from the place's by more than half the larger plus 2 texels.
+  dump-user, the car against Metal's: 4447-4449 32.4/32.5/34.7 to 37.8/37.9/38.1 dB; 3847/3848 lose 2 dB (not
+  looked at). Bench against the truth, variant 7 to 23: drive 29.46 to 29.81, fast 21.21 to 21.27, orbit-fast
+  28.63 to 28.61, walk 30.50 to 30.45. Build host-lights-depth-9 (GRAPHICS_LAYER_OWN_BETWEEN_VARIANT=23). Bit 8
+  (a neighbour's vector) stays off: it made the bench worse.
+- WinMac upstream met the same (commits 6e2493c, e135b6e, 765af68: "the road behind the car stays whole"): its
+  own synthesis step that checks each motion against both pictures (fg-settle), about 0.4 ms. Reference only.
+- MEMORY (a sub-agent, from footprint and layer.txt of the running game; files in scratch ram/): footprint 18.8 GiB
+  (the overlay's 20.2 GB is the same number in GB). No growth in two sessions of 20 min: "ballooning" not confirmed.
+  1. the game's page pool as three sections wired whole: 6.69 GiB, up to 2.8 unused in the world
+     (metal4_memory.m:23, memory/book.rs:475); stock backs it in steps of 32 MiB and gives empty ones back.
+  2. commits resident whole at the first byte: about 2.1 GiB wired and never written (book.rs:375, 693).
+  3. targets share no memory: 2.11 GiB, about 1 GiB to gain with placement heaps (metal4_target_textures.m:68).
+  4. upload blocks of 4 MiB never freed: 0.73 GiB, the one suspect for growth (metal4_work.m:103).
+  5. ray triangle pool 512 MiB fixed; 1.15 GiB of small per-texture objects (not understood).
+  Textures are NOT kept twice in this line, except small ones (0.45 GiB).
+
+## 30 Dec, 01:20: the interpolator read through; the engine's camera; the submit ring; builds
+
+- CAMERA: the engine's "final rendered camera" is at 0x14A02CF40 (three vectors of 16 bytes, at +0x30 the place
+  packed with its tile of 32 units, at +0x50 the angle in degrees); its own reader is 0x14520BD90, the place alone
+  0x144F2B0E0 (VISE's notes had +0x30 and +0x50). `GRAPHICS_LAYER_CAMERA_AT=14A02CF40` puts the 96 bytes into each
+  dumped frame, as read when the upscale kept the planes and when the picture is shown. OPEN: which frame the words
+  are of at those two moments (from a dump, against the motion of things that stand); then the exact test of
+  "hidden before" for the world (the distance a place had a frame ago, from the two cameras), which needs no
+  motion of the frame before (the user: the ghost fix does badly in a crash or hard braking).
+- SLOW FRAMES: 0x140cd7557 is behind the call of 0x1401F6330, the one way into the submit thread (ring of 96
+  places, semaphore of free places 0x1475DF2A0). So where the render thread "stood in the fence wait" it waited
+  for the submit thread, not for a fence: GRAPHICS_LAYER_PAYING_FIRST is probably beside the point. In two play
+  sessions of 30 Dec after 00:50 no frame over 100 ms outside loading.
+- THE INTERPOLATOR, READ (not timed): about 240 MB moved a made frame at 2560 x 1440 (RGBA8), about 110 needed.
+  * NOT DETERMINISTIC (found, fixed): a secondary walk ends at the fourth primary it meets, and whether a primary
+    stands yet is a matter of thread order: the same two pictures gave frames that differ in 2-3 % of texels, up
+    to 85/255. `..._TWO_FIELDS=1` (primariesOfTheField, secondariesOfTheField): 0 texels differ between runs.
+  * `..._BY_KERNELS=1`: the frame by a kernel of four texels a thread that writes level 0 of the colour pyramid
+    too, inpainting by a kernel that writes only its texels, all in the one encoder (was: pass, encoder, pass that
+    loads and stores the whole picture). Against the old way with the same uv arithmetic: 4,949 texels of 3.7 M
+    differ, all by 1/255.
+  * `..._OTHER_PICTURE=1`: the picture before is read in the game's other back buffer (two, used in turn), no copy.
+    NOT RUN.
+- DIAGNOSTICS, READ: the host's watched calls are about 5,200 a second (cold); the gates' call counter is off in
+  the game (CallCounting::NotCounted); the layer counts per list, 69 shared counters, none per draw. No gate built.
+- LTO: CARGO_PROFILE_RELEASE_LTO=fat CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 builds (host.dll 9.1 to 8.4 MB). NOT RUN.
+- Builds: depth-9 ghost fix; depth-10 + camera in the dump; depth-11 + by kernels, two fields (the user plays it
+  since 01:09 with both on); depth-12-lto = 11 with LTO; depth-13-lto + other picture.
+- A memory change (upload blocks shared) was written and taken out again at the user's word: no memory work that
+  can touch frame times.
+
+## 30 Dec, 01:30: the engine's two sides of the camera (read from the code, no capture yet)
+
+- The one store of the final rendered camera is 0x145DB2BD0 (copy by 0x1453AF8B0), called once, at 0x140A81BEE in
+  the function about 0x140A81900. The same function copies a view of 0x730 bytes to 0x14A94BBB0 + slot * 0x730 and
+  a camera frame of 0xB0 bytes to 0x14A94D870 + slot * 0xB0 (base + 0x1CC0, so four slots), slot = [0x14A210D10].
+- Two slot numbers stand side by side: 0x14A210D10 (184 places read it) and 0x14A210D14 (217 places). The writer
+  takes D10, so D10 is the side that prepares a frame and D14, by elimination, the side that draws it (NOT read in
+  a running game yet). 221 places take the base of the views; some take the slot from a word of the thread
+  (0x14004BA8C: gs:[0x58]), the engine's usual two buffers between update and render.
+- For the interpolator: when the upscale keeps the planes (render side), the camera of the picture is
+  slot [0x14A210D14]; the one before must be kept by the layer, the other slot is being written for the next frame.
+  In a view, +0x6F0 and +0x6F4 are two floats read together (0x14004BAA1); the rest of the 0x730 bytes is not read yet.
+- Capture: build host-lights-depth-14-lto,
+  GRAPHICS_LAYER_DUMP_MEMORY=14A02CF40:60,14A210D10:10,14A94BBB0:1CC0,14A94D870:2C0
+- Scans without Binary Ninja while a game runs: llvm-objdump of the toolchain on a link with a neutral name
+  (scratch dis/engine.bin -> local/game_scarlett_master.original.exe), piped through grep; about 3 minutes a scan.
+- The mod menu's key is F4 or Insert, not F10 (F10 is stock WinMac's page).
+
+## 30 Dec, 02:00: cameras confirmed, daylight band under the car
+
+- Capture `dump-user4` (20 frames, with `GRAPHICS_LAYER_DUMP_MEMORY`): the camera of the picture being drawn is
+  the frame at 0x14A94D870 + slot*0xB0 with slot = [0x14A210D14]. Reprojecting standing texels with the two
+  cameras matches the game's motion to 0.005 texels (median of 433). Angle at +0x50 = the angle told to the upscale.
+- Variant bit 32 (cameras): exact distance-before for standing places; needs `GRAPHICS_LAYER_ENGINE_CAMERAS=1`.
+- Daylight band under the bumper: a hole (behind the car before, past the bottom edge now) filled by the blur of
+  bright road. Variant bit 128 takes what stands on the screen there when both pictures show the same light.
+  On dump-user4 the only texels it changes are that band. Bit 64 (brightness correction) and the optical flow
+  did nothing visible for it; 64 stays off.
+- In-game variant to use: 183. Build `host-lights-depth-18-lto` (not run in the game yet). F10 cycles ours,
+  Metal's, none (works, seen in the log).

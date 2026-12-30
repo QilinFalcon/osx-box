@@ -4,7 +4,7 @@
 //! bytes there asks here first.
 //!
 //! A page is known by where its section is in this process (`how_bytes_lie`).
-use std::collections::HashMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 use std::ops::Range;
 
 pub const PAGE_BYTE_COUNT: u64 = 16 << 10;

@@ -19,7 +19,8 @@ use crate::render_pass::TextureHandle;
 use crate::streamed_texture::StreamedTextureDescription;
 use crate::streamed_texture_book::ListNumber;
 use crate::streamed_textures_of_the_layer::{HearsTheEntries, ListsOfTheLayer, MadeTexture, MadeView, StreamedTextureMaker};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
+use crate::fast_hash::{Map as HashMap};
 use std::ops::Range;
 
 /// A box of tiles of a level, and the pages they are: one row of the box after the other.

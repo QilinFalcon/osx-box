@@ -44,6 +44,7 @@ pub mod pool;
 pub mod refusal;
 pub mod scene_written_down;
 pub mod sizes;
+pub mod solid_count;
 pub mod structures;
 pub mod top_levels;
 pub mod triangle_copy;

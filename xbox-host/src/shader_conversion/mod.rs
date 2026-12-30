@@ -20,4 +20,5 @@ pub mod part;
 pub mod pipelines;
 pub mod profile;
 pub mod stage;
+pub mod toolchain_optimizer;
 pub mod workshop;

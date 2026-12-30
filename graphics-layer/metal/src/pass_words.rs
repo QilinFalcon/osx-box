@@ -424,7 +424,7 @@ fn read_stage_texture(raw: &RawCommand, stage: u64, binding: u64, texture: u64) 
 
 fn read_sample_count_place(raw: &RawCommand, place: u64) -> Result<PassCommand, ListError> {
     let place = raw.count(place)?;
-    if place > SAMPLE_COUNT_PLACES {
+    if place >= SAMPLE_COUNT_PLACES {
         return raw.refuse();
     }
     Ok(PassCommand::CountSamples { place })

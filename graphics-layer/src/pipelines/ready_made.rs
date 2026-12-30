@@ -8,7 +8,7 @@
 //! line, are written there as `<name>.<digest>.original`.
 use graphics_layer_metal::pipeline_description::FunctionInALibrary;
 use graphics_layer_metal::translated_pipeline::TranslatedProgram;
-use std::collections::{HashMap, HashSet};
+use graphics_layer_metal::fast_hash::{Map as HashMap, Set as HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 

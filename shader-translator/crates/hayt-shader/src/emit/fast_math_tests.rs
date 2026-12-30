@@ -913,21 +913,15 @@ fn library_of_a_mesh_program(arithmetic: &[u32]) -> Vec<u8> {
     part[library..].to_vec()
 }
 
-/// `library` as Apple's disassembler prints it.
+/// The float products, sums and fused multiply-adds of `library`, as Apple's disassembler prints them.
 #[cfg(target_os = "macos")]
-fn disassembled(library: &[u8]) -> String {
+fn arithmetic_of(library: &[u8]) -> Vec<String> {
     let file = std::env::temp_dir().join(format!("hayt-corners-{}-{:?}.metallib", std::process::id(), std::thread::current().id()));
     std::fs::write(&file, library).unwrap();
     let said = std::process::Command::new("xcrun").args(["metal-objdump", "--disassemble"]).arg(&file).output();
     let _ = std::fs::remove_file(&file);
     let said = said.expect("the Metal toolchain is installed");
     assert!(said.status.success(), "{}", String::from_utf8_lossy(&said.stderr));
-    String::from_utf8_lossy(&said.stdout).into_owned()
-}
-
-/// The float products, sums and fused multiply-adds of `library`.
-#[cfg(target_os = "macos")]
-fn arithmetic_of(library: &[u8]) -> Vec<String> {
     let of_a_line = |line: &str| {
         let operation = line.split_once(" = ")?.1;
         if operation.contains("@air.fma.") {
@@ -937,7 +931,7 @@ fn arithmetic_of(library: &[u8]) -> Vec<String> {
         // "fmul float" where nothing may be reordered; "fmul fast float" and the like where it may.
         is_arithmetic.then(|| operation.split_once(" float").map_or(operation, |(before, _)| before).to_string())
     };
-    disassembled(library).lines().filter_map(of_a_line).collect()
+    String::from_utf8_lossy(&said.stdout).lines().filter_map(of_a_line).collect()
 }
 
 /// The game draws a person for the depth and again for the colours, and keeps a pixel only where the two agree to the
@@ -958,22 +952,4 @@ fn a_finished_mesh_program_places_corners_as_the_console_does() {
     // v_fma_f32 rounds once on the console too.
     let fma = library_of_a_mesh_program(&[0xD54B_0004, vg(2) | vg(3) << 9 | vg(4) << 18]);
     assert_eq!(arithmetic_of(&fma), ["fused"], "v_fma_f32");
-}
-
-/// Each primitive the GPU is told of costs time, a culled one too. The program says how many it has; one that never
-/// says gets as many as it has lanes, all culled to begin with.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_finished_mesh_program_has_the_primitives_it_announces() {
-    let calls = |text: &str, name: &str| text.lines().filter(|line| line.contains("call") && line.contains(name)).map(str::to_string).collect::<Vec<_>>();
-    // s_mov_b32 m0, 3 vertices | 1 primitive << 12; s_sendmsg sendmsg(MSG_GS_ALLOC_REQ)
-    let announced = disassembled(&library_of_a_mesh_program(&[0xBEFC_03FF, 3 | 1 << 12, 0xBF90_0009]));
-    let counts = calls(&announced, "@air.set_primitive_count_mesh");
-    assert!(counts.len() == 1 && !counts[0].contains("i32 32)"), "{counts:?}");
-    assert!(announced.contains("lshr i32 4099, 12"), "the count comes from the message");
-    assert_eq!(calls(&announced, "@air.set_index_mesh").len(), 3, "only the exported primitive");
-    let silent = disassembled(&library_of_a_mesh_program(&[]));
-    let counts = calls(&silent, "@air.set_primitive_count_mesh");
-    assert!(counts.len() == 1 && counts[0].contains("i32 32)"), "{counts:?}");
-    assert_eq!(calls(&silent, "@air.set_index_mesh").len(), 6, "the culled primitive and the exported one");
 }

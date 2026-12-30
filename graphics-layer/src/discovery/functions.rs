@@ -3,12 +3,13 @@ use super::{Located, LocatedInterface, NotLocated};
 use crate::description::{CallEdge, CodeName, Description, FunctionDescription};
 use crate::image::Rva;
 use crate::shape::{ShapeHash, ShapeReader, prefix_hash_of_function};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
+use graphics_layer_metal::fast_hash::{Map as HashMap, Set as HashSet};
 
 /// Every listed function whose first instructions look like those of a described function.
 fn candidates_by_prefix(shapes: &ShapeReader<'_, '_>, functions: &[FunctionDescription]) -> HashMap<ShapeHash, Vec<Rva>> {
     let wanted: HashSet<ShapeHash> = functions.iter().map(|function| function.prefix_hash).collect();
-    let mut by_prefix: HashMap<ShapeHash, Vec<Rva>> = HashMap::new();
+    let mut by_prefix: HashMap<ShapeHash, Vec<Rva>> = HashMap::default();
     let image = shapes.image();
     for chunk in image.function_chunks() {
         if let Some(prefix_hash) = prefix_hash_of_function(image, chunk.start).filter(|hash| wanted.contains(hash)) {

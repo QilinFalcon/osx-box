@@ -8,7 +8,6 @@ use host_native::Entry;
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, Sleep, WaitForSingleObject};
 
@@ -42,28 +41,6 @@ fn waits_for_something(now: Instant) -> bool {
 /// Those that sleep for no time: each is a wait for something, and which is to be found out.
 static ASKS_FOR_NO_TIME: Callers = Callers::none();
 
-/// Sleeps of one or two milliseconds on the other threads, by where they were called, and how long
-/// they took in all: a thread of the game that looks again for something (a recorder for a block).
-static SHORT_SLEEPS: Callers = Callers::none();
-static SHORT_SLEEP_MICROSECONDS: AtomicU64 = AtomicU64::new(0);
-static LONGEST_SHORT_SLEEP_MICROSECONDS: AtomicU64 = AtomicU64::new(0);
-
-/// `HOST_SHORT_SLEEPS_KEEP_TIME=1`: such a sleep waits its time out without yielding first, as the
-/// threads of the sound do.
-fn short_sleeps_keep_time() -> bool {
-    static ASKED: OnceLock<bool> = OnceLock::new();
-    let always = *ASKED.get_or_init(|| std::env::var("HOST_SHORT_SLEEPS_KEEP_TIME").is_ok_and(|value| value == "1"));
-    always
-}
-
-static SHORT_SLEEPS_CUT: AtomicU64 = AtomicU64::new(0);
-
-fn sleeps_once_a_frame_are_cut() -> bool {
-    static ASKED: OnceLock<bool> = OnceLock::new();
-    let always = *ASKED.get_or_init(|| std::env::var("HOST_CUT_SLEEPS_ONCE_A_FRAME").is_ok_and(|value| value == "1"));
-    always
-}
-
 /// The game's `Sleep`, and where the call goes back to, which `detours::with_its_caller` adds.
 pub extern "system" fn sleep(milliseconds: u32, back_to: u64) {
     /// An event nobody sets.
@@ -71,21 +48,7 @@ pub extern "system" fn sleep(milliseconds: u32, back_to: u64) {
     if MAKES_SOUND.get() && milliseconds == 0 {
         ASKS_FOR_NO_TIME.count(back_to);
     }
-    // Two places of the game that sleep one or two milliseconds about once a frame (0x1443ae2a8 in a method of a
-    // graphics object, 0x143a1a20f): with `HOST_CUT_SLEEPS_ONCE_A_FRAME=1` (no gain measured on 29 Dec) they give their turn away and come back at once.
-    const ONCE_A_FRAME: [u64; 2] = [0x1_443a_e2ad, 0x1_43a1_a214];
-    if !MAKES_SOUND.get() && ONCE_A_FRAME.contains(&back_to) && sleeps_once_a_frame_are_cut() {
-        SHORT_SLEEPS_CUT.fetch_add(1, Ordering::Relaxed);
-        // SAFETY: the game's call, for no time.
-        unsafe { Sleep(0) };
-        return;
-    }
-    let is_short = !MAKES_SOUND.get() && (1..=2).contains(&milliseconds);
-    let began = is_short.then(Instant::now);
-    if is_short {
-        SHORT_SLEEPS.count(back_to);
-    }
-    match (MAKES_SOUND.get() || (is_short && short_sleeps_keep_time()), milliseconds) {
+    match (MAKES_SOUND.get(), milliseconds) {
         (true, 0) if !waits_for_something(Instant::now()) => std::hint::spin_loop(),
         // SAFETY: the game's call.
         (false, _) | (true, INFINITE) => unsafe { Sleep(milliseconds) },
@@ -96,20 +59,8 @@ pub extern "system" fn sleep(milliseconds: u32, back_to: u64) {
             unsafe { WaitForSingleObject(never as *mut c_void, milliseconds.max(1)) };
         }
     }
-    if let Some(began) = began {
-        let took = began.elapsed().as_micros() as u64;
-        SHORT_SLEEP_MICROSECONDS.fetch_add(took, Ordering::Relaxed);
-        LONGEST_SHORT_SLEEP_MICROSECONDS.fetch_max(took, Ordering::Relaxed);
-    }
 }
 
 pub fn report() -> String {
-    format!(
-        "Sleep(0) on the threads of the sound, by where it was called:\n{}Sleeps once a frame cut: {}\nSleep(1 or 2) on other threads: {} ms in all, the longest {} microseconds, by where it was called:\n{}",
-        ASKS_FOR_NO_TIME.told(),
-        SHORT_SLEEPS_CUT.load(Ordering::Relaxed),
-        SHORT_SLEEP_MICROSECONDS.load(Ordering::Relaxed) / 1000,
-        LONGEST_SHORT_SLEEP_MICROSECONDS.load(Ordering::Relaxed),
-        SHORT_SLEEPS.told()
-    )
+    format!("Sleep(0) on the threads of the sound, by where it was called:\n{}", ASKS_FOR_NO_TIME.told())
 }

@@ -63,7 +63,8 @@ use graphics_layer_metal::heap::HeapEntry;
 use graphics_layer_metal::render_pass::TextureHandle;
 use graphics_layer_metal::target_texture::TargetTextureDescription;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap, Set as HashSet};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 /// The seam of the game's maker of written views.

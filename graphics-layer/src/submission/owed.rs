@@ -31,10 +31,6 @@ pub enum SaidByTheCommitted {
     NotYet,
 }
 
-/// The number of a commit that is being put together: what is owed for it is owed for no
-/// commit that has run, until `Owed::number_the_commit` gives it its number.
-const NOT_YET_NUMBERED: CommitNumber = CommitNumber(u64::MAX);
-
 #[derive(Default)]
 pub struct Owed {
     payments: VecDeque<(CommitNumber, Payment)>,
@@ -47,18 +43,6 @@ impl Owed {
             "commits are numbered in their order"
         );
         self.payments.push_back((commit, payment));
-    }
-
-    /// Owed for the commit being put together, behind everything owed so far.
-    pub fn owe_for_the_next_commit(&mut self, payment: Payment) {
-        self.payments.push_back((NOT_YET_NUMBERED, payment));
-    }
-
-    /// The commit put together was made as `commit`.
-    pub fn number_the_commit(&mut self, commit: CommitNumber) {
-        for (number, _) in self.payments.iter_mut().rev().take_while(|(number, _)| *number == NOT_YET_NUMBERED) {
-            *number = commit;
-        }
     }
 
     pub fn is_empty(&self) -> bool {

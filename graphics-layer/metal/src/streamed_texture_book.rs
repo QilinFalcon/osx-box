@@ -12,7 +12,8 @@
 //!   before its tiles went is kept: its bytes are still there.
 //! - **Leaving waits for the lists.** Levels the view no longer shows keep their tiles until
 //!   every list from before the change has run.
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use crate::fast_hash::{Map as HashMap};
 use std::ops::Range;
 
 /// A list by its place in the order of submission.
@@ -65,7 +66,7 @@ impl StreamedTextureBook {
     pub fn new() -> Self {
         Self {
             byte_count_made: 0,
-            lives: HashMap::new(),
+            lives: HashMap::default(),
             counts: BTreeMap::new(),
         }
     }

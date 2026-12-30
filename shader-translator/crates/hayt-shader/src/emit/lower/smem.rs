@@ -805,4 +805,6 @@ impl<'a> Lower<'a> {
         }
         x
     }
+
+    // `norm_quotient` and `exact_norm` live in `lower/fast_math.rs`.
 }

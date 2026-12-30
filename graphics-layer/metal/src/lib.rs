@@ -15,6 +15,7 @@
 
 pub mod arguments;
 pub mod depth_stencil;
+pub mod fast_hash;
 pub mod heap;
 pub mod library_memory;
 pub mod library_target_textures;

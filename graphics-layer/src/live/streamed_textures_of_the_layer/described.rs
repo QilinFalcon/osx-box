@@ -5,7 +5,7 @@ use super::*;
 use crate::memory::how_bytes_lie::PutAheadOfTime;
 use crate::resources::streamed_levels::LevelsLieIn;
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 

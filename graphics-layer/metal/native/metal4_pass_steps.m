@@ -1,16 +1,7 @@
 #import "metal4_pass_steps.h"
-#include <stdlib.h>
 #import <stdatomic.h>
 
 uint64_t seamsWayOfTheTrial;
-bool seamsSaves(unsigned saving) {
-    static long asked = -1;
-    if (asked < 0) {
-        const char *text = getenv("GRAPHICS_LAYER_SAVINGS");
-        asked = text ? strtol(text, NULL, 10) & 7 : 0;
-    }
-    return asked ? (asked & saving) && seamsWayOfTheTrial != 1 : seamsWayOfTheTrial == 2;
-}
 
 // The places of the argument table the kernels read.
 enum {
@@ -37,7 +28,8 @@ static NSString *const kernelSource =
      "struct Step { const device uint *reads; const device uint *parameters; device uint *results; device atomic_uint *threadsOfTheList; };\n"
      "struct FirstOnes { atomic_uint greatestRow; atomic_uint found; uint kept[64]; };\n"
      "struct Counts { atomic_uint cutDraws; atomic_uint recordsOverTheBound; atomic_uint rowsAboveTheWatched; atomic_uint recordsBeyondTheBudget;\n"
-     "                atomic_uint mostThreadsOfARecord; atomic_uint mostThreadsOfAList; FirstOnes firstOnes; };\n"
+     "                atomic_uint mostThreadsOfARecord; atomic_uint mostThreadsOfAList; FirstOnes firstOnes;\n"
+     "                uint placeOfNoWork[2]; atomic_uint drawsSeen; atomic_uint drawsOfNothing; };\n"
      // Most steps change nothing here, and a look is cheaper than a change all of them queue for.
      "static void raiseTo(device atomic_uint &greatest, uint number) {\n"
      "    if (number > atomic_load_explicit(&greatest, memory_order_relaxed)) atomic_fetch_max_explicit(&greatest, number, memory_order_relaxed);\n"
@@ -61,6 +53,10 @@ static NSString *const kernelSource =
      "    bool tooMany = drawsSomething && (along > most || rows > most || along > parameters.mostThreadgroups / rows);\n"
      "    if (tooMany) countOne(counts.cutDraws);\n"
      "    bool drawn = drawsSomething && !tooMany;\n"
+     "#ifdef COUNTS_DRAWS_OF_NOTHING\n"
+     "    countOne(counts.drawsSeen);\n"
+     "    if (!drawn) countOne(counts.drawsOfNothing);\n"
+     "#endif\n"
      "    results.threadgroups[0] = drawn ? along : 0;\n"
      "    results.threadgroups[1] = drawn ? rows : 0;\n"
      "    results.threadgroups[2] = drawn ? 1 : 0;\n"
@@ -91,6 +87,10 @@ static NSString *const kernelSource =
      "        && (along > most || rows > most || along > parameters.threadgroups.mostThreadgroups / rows);\n"
      "    if (tooMany) countOne(counts.cutDraws);\n"
      "    bool drawn = drawsSomething && !outside && !tooMany;\n"
+     "#ifdef COUNTS_DRAWS_OF_NOTHING\n"
+     "    countOne(counts.drawsSeen);\n"
+     "    if (!drawn) countOne(counts.drawsOfNothing);\n"
+     "#endif\n"
      "    results.threadgroups[0] = drawn ? along : 0;\n"
      "    results.threadgroups[1] = drawn ? rows : 0;\n"
      "    results.threadgroups[2] = drawn ? 1 : 0;\n"
@@ -144,6 +144,10 @@ static NSString *const kernelSource =
      "        countOne(counts.recordsOverTheBound);\n"
      "        noteOne(counts.firstOnes, placeOfTheWork, 1, form, copy[0], form == 3 ? 0 : copy[1], form == 3 ? 0 : copy[2], copy[3]);\n"
      "    }\n"
+     "#ifdef COUNTS_DRAWS_OF_NOTHING\n"
+     "    countOne(counts.drawsSeen);\n"
+     "    if (!within || copy[0] == 0 || (form != 3 && copy[1] == 0) || (form == 0 && copy[2] == 0)) countOne(counts.drawsOfNothing);\n"
+     "#endif\n"
      "    for (uint word = 0; word < wordsOfTheResults; word++) results[word] = within ? copy[word] : 0;\n"
      "}\n"
      // The record of a dispatch: three threadgroup counts. Beyond the bound of one record, or
@@ -225,7 +229,14 @@ const MTLStages seamsStageOfSteps = MTLStageDispatch;
 - (nullable instancetype)initWithDevice:(id<MTLDevice>)device memoryForSteps:(SeamsMemoryForSteps)memoryForSteps {
     if (!(self = [super init])) return nil;
     _memoryForSteps = memoryForSteps;
-    id<MTLLibrary> library = [device newLibraryWithSource:kernelSource options:nil error:nil];
+    // GRAPHICS_LAYER_COUNT_DRAWS_OF_NOTHING=1: how many records of draws the steps read, and how many of them draw
+    // nothing; said every 4096 passes with steps. Two more additions to one word a step, so only on request.
+    MTLCompileOptions *options = nil;
+    if (getenv("GRAPHICS_LAYER_COUNT_DRAWS_OF_NOTHING")) {
+        options = [MTLCompileOptions new];
+        options.preprocessorMacros = @{@"COUNTS_DRAWS_OF_NOTHING" : @1};
+    }
+    id<MTLLibrary> library = [device newLibraryWithSource:kernelSource options:options error:nil];
     NSMutableArray<id<MTLComputePipelineState>> *kernels = [NSMutableArray new];
     for (size_t kernel = 0; kernel < GRAPHICS_LAYER_STEP_KERNEL_COUNT_IN_ALL; kernel++) {
         id<MTLFunction> function = [library newFunctionWithName:kernelNames[kernel]];
@@ -244,21 +255,6 @@ const MTLStages seamsStageOfSteps = MTLStageDispatch;
     [_argumentTable setAddress:_countsMemory.gpuAddress atIndex:BINDING_COUNTS];
     [_residencySet addAllocation:_countsMemory];
     [_residencySet commit];
-    _placeOfTheWork = _countsMemory.gpuAddress + GRAPHICS_LAYER_STEP_PLACE_OF_NO_WORK * sizeof(uint32_t);
-    return self;
-}
-
-- (nullable instancetype)initBeside:(SeamsPassSteps *)other device:(id<MTLDevice>)device memoryForSteps:(SeamsMemoryForSteps)memoryForSteps {
-    if (!(self = [super init])) return nil;
-    _memoryForSteps = memoryForSteps;
-    _kernels = other.kernels;
-    MTL4ArgumentTableDescriptor *table = [MTL4ArgumentTableDescriptor new];
-    table.maxBufferBindCount = BINDING_COUNT;
-    _argumentTable = [device newArgumentTableWithDescriptor:table error:nil];
-    _countsMemory = other.countsMemory;
-    _residencySet = other.residencySet;
-    if (!_argumentTable) return nil;
-    [_argumentTable setAddress:_countsMemory.gpuAddress atIndex:BINDING_COUNTS];
     _placeOfTheWork = _countsMemory.gpuAddress + GRAPHICS_LAYER_STEP_PLACE_OF_NO_WORK * sizeof(uint32_t);
     return self;
 }
@@ -300,6 +296,14 @@ const MTLStages seamsStageOfSteps = MTLStageDispatch;
 id<MTL4ComputeCommandEncoder> _Nullable seamsBeginSteps(SeamsPassSteps *steps, id<MTL4CommandBuffer> commandBuffer) {
     id<MTL4ComputeCommandEncoder> encoder = [commandBuffer computeCommandEncoder];
     if (!encoder) return nil;
+    static _Atomic(uint64_t) passes;
+    static int says = -1;
+    if (says < 0) says = getenv("GRAPHICS_LAYER_COUNT_DRAWS_OF_NOTHING") != NULL;
+    if (says && (atomic_fetch_add_explicit(&passes, 1, memory_order_relaxed) + 1) % 4096 == 0) {
+        fprintf(stderr, "graphics layer: DRAWS OF NOTHING: %u of %u records of draws read by the steps so far, in %llu passes\n",
+                [steps countAt:GRAPHICS_LAYER_STEP_COUNT_OF_DRAWS_OF_NOTHING], [steps countAt:GRAPHICS_LAYER_STEP_COUNT_OF_DRAWS_SEEN],
+                (unsigned long long)atomic_load_explicit(&passes, memory_order_relaxed));
+    }
     [commandBuffer useResidencySet:steps.residencySet];
     // What a step reads was written by dispatches before it: a record of counts, which the
     // step reads at the layer's address of the game's memory and the dispatch may have

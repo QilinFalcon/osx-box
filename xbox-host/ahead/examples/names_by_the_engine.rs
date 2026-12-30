@@ -1,6 +1,5 @@
 //! names_by_the_engine <shaders.rpf> <folder of the light packs> <folder of the kept programs>: each
-//! program as our logs name it, the name the engine's own compiler left in its container, and the first 16
-//! digits of the container's BLAKE3 (the name other projects know the program by).
+//! program as our logs name it, and the name the engine's own compiler left in its container.
 #[allow(dead_code)]
 #[path = "../src/packed_parts.rs"]
 mod packed_parts;
@@ -31,22 +30,11 @@ fn main() -> Result<(), Box<dyn Error>> {
     let file = File::open(archive)?;
     let mut bytes = vec![0; file.metadata()?.len() as usize];
     GameFile::of(file, Path::new("shaders.rpf"), Some(Path::new(&light_packs)))?.read(&mut bytes, 0)?;
+    let target = Target::of_this_mac().ok_or("no converter, or no GPU of Apple's")?;
+    let kept = KeptParts::open(Path::new(&kept))?;
     let databases = shader_database::databases(&bytes)?;
     let parts: Vec<_> = databases.iter().flat_map(packed_parts::parts).collect();
-    // Outside the game there is no converter to ask which programs of ours a part became: the containers alone then.
-    let Some(target) = Target::of_this_mac() else {
-        let containers = parts.par_iter().filter_map(|part| part.unpacked()).flat_map_iter(|part| match part {
-            Part::Alone(program) | Part::Pixel { program, .. } | Part::Rectangles { vertex: program, .. } => vec![program],
-            Part::Mesh { mesh, pixel, .. } => [Some(mesh), pixel].into_iter().flatten().collect(),
-        });
-        let named = containers.map(|container| (blake3::hash(&container).to_hex()[..16].to_string(), name_in(&container).unwrap_or("-").to_string()));
-        for (digest, name) in named.collect::<BTreeMap<_, _>>() {
-            println!("-\t-\t{name}\t{digest}");
-        }
-        return Ok(());
-    };
-    let kept = KeptParts::open(Path::new(&kept))?;
-    let named: BTreeMap<String, (&str, String, String)> = parts
+    let named: BTreeMap<String, (&str, String)> = parts
         .par_iter()
         .filter_map(|part| part.unpacked())
         .flat_map_iter(|part| {
@@ -61,21 +49,18 @@ fn main() -> Result<(), Box<dyn Error>> {
                 Part::Rectangles { .. } => "rectangles",
             };
             let programs = kept.get(part.key(target)).unwrap_or_default();
-            let names = containers.iter().map(|container| {
-                (name_in(container).unwrap_or("-").to_string(), blake3::hash(container).to_hex()[..16].to_string())
-            });
-            let names: Vec<(String, String)> = names.collect();
+            let names: Vec<String> = containers.iter().map(|container| name_in(container).unwrap_or("-").to_string()).collect();
             programs
                 .into_iter()
                 .filter_map(|program| program.program().ok())
                 .zip(names)
-                .map(move |(program, (name, digest))| (program.name.to_string(), (kind, name, digest)))
+                .map(move |(program, name)| (program.name.to_string(), (kind, name)))
                 .collect::<Vec<_>>()
         })
         .collect();
     eprintln!("{} parts, {} programs of ours", parts.len(), named.len());
-    for (ours, (kind, name, digest)) in named {
-        println!("{ours}\t{kind}\t{name}\t{digest}");
+    for (ours, (kind, name)) in named {
+        println!("{ours}\t{kind}\t{name}");
     }
     Ok(())
 }

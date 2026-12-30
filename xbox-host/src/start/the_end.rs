@@ -48,6 +48,10 @@ unsafe extern "system" fn answer(window: HWND, message: u32, first: WPARAM, seco
     if crate::input::messages::turns_the_panel(message, first, second) {
         super::with_the_layer::turn_the_panel();
     }
+    #[cfg(not(feature = "without-the-layer"))]
+    if crate::input::messages::turns_the_frames_between(message, first, second) {
+        super::with_the_layer::the_next_way_of_frames_between();
+    }
     if is_kept_from_windows(message, first) {
         return 0;
     }

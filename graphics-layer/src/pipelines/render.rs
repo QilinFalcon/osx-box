@@ -10,7 +10,7 @@ use graphics_layer_metal::list::{RenderStage, Size};
 use graphics_layer_metal::memory_use::MemoryUseOfStages;
 use graphics_layer_metal::pipeline_description::{EmulatedGeometry, GeometryStages, MadeRenderPipeline, PipelineMaker, RenderPipelineDescription};
 use graphics_layer_metal::translated_pipeline::{DescribedState, TranslatedGeometry, TranslatedRectangles, TranslatedRenderPipeline};
-use std::collections::HashMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// The object stage of rectangles runs one thread a corner, and a rectangle is given by three.
@@ -54,7 +54,7 @@ impl RenderPipelineOfTheLayer {
         Ok(Self {
             maker,
             layouts,
-            by_formats: Mutex::new(HashMap::from([(targets.formats, Ok(Arc::new(made)))])),
+            by_formats: Mutex::new(HashMap::from_iter([(targets.formats, Ok(Arc::new(made)))])),
             #[cfg(test)]
             made_up: None,
         })

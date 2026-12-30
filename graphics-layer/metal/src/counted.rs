@@ -185,14 +185,6 @@ impl Counted {
         }
     }
 
-    /// The pass starts on `now` in place of `before`.
-    pub(crate) fn other_targets(&mut self, before: &PassTargets, now: &PassTargets) {
-        let mut of_before = Self::default();
-        of_before.targets(before);
-        self.targets_cleared = self.targets_cleared.saturating_sub(of_before.targets_cleared);
-        self.targets(now);
-    }
-
     pub(crate) fn targets(&mut self, targets: &PassTargets) {
         let colours = targets
             .colours

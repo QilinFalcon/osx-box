@@ -45,7 +45,8 @@ use graphics_layer_metal::streamed_textures_of_the_layer::{
     Written,
 };
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use graphics_layer_metal::fast_hash::{Map as HashMap, Set as HashSet};
 use std::ops::Range;
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
@@ -307,9 +308,9 @@ impl Layer {
             queue: Queue(queue),
             shared: Mutex::new(Shared {
                 said: StreamedTexturesSaid::new(),
-                named: HashSet::new(),
-                whole_from_their_view: HashSet::new(),
-                standing: HashSet::new(),
+                named: HashSet::default(),
+                whole_from_their_view: HashSet::default(),
+                standing: HashSet::default(),
                 records: RecordsOfViews::default(),
                 in_place: in_place::ViewsInPlace::default(),
                 noted: VecDeque::new(),

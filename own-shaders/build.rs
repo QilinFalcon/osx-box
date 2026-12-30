@@ -23,7 +23,7 @@ fn main() {
         run("metal", &["-std=metal4.0".as_ref(), "-O2".as_ref(), "-c".as_ref(), source.as_os_str(), "-o".as_ref(), air.as_os_str()]);
         run("metallib", &[air.as_os_str(), "-o".as_ref(), library.as_os_str()]);
         let stage = match stage {
-            "pixel" => "Pixel",
+            "compute" => "Compute",
             other => panic!("{name}: no stage `{other}`"),
         };
         writeln!(list, "    OwnProgram {{ container: {container:?}, stage: Stage::{stage}, library: include_bytes!({library:?}) }},").expect("a string takes it");

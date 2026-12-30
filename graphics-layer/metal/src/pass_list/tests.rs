@@ -522,9 +522,7 @@ fn a_viewport_or_scissor_that_is_none_is_refused() {
 fn samples_are_counted_at_a_place_the_counts_have() {
     let counting = PassCommand::CountSamples { place: 0 };
     assert!(read_with_operand(counting, 0, 8191).is_ok());
-    // The place past the last says "count nothing from here".
-    assert!(read_with_operand(counting, 0, 8192).is_ok());
-    for place in [8193, 1 << 32] {
+    for place in [8192, 1 << 32] {
         assert!(is_a_bad_operand_of_the_command(read_with_operand(counting, 0, place)), "{place}");
     }
 }
@@ -952,27 +950,4 @@ fn a_long_list_of_draws_by_steps_reads_in_one_walk() {
         "took {:?}",
         started.elapsed()
     );
-}
-
-#[test]
-fn a_pass_begun_starts_as_other_targets_say_and_reads_back_so() {
-    let begun = targets_of_every_sort();
-    let mut recorder = PassListRecorder::new(&begun);
-    let cleared_before = recorder.writer.counted.targets_cleared;
-    let mut now = begun.clone();
-    let colour = now.colours[1].as_mut().unwrap();
-    colour.at_start = AtStart::Cleared([0.5, 0.25, 0.0, 1.0]);
-    let was_cleared = matches!(begun.colours[1].unwrap().at_start, AtStart::Cleared(_));
-    assert!(recorder.start_as(&begun, &now));
-    assert_eq!(recorder.writer.counted.targets_cleared, cleared_before + u64::from(!was_cleared));
-    let list = recorder.finish();
-    assert_eq!(read_pass_list(list.words(), 0).unwrap().targets, now);
-
-    // Targets of another count of colour slots are not written over the ones begun with.
-    let mut recorder = PassListRecorder::new(&begun);
-    assert!(!recorder.start_as(&begun, &one_colour_target()));
-    assert_eq!(read_pass_list(recorder.finish().words(), 0).unwrap().targets, begun);
-    // A pass without targets has none to write over.
-    let area = AreaWithoutTargets { width: 4, height: 4, sample_count: 1 };
-    assert!(!PassListRecorder::without_targets(area).start_as(&PassTargets { colours: Vec::new(), depth: None, array_length: 0 }, &one_colour_target()));
 }

@@ -19,7 +19,36 @@ pub(super) const STRUCTURE_STEP_BYTE_COUNT: u64 = 256;
 /// Sizes remembered at most; then the device is asked again.
 const MOST_SIZES_REMEMBERED: usize = 4096;
 
+/// Which sets of options were met, each said once (the game's own choice was not known: 30 Dec).
+static OPTIONS_MET: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// `GRAPHICS_LAYER_RAYS_FAST_TRACE=1`: a structure the game never updates and asked no preference for is built
+/// for fast rays. Off unless set: sizes change with it, and ready-made structures of the game keep their own.
+fn fast_trace_wanted() -> bool {
+    static WANTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *WANTED.get_or_init(|| std::env::var("GRAPHICS_LAYER_RAYS_FAST_TRACE").is_ok_and(|said| said == "1"))
+}
+
 pub(super) fn usage_of(options: BuildOptions) -> StructureUsage {
+    usage(options, fast_trace_wanted())
+}
+
+/// A top level is built anew every frame: it stays as the game asked.
+pub(super) fn usage_of_a_top_level(options: BuildOptions) -> StructureUsage {
+    usage(options, false)
+}
+
+fn usage(options: BuildOptions, fast_trace_unless_said: bool) -> StructureUsage {
+    let met = u32::from(options.may_be_updated)
+        | u32::from(options.may_be_compacted) << 1
+        | u32::from(options.prefers_fast_trace) << 2
+        | u32::from(options.prefers_fast_build) << 3;
+    if OPTIONS_MET.fetch_or(1 << met, std::sync::atomic::Ordering::Relaxed) & (1 << met) == 0 {
+        eprintln!(
+            "layer: a ray structure with the options update {} compaction {} fast trace {} fast build {}, said once",
+            options.may_be_updated, options.may_be_compacted, options.prefers_fast_trace, options.prefers_fast_build
+        );
+    }
     let refit = if options.may_be_updated {
         StructureUsage::REFIT
     } else {
@@ -27,7 +56,7 @@ pub(super) fn usage_of(options: BuildOptions) -> StructureUsage {
     };
     let preference = if options.prefers_fast_build {
         StructureUsage::PREFER_FAST_BUILD
-    } else if options.prefers_fast_trace {
+    } else if options.prefers_fast_trace || (!options.may_be_updated && fast_trace_unless_said) {
         StructureUsage::PREFER_FAST_INTERSECTION
     } else {
         StructureUsage::NONE
@@ -44,7 +73,7 @@ impl Rays {
         let sizes = Inputs::read(memory, inputs_address).and_then(|inputs| {
             let shape = match inputs.level {
                 Level::Top => StructureShape::Top {
-                    usage: usage_of(inputs.options),
+                    usage: usage_of_a_top_level(inputs.options),
                     most_instance_count: TopLevelLayout::holding(inputs.count).capacity,
                 },
                 Level::Bottom => {

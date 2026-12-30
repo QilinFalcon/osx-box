@@ -4,7 +4,7 @@ use super::TheLayerSays;
 use super::described::{Counts, Kind, Piece};
 use crate::pipelines::names::programs_of;
 use crate::report::StageReport;
-use std::collections::HashMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 use std::fmt::Write;
 
 fn counts_said(counts: &Counts) -> String {

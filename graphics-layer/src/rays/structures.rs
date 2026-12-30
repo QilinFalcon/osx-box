@@ -11,7 +11,8 @@ use super::memory::GameRange;
 use super::pool::{PoolRange, PoolRanges};
 use graphics_layer_metal::list::BufferHandle;
 use graphics_layer_metal::ray_structures::{GeometryTriangles, MadeStructure, StructureHandle, StructureUsage};
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BottomLevel {

@@ -5,7 +5,7 @@ use super::{Located, LocatedInterface, LocatedMethod, MethodLocation, NotLocated
 use crate::description::InterfaceDescription;
 use crate::image::{PointerRun, Rva};
 use crate::shape::{ShapeHash, ShapeReader, prefix_hash_of_function};
-use std::collections::{HashMap, HashSet};
+use graphics_layer_metal::fast_hash::{Map as HashMap, Set as HashSet};
 
 /// A table is taken for an interface only if at least this share of the methods line up with it.
 const LEAST_ALIGNED_SHARE: (usize, usize) = (3, 4);
@@ -114,7 +114,7 @@ fn all_methods_not_located(interface: &InterfaceDescription) -> Vec<LocatedMetho
 
 /// No table entry may belong to two interfaces: such an entry is refused for both.
 fn refuse_entries_claimed_twice(interfaces: &mut [LocatedInterface]) {
-    let mut claim_count: HashMap<Rva, usize> = HashMap::new();
+    let mut claim_count: HashMap<Rva, usize> = HashMap::default();
     let located = interfaces
         .iter()
         .flat_map(|interface| &interface.methods)

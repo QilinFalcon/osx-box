@@ -38,3 +38,7 @@ void seamsSayAShow(double asked, double locked);
 // A row once `drawable` is on the screen, with the picture or the made frame of the game's commit `commit`: the time, 0 where
 // it never came. Called before it is presented; written where the environment names a file in GRAPHICS_LAYER_SCREEN.
 void seamsSayWhenItIsOnTheScreen(id<MTLDrawable> drawable, uint64_t commit, bool isMade);
+// GRAPHICS_LAYER_PRESENTS: `commit` is one of a present, with a frame in between or without, made the `way` of the
+// trial; and the time the GPU worked on a commit, said for the commits noted so.
+void seamsNoteACommitOfAPresent(uint64_t commit, bool withAMadeFrame, uint64_t way);
+void seamsSayTheGpuTimeOfACommit(uint64_t commit, double start, double end);

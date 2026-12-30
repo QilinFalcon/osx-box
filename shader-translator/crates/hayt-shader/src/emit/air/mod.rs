@@ -17,6 +17,9 @@ mod meet;
 pub(crate) use meet::first_lanes_too;
 mod exact;
 mod one_check;
+mod folds;
+mod narrow_check;
+mod one_counter;
 mod first_hit;
 mod opt;
 mod reads;
@@ -58,6 +61,85 @@ impl Drop for AlikeScope {
 
 pub(super) fn group_alike() -> bool {
     ALIKE.with(std::cell::Cell::get)
+}
+
+std::thread_local! {
+    static CHECKS_ON_32_BITS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `emit::Options::checks_on_32_bits` for the programs this thread makes, until it is dropped.
+pub(crate) struct ChecksOn32BitsScope(bool);
+
+impl ChecksOn32BitsScope {
+    pub(crate) fn new(on: bool) -> Self {
+        ChecksOn32BitsScope(CHECKS_ON_32_BITS.with(|checks| checks.replace(on)))
+    }
+}
+
+impl Drop for ChecksOn32BitsScope {
+    fn drop(&mut self) {
+        CHECKS_ON_32_BITS.with(|checks| checks.set(self.0));
+    }
+}
+
+pub(super) fn checks_on_32_bits() -> bool {
+    CHECKS_ON_32_BITS.with(std::cell::Cell::get)
+}
+
+std::thread_local! {
+    static ONE_COUNTER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// `emit::Options::one_counter` for the programs this thread makes, until it is dropped.
+pub(crate) struct OneCounterScope(bool);
+
+std::thread_local! {
+    static FOLDS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static INSTRUCTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// `emit::Options::folds` for the programs this thread makes, until it is dropped.
+pub(crate) struct FoldsScope(bool);
+
+impl FoldsScope {
+    pub(crate) fn new(on: bool) -> Self {
+        FoldsScope(FOLDS.with(|folds| folds.replace(on)))
+    }
+}
+
+impl Drop for FoldsScope {
+    fn drop(&mut self) {
+        FOLDS.with(|folds| folds.set(self.0));
+    }
+}
+
+pub(super) fn folds() -> bool {
+    FOLDS.with(std::cell::Cell::get)
+}
+
+pub(super) fn count_instructions(count: usize) {
+    INSTRUCTIONS.with(|instructions| instructions.set(instructions.get() + count));
+}
+
+/// The instructions of the programs this thread has made directly since this was last asked.
+pub fn instructions_since_asked() -> usize {
+    INSTRUCTIONS.with(|instructions| instructions.replace(0))
+}
+
+impl OneCounterScope {
+    pub(crate) fn new(on: bool) -> Self {
+        OneCounterScope(ONE_COUNTER.with(|one| one.replace(on)))
+    }
+}
+
+impl Drop for OneCounterScope {
+    fn drop(&mut self) {
+        ONE_COUNTER.with(|one| one.set(self.0));
+    }
+}
+
+pub(super) fn one_counter() -> bool {
+    ONE_COUNTER.with(std::cell::Cell::get)
 }
 
 std::thread_local! {

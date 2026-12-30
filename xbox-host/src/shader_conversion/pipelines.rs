@@ -226,22 +226,12 @@ impl Steps {
         let mut next = Step::Make;
         for (part, kept_by) in lock(&pipeline.in_work).iter_mut().zip(&pipeline.kept_by) {
             let PartInWork::Asked(asked) = &*part else { continue };
-            let began = std::time::Instant::now();
-            let kept = self.kept.get(*kept_by);
-            let which = usize::from(kept.is_none());
-            let translated = match kept {
-                Some(programs) => Ok(PartInWork::Converted(programs)),
-                None => asked.translated().map(|stages| PartInWork::Translated(asked.clone(), stages)),
-            };
-            TRANSLATE_STEP[which][0].fetch_add(1, Ordering::Relaxed);
-            TRANSLATE_STEP[which][1].fetch_add(began.elapsed().as_micros() as u64, Ordering::Relaxed);
-            if translated.is_err() {
-                TRANSLATE_STEP[2][0].fetch_add(1, Ordering::Relaxed);
-            }
-            if which == 1 {
+            *part = if let Some(programs) = self.kept.get(*kept_by) {
+                PartInWork::Converted(programs)
+            } else {
                 next = Step::Convert;
-            }
-            *part = translated?;
+                PartInWork::Translated(asked.clone(), asked.translated()?)
+            };
         }
         Ok(next)
     }
@@ -270,10 +260,6 @@ impl Steps {
         self.of_the_layer(put_together(&pipeline.shape, programs.collect())?)
     }
 }
-
-/// The step that translates, counted: parts read from what is kept, parts translated anew, each with its
-/// microseconds, and translations refused.
-static TRANSLATE_STEP: [[std::sync::atomic::AtomicU64; 2]; 3] = [const { [const { std::sync::atomic::AtomicU64::new(0) }; 2] }; 3];
 
 impl Work for Steps {
     fn run(&self, number: u64, step: Step) -> Option<Step> {
@@ -422,23 +408,6 @@ impl Pipelines {
     /// How many are still to be built once and for all.
     pub fn building(&self) -> (usize, usize) {
         self.steps.ahead.as_ref().map_or((0, 0), |ahead| lock(ahead).progress())
-    }
-
-    /// How far the shaders are, for a script that waits for them: the numbers of the loading window, and what is in work.
-    pub fn status(&self) -> String {
-        let ((built, all), counts) = (self.building(), self.workshop.counts());
-        let step = |which: usize, what: usize| TRANSLATE_STEP[which][what].load(Ordering::Relaxed);
-        format!(
-            "built {built} of {all}\nmade {} of {}\nleft out {}\nparts read from what is kept {} in {} ms\nparts translated anew {} in {} ms, refused {}\n",
-            counts.made,
-            counts.asked,
-            counts.left_out,
-            step(0, 0),
-            step(0, 1) / 1000,
-            step(1, 0),
-            step(1, 1) / 1000,
-            step(2, 0)
-        )
     }
 
     /// The pipelines a draw waited for, a line each: the time in milliseconds, and how long.

@@ -17,7 +17,7 @@
 //! table's slots and the lock here cost time at every staging.
 //!
 //! WHAT GOES WHEN: all of it, when the two marks are at 0.
-use std::collections::HashMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 use std::fmt::Write as _;
 use std::sync::{LazyLock, Mutex, PoisonError};
 

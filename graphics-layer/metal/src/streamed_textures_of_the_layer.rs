@@ -36,7 +36,8 @@ use crate::textures_over_pages::PagesOfATexture;
 use crate::streamed_texture::{StreamedTextureDescription, levels_given_tiles, levels_losing_tiles};
 use crate::streamed_texture_book::{AfterAViewWritten, ListNumber, MayGo, StreamedTextureBook, WholeTexture};
 use crate::tile_heaps::{HeapAfterAGivingBack, TileHeapNumber, TileHeaps, TileRun};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use crate::fast_hash::{Map as HashMap};
 use std::ops::Range;
 use std::ptr::NonNull;
 
@@ -314,7 +315,7 @@ impl StreamedTexturesSaid {
     pub fn new() -> Self {
         Self {
             book: StreamedTextureBook::new(),
-            numbers: HashMap::new(),
+            numbers: HashMap::default(),
             newest_number: 0,
             newest_list: ListNumber(0),
         }
@@ -447,8 +448,8 @@ impl StreamedTexturesMade {
         Self {
             heaps: TileHeaps::new(tiles_in_a_heap),
             heap_byte_count,
-            heap_handles: HashMap::new(),
-            made: HashMap::new(),
+            heap_handles: HashMap::default(),
+            made: HashMap::default(),
             spare_textures: KeptForReuse::new(MOST_BYTES_OF_SPARE_TEXTURES),
             spare_stagings: KeptForReuse::new(MOST_BYTES_OF_SPARE_STAGINGS),
             going_after: Vec::new(),

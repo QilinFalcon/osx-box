@@ -18,7 +18,7 @@ use super::shader::{
 use crate::ShaderError;
 use crate::gfx10::{Dpp, Fields, NULL, Operand};
 use crate::io::{Attribute, Barycentric, Elsewhere, Export, Input, Interp, Io, Target};
-use crate::ir::{Block, EXEC, Exit, Inst, M0, Phi, Program, Reg, VCC, Value};
+use crate::ir::{Block, EXEC, Exit, Inst, Phi, Program, Reg, VCC, Value};
 use crate::native::{HwStage, NativeProgram, ResourceType, RootType, StageIo, Usage, UsedResource};
 use crate::resource::{Address, CODE, MEMORY, Resources, Role, Site, Source, USER_DATA};
 use crate::structure::{Atom, Bool, LaneExit, Map, Set, Structured};
@@ -29,7 +29,6 @@ mod atomics;
 mod buffer;
 mod bvh;
 mod code_table;
-mod cube;
 mod cube_array;
 pub use cube_array::reads_cube_array;
 mod pages;
@@ -444,8 +443,6 @@ struct Lower<'a> {
     /// Float constants and values from integers the lowering made
     /// ([`Mac::fast_math`]).
     known: fast_math::Known,
-    /// The direction each unguarded `v_cubesc_f32` is given, by its result ([`Lower::direction_before`]).
-    directions: Map<Value, [V; 3]>,
     /// Values (missing in `vals`) whose low 16 bits are known: a 16-bit
     /// result written over a value with no DXIL form keeps its high half.
     low16: Map<Value, V>,
@@ -559,9 +556,6 @@ struct Lower<'a> {
     flat: Option<V>,
     /// Mesh: IR blocks whose `s_barrier` is left out.
     no_barrier: Set<usize>,
-    /// A mesh program announces its primitives where the console's does
-    /// ([`Lower::announce_primitives`]) and not ahead of everything.
-    announces_primitives: bool,
     /// Group barriers before these instructions (index = length: at the
     /// block's end), for a one-wave group split across host waves
     /// ([`split_wave_barriers`]).
@@ -1065,7 +1059,12 @@ impl<'a> Lower<'a> {
             if !synced {
                 match lds_order::wanted(x, group, s.lds_dwords) {
                     Some(Ok(b)) => (split_barriers, synced) = (b, true),
-                    Some(Err(why)) => unordered = Some(why),
+                    Some(Err(why)) => {
+                        if std::env::var_os("HAYT_LDS_SAYS").is_some() {
+                            eprintln!("lds order: none, {why}");
+                        }
+                        unordered = Some(why);
+                    }
                     None => {}
                 }
             }
@@ -1111,7 +1110,6 @@ impl<'a> Lower<'a> {
             }
         }
         let mut no_barrier = Set::default();
-        let mut announces_primitives = false;
         if let StageIo::Ms(ms) = &x.native.io {
             s.prims = x.prims.clone();
             if let Some(keep) = keep {
@@ -1151,7 +1149,6 @@ impl<'a> Lower<'a> {
                     })
                 })
                 .collect();
-            announces_primitives = x.mac.air_direct && !alloc.is_empty();
             for &b in &order {
                 let mut d = b;
                 let dominated = loop {
@@ -1179,7 +1176,6 @@ impl<'a> Lower<'a> {
             vals: Map::default(),
             floats: Map::default(),
             known: Default::default(),
-            directions: Map::default(),
             low16: Map::default(),
             block: vec![None; p.blocks.len()],
             cur: 0,
@@ -1246,7 +1242,6 @@ impl<'a> Lower<'a> {
             root_memory,
             flat: None,
             no_barrier,
-            announces_primitives,
             split_barriers,
             half_outputs: half_outputs(&x.native.io),
             mask_data: match x.native.stage {
@@ -3371,10 +3366,6 @@ impl<'a> Lower<'a> {
             Fields::Sopp { .. } if name == "s_barrier" => {
                 self.group_barrier();
                 Ok(())
-            }
-            &Fields::Sopp { imm } if name == "s_sendmsg" && imm & 0xF == GS_ALLOC_REQ && self.announces_primitives => {
-                let counts = inst.read(Reg::S(M0)).expect("a message of M0");
-                self.i32_of(counts).map(|counts| self.announce_primitives(counts))
             }
             Fields::Sopp { .. } => Ok(()),
             Fields::Smem { .. } => self.smem(inst, (b, i)),

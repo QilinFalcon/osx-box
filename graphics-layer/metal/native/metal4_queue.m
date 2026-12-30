@@ -1,5 +1,4 @@
 #import "metal4_queue.h"
-#import "metal4_pass_steps.h"
 #import "metal4_stalls.h"
 #import <QuartzCore/CABase.h>
 #import <os/lock.h>
@@ -30,29 +29,10 @@ static NSArray<id<MTLAllocation>> *_Nullable takeAll(NSMutableArray<id<MTLAlloca
     return all;
 }
 
-// Lengths of pooled buffers: a power of two from 16 KB times 4, 5, 6 or 7 quarters, up to 16 MB.
-enum { POOL_FIRST_POWER = 14, POOL_LAST_POWER = 24, POOL_CLASS_COUNT = (POOL_LAST_POWER - POOL_FIRST_POWER) * 4 + 1, POOL_MOST_BYTES = 128 << 20 };
-static size_t poolLength(int class) { return ((size_t)1 << (POOL_FIRST_POWER + class / 4)) / 4 * (4 + class % 4); }
-static int poolClass(size_t byteCount) {
-    for (int class = 0; class < POOL_CLASS_COUNT; class++)
-        if (poolLength(class) >= byteCount) return class;
-    return -1;
-}
-
 @implementation SeamsQueue {
     id<MTLDevice> _device;
     // Changed and committed by the thread that commits or maps alone: a commit of it can take the kernel seconds.
     id<MTLResidencySet> _resident;
-    // What became resident lately: a small set that is cheap to commit, moved into `_resident` in one go now and
-    // then, with what is to be let go (`_removeLater`). A commit of `_resident` took 0.1 ms, in over half the commits.
-    // Buffers of the layer's own that were given back and have run, kept resident for the next that asks for as
-    // many bytes (`sharedBufferOf:`): the layer made and let go about 46 a frame, 13 MB.
-    NSMutableArray<id<MTLBuffer>> *_pool[POOL_CLASS_COUNT];
-    NSHashTable<id<MTLAllocation>> *_pooled;
-    size_t _poolByteCount;
-    id<MTLResidencySet> _young;
-    NSMutableArray<id<MTLAllocation>> *_removeLater;
-    size_t _bytesToRemoveLater;
     id<MTLSharedEvent> _finished;
     // Maps pages beside the work: `_mapped` has the number of the last mapping that is done.
     id<MTL4CommandQueue> _mappingQueue;
@@ -83,12 +63,6 @@ static int poolClass(size_t byteCount) {
     if (!_metalQueue || !_resident || !_finished || !_mappingQueue || !_mapped) return nil;
     [_metalQueue addResidencySet:_resident];
     [_mappingQueue addResidencySet:_resident];
-    _young = [device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:nil];
-    _removeLater = [NSMutableArray new];
-    if (_young) {
-        [_metalQueue addResidencySet:_young];
-        [_mappingQueue addResidencySet:_young];
-    }
     _closed = [NSMutableArray new];
     _givenBack = [NSMutableArray new];
     _toAdd = [NSMutableArray new];
@@ -101,31 +75,6 @@ static int poolClass(size_t byteCount) {
     os_unfair_lock_lock(&_lock);
     [_toAdd addObject:allocation];
     os_unfair_lock_unlock(&_lock);
-}
-
-- (nullable id<MTLBuffer>)sharedBufferOf:(NSUInteger)byteCount {
-    int class = poolClass(byteCount);
-    if (class < 0) return nil;
-    os_unfair_lock_lock(&_lock);
-    id<MTLBuffer> kept = _pool[class].lastObject;
-    if (kept) {
-        [_pool[class] removeLastObject];
-        _poolByteCount -= kept.length;
-    }
-    os_unfair_lock_unlock(&_lock);
-    if (kept) {
-        // As Metal hands out a new one.
-        memset(kept.contents, 0, byteCount);
-        return kept;
-    }
-    id<MTLBuffer> made = [_device newBufferWithLength:poolLength(class) options:MTLResourceStorageModeShared];
-    if (!made) return nil;
-    os_unfair_lock_lock(&_lock);
-    if (!_pooled) _pooled = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality | NSPointerFunctionsStrongMemory];
-    [_pooled addObject:made];
-    [_toAdd addObject:made];
-    os_unfair_lock_unlock(&_lock);
-    return made;
 }
 
 - (void)giveBack:(id<MTLAllocation>)allocation {
@@ -149,52 +98,16 @@ static int poolClass(size_t byteCount) {
     os_unfair_lock_lock(&_lock);
     NSArray<id<MTLAllocation>> *toAdd = takeAll(&_toAdd), *toRemove = takeAll(&_toRemove);
     os_unfair_lock_unlock(&_lock);
-    // Everything through the one set at once, but in way 2 of a trial: the second set was tried on 29 Dec (`young-1`)
-    // and won nothing (-0.42 +- 0.39 ms): a commit of a small set costs about what one of the large set does.
-    if (!_young || (!seamsSaves(2) && !_young.allocationCount && !_removeLater.count)) {
-        bool isChanged = toRemove.count != 0;
-        for (id<MTLAllocation> allocation in toAdd) {
-            if ([_resident containsAllocation:allocation]) continue;
-            [_resident addAllocation:allocation];
-            isChanged = true;
-            seamsCountResident(allocation, 0);
-        }
-        for (id<MTLAllocation> allocation in toRemove) {
-            [_resident removeAllocation:allocation];
-            seamsCountResident(allocation, 1);
-        }
-        seamsResidencyChanges[isChanged ? (toRemove.count ? (toAdd.count ? 2 : 1) : 0) : 3] += 1;
-        if (!isChanged) return 0;
-        const double from = CACurrentMediaTime();
-        [_resident commit];
-        return CACurrentMediaTime() - from;
-    }
-    enum { MOST_YOUNG = 256, MOST_TO_REMOVE = 128, MOST_BYTES_TO_REMOVE = 32 << 20 };
-    bool isChanged = false;
+    bool isChanged = toRemove.count != 0;
     for (id<MTLAllocation> allocation in toAdd) {
-        // Wanted again before it was let go.
-        [_removeLater removeObjectIdenticalTo:allocation];
-        if ([_resident containsAllocation:allocation] || [_young containsAllocation:allocation]) continue;
-        [_young addAllocation:allocation];
+        if ([_resident containsAllocation:allocation]) continue;
+        [_resident addAllocation:allocation];
         isChanged = true;
     }
-    for (id<MTLAllocation> allocation in toRemove) {
-        [_removeLater addObject:allocation];
-        _bytesToRemoveLater += allocation.allocatedSize;
-    }
-    bool settles = _young.allocationCount >= MOST_YOUNG || _removeLater.count >= MOST_TO_REMOVE || _bytesToRemoveLater >= MOST_BYTES_TO_REMOVE ||
-                   !seamsSaves(2);
-    if (!isChanged && !settles) return 0;
+    for (id<MTLAllocation> allocation in toRemove) [_resident removeAllocation:allocation];
+    if (!isChanged) return 0;
     const double from = CACurrentMediaTime();
-    if (settles) {
-        for (id<MTLAllocation> allocation in _young.allAllocations) [_resident addAllocation:allocation];
-        for (id<MTLAllocation> allocation in _removeLater) [_resident removeAllocation:allocation];
-        [_resident commit];
-        [_young removeAllAllocations];
-        [_removeLater removeAllObjects];
-        _bytesToRemoveLater = 0;
-    }
-    [_young commit];
+    [_resident commit];
     return CACurrentMediaTime() - from;
 }
 
@@ -230,75 +143,34 @@ static int poolClass(size_t byteCount) {
 }
 
 - (uint64_t)commit:(SeamsOpenCommandBuffer *)open {
-    return [self commitInTheirOrder:@[ open ]];
-}
-
-// A count of 29 Dec: what enters and leaves the residency set, by kind (heap, buffer, texture, ray structure, other),
-// with MiB, and commits of it that only added, only removed, did both, or had nothing new.
-uint64_t seamsResidentCount[2][5], seamsResidentBytes[2][5], seamsResidencyChanges[4];
-static void seamsCountResident(id<MTLAllocation> allocation, int leaves) {
-    int kind = [allocation conformsToProtocol:@protocol(MTLHeap)] ? 0
-               : [allocation conformsToProtocol:@protocol(MTLAccelerationStructure)] ? 3
-               : [allocation conformsToProtocol:@protocol(MTLBuffer)] ? 1
-               : [allocation conformsToProtocol:@protocol(MTLTexture)] ? 2 : 4;
-    seamsResidentCount[leaves][kind] += 1;
-    seamsResidentBytes[leaves][kind] += allocation.allocatedSize;
-}
-
-// A count of 29 Dec: nanoseconds of ending the buffers, letting go, residency, Metal's commit, the event.
-uint64_t seamsCommitTimeOf[5], seamsResidencyCommits;
-
-- (uint64_t)commitInTheirOrder:(NSArray<SeamsOpenCommandBuffer *> *)opens {
-    uint64_t at = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), then;
-#define SEAMS_TOOK(part) (then = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), seamsCommitTimeOf[part] += then - at, at = then)
-    for (SeamsOpenCommandBuffer *open in opens) [open.commandBuffer endCommandBuffer];
-    SEAMS_TOOK(0);
+    [open.commandBuffer endCommandBuffer];
     os_unfair_lock_lock(&_lock);
     [self letGoOfWhatHasRun];
     os_unfair_lock_unlock(&_lock);
     SeamsBeforeACommit before = _saysItsStalls ? seamsMappedSinceTheLastCommit() : (SeamsBeforeACommit){0};
-    SEAMS_TOOK(1);
-    double residency = [self commitResidency];
-    seamsResidencyCommits += residency > 0;
-    before.residency += residency;
-    SEAMS_TOOK(2);
+    before.residency += [self commitResidency];
     os_unfair_lock_lock(&_lock);
     uint64_t number = ++_lastCommit;
     os_unfair_lock_unlock(&_lock);
 
-    SeamsOpenCommandBuffer *first = opens.firstObject;
-    const double handedInAt = first.handedInAt, begunAt = first.begunAt, committedAt = CACurrentMediaTime();
-    bool shows = false;
-    for (SeamsOpenCommandBuffer *open in opens) shows = shows || open.shows;
+    const double handedInAt = open.handedInAt, begunAt = open.begunAt, committedAt = CACurrentMediaTime();
+    const bool shows = open.shows;
     MTL4CommitOptions *options = [MTL4CommitOptions new];
     [options addFeedbackHandler:^(id<MTL4CommitFeedback> feedback) {
         if (feedback.error) [self keepError:feedback.error ofCommit:number];
-        else [self theGpuWorkedOn:number from:feedback.GPUStartTime to:feedback.GPUEndTime handedIn:handedInAt begun:begunAt committed:committedAt before:before shows:shows];
-    }];
-    enum { MOST_AT_ONCE = 64 };
-    [self waitForMappings];
-    if (opens.count <= MOST_AT_ONCE) {
-        __unsafe_unretained id<MTL4CommandBuffer> commandBuffers[MOST_AT_ONCE];
-        for (NSUInteger index = 0; index < opens.count; index++) commandBuffers[index] = opens[index].commandBuffer;
-        [_metalQueue commit:commandBuffers count:opens.count options:options];
-    } else {
-        // More than fit: all but the last without feedback, in their order, and the last tells when all have run.
-        for (NSUInteger index = 0; index + 1 < opens.count; index++) {
-            id<MTL4CommandBuffer> commandBuffer = opens[index].commandBuffer;
-            [_metalQueue commit:&commandBuffer count:1];
+        else {
+            seamsSayTheGpuTimeOfACommit(number, feedback.GPUStartTime, feedback.GPUEndTime);
+            [self theGpuWorkedOn:number from:feedback.GPUStartTime to:feedback.GPUEndTime handedIn:handedInAt begun:begunAt committed:committedAt before:before shows:shows];
         }
-        id<MTL4CommandBuffer> last = opens.lastObject.commandBuffer;
-        [_metalQueue commit:&last count:1 options:options];
-    }
-    SEAMS_TOOK(3);
+    }];
+    id<MTL4CommandBuffer> commandBuffer = open.commandBuffer;
+    [self waitForMappings];
+    [_metalQueue commit:&commandBuffer count:1 options:options];
     [_metalQueue signalEvent:_finished value:number];
-    SEAMS_TOOK(4);
 
     os_unfair_lock_lock(&_lock);
-    for (SeamsOpenCommandBuffer *open in opens) {
-        open.lastUse = number;
-        [_closed addObject:open];
-    }
+    open.lastUse = number;
+    [_closed addObject:open];
     os_unfair_lock_unlock(&_lock);
     return number;
 }
@@ -315,20 +187,8 @@ uint64_t seamsCommitTimeOf[5], seamsResidencyCommits;
     uint64_t finished = _finished.signaledValue;
     NSUInteger count = 0;
     while (count < _givenBack.count && _givenBack[count]->lastCommit <= finished) {
-        id<MTLAllocation> allocation = _givenBack[count]->allocation;
+        [_toRemove addObject:_givenBack[count]->allocation];
         count += 1;
-        if ([_pooled containsObject:allocation]) {
-            id<MTLBuffer> buffer = (id<MTLBuffer>)allocation;
-            int class = poolClass(buffer.length);
-            if (seamsSaves(4) && class >= 0 && _poolByteCount + buffer.length <= POOL_MOST_BYTES) {
-                if (!_pool[class]) _pool[class] = [NSMutableArray new];
-                [_pool[class] addObject:buffer];
-                _poolByteCount += buffer.length;
-                continue;
-            }
-            [_pooled removeObject:allocation];
-        }
-        [_toRemove addObject:allocation];
     }
     if (!count) return;
     [_givenBack removeObjectsInRange:NSMakeRange(0, count)];

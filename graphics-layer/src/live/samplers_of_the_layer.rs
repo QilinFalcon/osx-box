@@ -21,7 +21,7 @@ use graphics_layer_metal::GpuAddress;
 use graphics_layer_metal::arguments::FixedSampler;
 use graphics_layer_metal::sampler::{MinMagFilter, SamplerDescription, SamplerStatus};
 use graphics_layer_metal::samplers_of_the_layer::{NotMade, NotNamed, SamplersOfTheLayer};
-use std::collections::HashMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock, PoisonError, RwLock};
 
@@ -285,7 +285,7 @@ fn make_the_table_of(watched: &Watched, fixed: &[FixedSampler]) -> Option<Option
     TABLES
         .write()
         .unwrap_or_else(PoisonError::into_inner)
-        .get_or_insert_with(HashMap::new)
+        .get_or_insert_with(HashMap::default)
         .insert(fixed.to_vec(), table);
     Some(table)
 }

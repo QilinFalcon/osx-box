@@ -92,13 +92,6 @@ where
         }
     }
 
-    /// See `Submitter::commit_together_when`.
-    pub fn commit_together_when(&self, when: fn() -> bool, first_alone_when: fn() -> bool) {
-        let mut submitter = self.submitter();
-        submitter.commit_together_when(when);
-        submitter.commit_the_first_alone_when(first_alone_when);
-    }
-
     pub fn surroundings(&self) -> &S {
         &self.surroundings
     }
@@ -261,7 +254,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use graphics_layer_metal::fast_hash::{Map as HashMap};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 

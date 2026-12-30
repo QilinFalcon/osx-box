@@ -24,7 +24,8 @@ use graphics_layer_metal::list::{Barrier, BarrierScope, BoxBytes, BufferBytes, C
 use graphics_layer_metal::render_pass::TextureHandle;
 use graphics_layer_metal::stages::{Stages, Visibility};
 use graphics_layer_metal::target_texture::StorageMode;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 

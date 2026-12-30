@@ -9,7 +9,7 @@ use super::base::{LayerBuffer, ListOfTheGame};
 use super::builder_formats::{Geometry, Instance};
 use super::structures::{BottomLevel, Structures};
 use super::triangle_copy::TriangleCopy;
-use std::collections::HashMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -103,7 +103,7 @@ pub(super) fn a_top_level_is_built(
     let Ok(left) = WANTED.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |wanted| wanted.checked_sub(1)) else {
         return;
     };
-    let mut known = HashMap::new();
+    let mut known = HashMap::default();
     let mut last_byte = 0;
     let mut text = format!("top level at {target:#x}, {} instances\n", instances.len());
     for (index, instance) in instances.iter().enumerate() {

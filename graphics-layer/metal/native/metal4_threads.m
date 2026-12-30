@@ -23,7 +23,7 @@ typedef struct {
 } ThreadCounts;
 
 // GRAPHICS_LAYER_THREADS_FIRST=<parts of names, | between>: the game's threads so named rank above the others,
-// except in way 1 of a trial. The game asks for cores of their own for its recorders (a mask of five cores) and gives
+// except in way 1 of a trial. On by default since 29 Dec for the threads that record and submit a frame. The game asks for cores of their own for its recorders (a mask of five cores) and gives
 // its render thread a rank BELOW the others; macOS takes no mask, and Wine's server turns the rank into a Mach
 // importance (which takes a thread out of the classes of service: so the rank is given the same way here).
 enum { MOST_FIRST = 24, IMPORTANCE_OF_THE_FIRST = 16 };
@@ -36,8 +36,10 @@ static size_t firstCount;
 static os_unfair_lock firstLock = OS_UNFAIR_LOCK_INIT;
 
 void seamsAThreadOfTheGameBegins(const char *name) {
+    // Unset: the render thread, its five recorders and the thread that submits (the game's own name for it is the
+    // hash ee295129). Set and empty: none.
     const char *asked = getenv("GRAPHICS_LAYER_THREADS_FIRST");
-    if (!asked) return;
+    if (!asked) asked = "render|Subrender|ee295129";
     char parts[256];
     strlcpy(parts, asked, sizeof parts);
     bool isOne = false;

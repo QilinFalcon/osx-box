@@ -109,7 +109,7 @@ impl WhyLeftOut {
     }
 }
 
-const OUTCOME_NAMES: [&str; 13] = [
+const OUTCOME_NAMES: [&str; 15] = [
     "dispatches in lists of ours",
     "of them with counts in a record",
     "dispatches of no threadgroups (nothing to record)",
@@ -123,6 +123,8 @@ const OUTCOME_NAMES: [&str; 13] = [
     "owner called back",
     "inserted: a dispatch for another list is next on the thread",
     "dispatches the game asked for order in front of",
+    "of them behind writes into textures of the layer's own alone (the plain wait)",
+    "dispatches that write into textures of the layer's own alone",
 ];
 const IN_A_LIST: usize = 0;
 const WITH_COUNTS_IN_A_RECORD: usize = 1;
@@ -137,6 +139,8 @@ const BEHIND_BARRIERS: usize = 9;
 const OWNER_CALLED_BACK: usize = 10;
 const WHY_ANOTHER_LIST: usize = 11;
 const ORDER_ASKED_IN_FRONT: usize = 12;
+const ORDER_ASKED_BEHIND_OWN_TEXTURES: usize = 13;
+const WRITES_OWN_TEXTURES_ONLY: usize = 14;
 
 static DISPATCHES_LEFT_OUT: LeftOut = LeftOut::new();
 static OUTCOMES: Tally<{ OUTCOME_NAMES.len() }> = Tally::new();
@@ -189,7 +193,6 @@ fn insert(lists: &dyn PlaceInAList, list: ListObject, held: HeldRun, why: usize)
     if run.is_empty() {
         return;
     }
-    super::clears_that_wait::put_those_of(list);
     let copied_out: Vec<_> = read_by_the_cpu
         .into_iter()
         .filter_map(super::textures_the_cpu_reads::copied_out)
@@ -225,12 +228,9 @@ pub fn put_in_what_this_thread_holds_for(list: ListObject) -> bool {
         _ => None,
     });
     let (Some(pass), Some(lists)) = (held, LISTS.get()) else {
-        super::clears_that_wait::put_those_of(list);
         return false;
     };
     insert(*lists, list, pass.held, WHY_NOTICE);
-    // A run without a dispatch puts nothing in.
-    super::clears_that_wait::put_those_of(list);
     true
 }
 
@@ -374,8 +374,12 @@ impl ComputePass {
             // SAFETY: passed on from the caller.
             let bound = unsafe { self.bound_with_tables_of(&mut pass, context, program) };
             let waits = ORDER_IS_ASKED.get();
-            let recorded =
-                ARGUMENT_BYTES.with_borrow_mut(|bytes| self.record_with(&mut pass, object, &pipeline, &bound, bytes, counts, &planes));
+            // Asked only while it can still make a wait of the run a plain one.
+            // SAFETY: passed on from the caller.
+            let own_textures_only = !pass.held.run.has_written_at_other_addresses()
+                && unsafe { writes_own_textures_only(&self.arguments, &self.table_sources, &self.tables, context, program) };
+            let recorded = ARGUMENT_BYTES
+                .with_borrow_mut(|bytes| self.record_with(&mut pass, object, &pipeline, &bound, bytes, counts, &planes, own_textures_only));
             if recorded.is_ok() && crate::frame_book::uses::is_on() {
                 // SAFETY: passed on from the caller.
                 let written = unsafe { self.places_written_through(context, program) };
@@ -537,20 +541,156 @@ impl ComputePass {
         bytes: &mut Vec<u8>,
         counts: CountsOfTheDispatch,
         planes: &[PlaneAndNumbers],
+        writes_own_textures_only: bool,
     ) -> Result<(), WhyLeftOut> {
         let list = pass.list;
         let staged = self.stage(object, bound, bytes)?;
         if ORDER_IS_ASKED.take() {
             OUTCOMES.record(ORDER_ASKED_IN_FRONT);
+            if !pass.held.run.is_empty() && !pass.held.run.has_written_at_other_addresses() {
+                OUTCOMES.record(ORDER_ASKED_BEHIND_OWN_TEXTURES);
+            }
             pass.held.run.later_dispatches_wait();
         }
+        // For one question (29 Dec, `docs/todo.md`: the shadow maps of local lights at night): how much of a plane
+        // does a dispatch that writes one cover? `GRAPHICS_LAYER_SAY_DEPTH_DISPATCHES=1`, at most 60 lines.
+        if !planes.is_empty() {
+            static WANTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            static SAID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            if *WANTED.get_or_init(|| std::env::var("GRAPHICS_LAYER_SAY_DEPTH_DISPATCHES").is_ok_and(|said| said == "1"))
+                && SAID.load(std::sync::atomic::Ordering::Relaxed) < 200
+                && {
+                    // Each pipeline with each size and count once.
+                    static MET: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+                    let what = format!("{:?} {:?} {:?}", pipeline.handle, counts, planes.iter().map(|plane| plane.size).collect::<Vec<_>>());
+                    let mut met = MET.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    !met.contains(&what) && {
+                        met.push(what);
+                        SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        true
+                    }
+                }
+            {
+                eprintln!(
+                    "layer: depth dispatch: pipeline {:?} threads a group {:?} counts {:?} planes {:?}",
+                    pipeline.handle,
+                    pipeline.threads_per_threadgroup,
+                    counts,
+                    planes
+                        .iter()
+                        .map(|plane| (plane.size, plane.written.mip, plane.numbers_hold_the_plane, plane.nobody_reads_the_plane))
+                        .collect::<Vec<_>>()
+                );
+            }
+        }
+        // A GAMBLE, off unless `GRAPHICS_LAYER_DEPTH_NO_COPY_IN_FRONT=1` (way 1 of a trial keeps the copies): the
+        // copy in front is left out where the dispatch's threads cover the whole plane: one thread a texel in
+        // rows and columns, one thread a block of two by two (run depth-say-2: CS_DepthCopy has 16 x 16 threads
+        // in 32 x 32 groups on a plane of 1024 x 1024, and so for 512 and 2048), or one thread a texel along a
+        // line. NOT PROVEN that such a program writes every texel: one that leaves texels out would get them
+        // back from an older dispatch. The copy behind stays.
+        let planes_without_the_copy;
+        let planes = {
+            static WANTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            let covers = |plane: &PlaneAndNumbers| match counts {
+                CountsOfTheDispatch::Given(groups) => {
+                    let threads = pipeline.threads_per_threadgroup;
+                    let (columns, rows) = (u64::from(groups[0]) * u64::from(threads[0]), u64::from(groups[1]) * u64::from(threads[1]));
+                    let (width, height) = (u64::from(plane.size[0]), u64::from(plane.size[1]));
+                    groups[2] == 1
+                        && threads[2] == 1
+                        // Not the program of 64 threads in a line (168 x 95 groups on two planes of 1344 x 756):
+                        // groups of a line are the shape of work on lists, which may leave texels out. It had
+                        // this rule until 29 Dec 23:40 (build host-lights-depth-4 still has it).
+                        && ((columns >= width && rows >= height)
+                            // Two by two a thread only in groups of 16 x 16: CS_DepthCopy, read in the console's
+                            // code (docs/textures/texture-memory.md): it stores every block it covers and never
+                            // reads what it writes. The programs of 8 x 8 on 1344 x 756 (material tiles and masks)
+                            // READ what they write, so they need the copy.
+                            || (threads[0] == 16
+                                && threads[1] == 16
+                                && 2 * columns >= width
+                                && 2 * rows >= height
+                                && columns < width
+                                && rows < height))
+                }
+                CountsOfTheDispatch::InRecordCopiedByTheRun(_) => false,
+            };
+            if !planes.is_empty()
+                && *WANTED.get_or_init(|| std::env::var("GRAPHICS_LAYER_DEPTH_NO_COPY_IN_FRONT").is_ok_and(|said| said == "1"))
+                && crate::frame_book::trial::way() != 1
+            {
+                planes_without_the_copy = planes
+                    .iter()
+                    .map(|plane| PlaneAndNumbers {
+                        numbers_hold_the_plane: plane.numbers_hold_the_plane || covers(plane),
+                        ..*plane
+                    })
+                    .collect::<Vec<_>>();
+                &planes_without_the_copy[..]
+            } else {
+                planes
+            }
+        };
+        // EXACT, but not run yet, so off unless `GRAPHICS_LAYER_DEPTH_SAME_PLANE_AGAIN=1` (way 1 of a trial keeps
+        // the copy): a plane whose copy back was the last thing this run recorded is in its numbers already, so
+        // the copy in front of the next dispatch that writes it would copy the same bytes. (The programs of the
+        // material tiles and masks follow each other on 1344 x 756 every frame.)
+        let key_of = |plane: &PlaneAndNumbers| {
+            (plane.plane_texture, plane.numbers, plane.written.mip, plane.written.first_layer, plane.written.layer_count)
+        };
+        let planes_held_already;
+        let planes = {
+            static WANTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if !planes.is_empty()
+                && *WANTED.get_or_init(|| std::env::var("GRAPHICS_LAYER_DEPTH_SAME_PLANE_AGAIN").is_ok_and(|said| said == "1"))
+                && crate::frame_book::trial::way() != 1
+                && planes.iter().any(|plane| !plane.numbers_hold_the_plane && pass.held.run.was_just_copied_back(&key_of(plane)))
+            {
+                planes_held_already = planes
+                    .iter()
+                    .map(|plane| PlaneAndNumbers {
+                        numbers_hold_the_plane: plane.numbers_hold_the_plane || pass.held.run.was_just_copied_back(&key_of(plane)),
+                        ..*plane
+                    })
+                    .collect::<Vec<_>>();
+                &planes_held_already[..]
+            } else {
+                planes
+            }
+        };
+        let copied_back: Vec<_> = planes.iter().filter(|plane| !plane.nobody_reads_the_plane).map(key_of).collect();
         // The planes of depth the dispatch writes go into their textures of numbers in front
         // of it and come back behind it. Where the run is full the copies in front stay in
         // it, which changes no plane, and are made again in the next.
         pass.held.run.copies_given_whole(&copies_in(planes));
+        if writes_own_textures_only {
+            OUTCOMES.record(WRITES_OWN_TEXTURES_ONLY);
+            pass.held.run.the_next_dispatch_writes_own_textures_only();
+        }
+        // A GAMBLE, off unless `GRAPHICS_LAYER_DEPTH_COPIES_BACK_TOGETHER=1` (way 1 of a trial keeps the order):
+        // the copies behind dispatches of one pipeline that write other planes each are given together behind
+        // the last. NOT PROVEN that none of them reads a plane one before it wrote: it would read it old.
+        let together = {
+            static WANTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            !planes.is_empty()
+                && *WANTED.get_or_init(|| std::env::var("GRAPHICS_LAYER_DEPTH_COPIES_BACK_TOGETHER").is_ok_and(|said| said == "1"))
+                && crate::frame_book::trial::way() != 1
+                && copies_in(planes).is_empty()
+        };
+        let plane_textures: Vec<_> = planes.iter().map(|plane| plane.plane_texture).collect();
+        if together {
+            pass.held.run.the_next_dispatch_may_stand_in_front(pipeline.handle, &plane_textures);
+        }
         let why_the_run_ends = match pass.held.run.dispatch(pipeline, staged, bytes, counts) {
             Ok(()) => {
-                pass.held.run.copies_given_whole(&copies_back(planes));
+                match together {
+                    true => pass.held.run.copies_back_may_wait(pipeline.handle, &plane_textures, &copies_back(planes)),
+                    false => {
+                        pass.held.run.copies_given_whole(&copies_back(planes));
+                        pass.held.run.these_were_just_copied_back(copied_back);
+                    }
+                }
                 return Ok(());
             }
             Err(NotRecorded::RunIsFull) => WHY_FULL,
@@ -567,6 +707,7 @@ impl ComputePass {
             .dispatch(pipeline, staged, bytes, counts)
             .map_err(|_| WhyLeftOut::ArgumentsNotExpressible)?;
         pass.held.run.copies_given_whole(&copies_back(planes));
+        pass.held.run.these_were_just_copied_back(copied_back);
         Ok(())
     }
 }
@@ -605,6 +746,44 @@ pub(super) unsafe fn written_views_of(
         }
     }
     (views, shown)
+}
+
+/// Whether everything `program` writes through, as bound in `context`, is a texture the layer
+/// made for the GPU to write (`super::views_of_target_textures`): no memory of the game's, which
+/// may stand at a second address or under a texture buffer. False wherever that is not known.
+///
+/// # Safety
+/// As `written_views_of`.
+unsafe fn writes_own_textures_only(
+    arguments: &ArgumentPlaces,
+    table_sources_places: &TableSourcePlaces,
+    tables: &TablePlaces,
+    context: usize,
+    program: usize,
+) -> bool {
+    const OWNER: &str = super::views_of_target_textures::OWNER;
+    // SAFETY (this and the reads below): as in `written_views_of`.
+    for (bank, source) in unsafe { table_sources(arguments, table_sources_places, context, program) } {
+        let layout = unsafe { layout_of_bank(table_sources_places, program, bank) };
+        let own = match source {
+            TableSource::OfLayout(_) => unsafe { entries_of_layout(tables, layout, Writer::Fill) }
+                .filter(|entry| entry.category == Category::WrittenView)
+                .all(|entry| match unsafe { bound_in_slot(tables, context, &entry) } {
+                    Bound::Nothing => true,
+                    Bound::RawMemory { .. } => false,
+                    Bound::Object(view) => unsafe { super::written_depth_planes::record_of_a_written_view(view) }
+                        .and_then(super::heap_of_views::texture_the_record_of_a_view_shows)
+                        .is_some_and(|(owner, _)| owner == OWNER),
+                }),
+            TableSource::Prepared(table) => unsafe {
+                super::heap_of_views::every_written_view_of_a_built_table_shows_a_texture_of(OWNER, table, layout)
+            },
+        };
+        if !own {
+            return false;
+        }
+    }
+    true
 }
 
 /// What the passes of every kind did together.

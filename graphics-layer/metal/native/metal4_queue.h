@@ -40,16 +40,11 @@ API_AVAILABLE(macos(26.0))
 // nothing committed before: a queue maps only when all its work so far has run, and the GPU would stand still meanwhile.
 // Called where nothing is committed at the same time.
 - (bool)mapPages:(bool (^_Nonnull)(id<MTL4CommandQueue> _Nonnull queue))map;
-// A shared buffer of at least `byteCount` zeroed bytes that is resident, a kept one where one fits; given back as
-// any other. Nothing for more bytes than are kept.
-- (nullable id<MTLBuffer>)sharedBufferOf:(NSUInteger)byteCount;
 - (void)giveBack:(nonnull id<MTLAllocation>)allocation;
 
 - (nullable SeamsOpenCommandBuffer *)openCommandBuffer;
 // Ends and commits it, and returns the number of the commit.
 - (uint64_t)commit:(nonnull SeamsOpenCommandBuffer *)open;
-// The same for several, which run in their order as one commit. At least one.
-- (uint64_t)commitInTheirOrder:(nonnull NSArray<SeamsOpenCommandBuffer *> *)opens;
 // Ends it without a commit: nothing of it runs.
 - (void)discard:(nonnull SeamsOpenCommandBuffer *)open;
 

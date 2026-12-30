@@ -44,7 +44,6 @@ use super::host::HostServices;
 use super::left_out::LeftOut;
 use super::pass_targets::TargetFactsReader;
 use super::tables_made::{TableCame, TablesMade};
-use crate::frame_book::trial::PartOfADraw;
 use crate::pass::bound::PipelineObject;
 use crate::pass::bound::{AskedDraw, BoundArguments, BoundDrawState, BoundTargets};
 use crate::pass::host::{ListObject, PassHost};
@@ -231,8 +230,6 @@ struct OpenPass {
     run: RenderRun,
     notes: NotesOfAPass,
     draw_count: u32,
-    /// Whether the pass counts samples at a place from its last draw on.
-    counts_samples: bool,
     /// The draw before this one was left out since its pipeline was not ready.
     the_last_draw_awaited_its_pipeline: bool,
     /// Barriers the game had gathered were sent in front of a draw of this pass.
@@ -245,8 +242,7 @@ thread_local! {
     static OUR_KEY: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
-fn put(mut pass: OpenPass, why: usize) {
-    super::clears_that_wait::before_the_pass(pass.list, &mut pass.run);
+fn put(pass: OpenPass, why: usize) {
     let finished = pass.run.finish();
     OUTCOMES.record_many(DRAWS_UNDER_DEPTH_BOUNDS, u64::from(finished.counts.depth_bounds_tested));
     pass.lists.put(pass.list, Work::Pass(finished.list.from_the_place(pass.place)));
@@ -335,7 +331,6 @@ fn goes_on_in_a_list_of_its_own(mut pass: OpenPass, at: &impl ContextAtADraw, wh
         run,
         notes,
         draw_count: 0,
-        counts_samples: false,
         the_last_draw_awaited_its_pipeline,
         had_barriers,
         // The pass has gone on: it is not of one draw.
@@ -412,7 +407,6 @@ fn begin(
         run,
         notes: NotesOfAPass::default(),
         draw_count: 0,
-        counts_samples: false,
         the_last_draw_awaited_its_pipeline: false,
         had_barriers: false,
     })
@@ -532,8 +526,7 @@ fn draw_into(
     if (pipeline.the_fragment_stage_writes() || pipeline.writes_before_the_fragment_stage()) && at.writes_a_plane_of_depth() {
         return Ok(Came::LeftOut("the program writes a view on a plane of depth".to_string()));
     }
-    let part = crate::frame_book::trial::part_of_a_draw_at(pass.place);
-    if part == PartOfADraw::Nothing || crate::frame_book::trial::leaves_out(pipeline.handle.0) {
+    if crate::frame_book::trial::leaves_out(pipeline.handle.0) {
         return Ok(Came::DrawsNothing);
     }
     let beside = ReadBesideTheState {
@@ -542,20 +535,11 @@ fn draw_into(
         record_as_the_game_wrote_it: at.record_as_the_game_wrote_it(),
         addresses_by_the_layer: super::memory_of_the_game::addresses_for_lists(),
         heaps_of_the_layer: super::heap_of_views::heaps_for_lists(),
-        draws_one_pixel: part == PartOfADraw::OnePixel,
     };
-    let queries_changed = super::occlusion_counts::the_queries_open_changed_on(pass.list);
-    if pass.draw_count == 0 || queries_changed {
-        match super::occlusion_counts::place_for_a_pass_that_draws_first_on(pass.list) {
-            Some(place) => {
-                pass.run.count_samples_from_here_at(place);
-                pass.counts_samples = true;
-            }
-            None if std::mem::take(&mut pass.counts_samples) => {
-                pass.run.count_samples_from_here_at(graphics_layer_metal::render_pass::NO_SAMPLE_COUNT_PLACE);
-            }
-            None => {}
-        }
+    if pass.draw_count == 0
+        && let Some(place) = super::occlusion_counts::place_for_a_pass_that_draws_first_on(pass.list)
+    {
+        pass.run.count_samples_from_here_at(place);
     }
     if crate::frame_book::marked::follows() {
         crate::frame_book::marked::this_thread_records_at(pass.place);

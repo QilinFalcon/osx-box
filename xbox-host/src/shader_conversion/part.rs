@@ -7,6 +7,7 @@
 use super::converter::{self, Asked, Target};
 use super::made_directly;
 use super::stage::{self, NotTranslated, Reads, TranslatedStage};
+use super::toolchain_optimizer;
 use super::{profile, profile::Translation};
 use host_native::conversion::Converted;
 use graphics_layer_metal::list::Size;
@@ -153,15 +154,17 @@ impl Part {
         profile::translation_of(self.containers()[0].map_or(&[], |container| container))
     }
 
-    /// Our own program in place of the translation's, where one is written: for a pixel program
-    /// translated alone and with one colour source, as ours are written against that translation.
-    /// `HOST_OWN_SHADERS=0` leaves them out, to hold a run with them against one without.
+    /// Our own program in place of the translation's, where one is written and asked for
+    /// (`GRAPHICS_LAYER_OWN_PROGRAMS`): for a compute program.
     fn own_program(&self) -> Option<&'static own_shaders::OwnProgram> {
-        let Self::Pixel { program, has_a_second_source: false } = self else { return None };
-        if std::env::var_os("HOST_OWN_SHADERS").is_some_and(|said| said == "0") {
-            return None;
-        }
-        own_shaders::in_place_of(&blake3::hash(program).to_hex()[..16], own_shaders::Stage::Pixel)
+        let Self::Alone(program) = self else { return None };
+        own_shaders::in_place_of(&blake3::hash(program).to_hex()[..16], own_shaders::Stage::Compute)
+    }
+
+    /// The way through Apple's toolchain of a compute program on the list of those it makes faster, where the trial is on.
+    fn way_through_the_toolchain(&self) -> Option<toolchain_optimizer::Way> {
+        let Self::Alone(program) = self else { return None };
+        toolchain_optimizer::way_asked_for(&blake3::hash(program).to_hex()[..16])
     }
 
     /// The same for the same programs, in every run and whatever they are converted for.
@@ -178,7 +181,8 @@ impl Part {
 
     /// What it is kept by: another translator, option, converter or GPU makes it anew.
     pub fn key(&self, target: Target) -> blake3::Hash {
-        let made_by = format!("{FORM} {} {target:?} {:?}", hayt_shader::SOURCE_HASH, self.translation());
+        let optimizer = self.way_through_the_toolchain().map_or(String::new(), |way| format!(" toolchain {way:?}"));
+        let made_by = format!("{FORM} {} {target:?} {:?}{optimizer}", hayt_shader::SOURCE_HASH, self.translation());
         let own = self.own_program().map_or(&[][..], |own| own.library);
         blake3::Hasher::new().update(self.identity().as_bytes()).update(made_by.as_bytes()).update(own).finalize()
     }
@@ -208,6 +212,11 @@ impl Part {
                 // What the translation reads stays: our program takes the same arguments.
                 if let Some(own) = self.own_program() {
                     (made.library, made.name) = (own.library.to_vec(), own_shaders::ENTRY.into());
+                }
+                if let Some(way) = self.way_through_the_toolchain()
+                    && let Some(better) = toolchain_optimizer::through(way, &made.library)
+                {
+                    made.library = better;
                 }
                 programs.push(ConvertedProgram::of(stage.reads, made)?);
                 continue;

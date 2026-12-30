@@ -40,10 +40,6 @@ pub fn report() -> String {
     PIPELINES.get().map(Pipelines::report).unwrap_or_default()
 }
 
-pub fn status() -> String {
-    PIPELINES.get().map(Pipelines::status).unwrap_or_default()
-}
-
 /// What the game holds: it counts its references and calls nothing else.
 #[repr(C)]
 struct Object {

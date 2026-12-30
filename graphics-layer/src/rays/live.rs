@@ -75,7 +75,6 @@ fn changed(change: impl FnOnce(&mut Live)) {
     if let Some(live) = live().as_mut() {
         change(live);
         live.show();
-        crate::frame_book::every_frame::ray_structures_so_far(&live.rays.counts());
     }
 }
 
@@ -252,7 +251,6 @@ fn counts_in_words(counts: &RayCounts, structures: usize) -> Vec<(&'static str, 
         ("bottom levels built, of them loaded ready-made by the game", counts.bottom_levels_loaded),
         ("triangles built, of them loaded ready-made by the game", counts.triangles_loaded),
         ("bottom levels refitted", counts.bottom_levels_refitted),
-        ("triangles refitted", counts.triangles_refitted),
         (
             "bottom levels built as the target of an update from another structure",
             counts.bottom_levels_built_as_the_target_of_an_update,
@@ -262,7 +260,6 @@ fn counts_in_words(counts: &RayCounts, structures: usize) -> Vec<(&'static str, 
         ("top levels left as they are, of what they were built of last", counts.top_levels_left),
         ("instances of the top levels left", counts.instances_left),
         ("copies", counts.copies),
-        ("triangles copied", counts.triangles_copied),
         ("compactions", counts.compactions),
         ("structures standing now", structures as u64),
         ("instances that named nothing built", counts.instances_naming_nothing),
@@ -317,7 +314,7 @@ mod tests {
         let mut counts = RayCounts::default();
         counts.refused[Refusal::PoolFull.index()] = 3;
         let rows = counts_in_words(&counts, 5);
-        assert_eq!(rows.len(), 22 + Refusal::ALL.len());
+        assert_eq!(rows.len(), 20 + Refusal::ALL.len());
         assert!(rows.contains(&("structures standing now", 5)));
         assert_eq!(rows.iter().filter(|(_, count)| *count == 3).count(), 1);
     }

@@ -5,11 +5,8 @@
 //!
 //! The GPU is some frames behind: a row's GPU times are those of the commits that ended
 //! while the frame was made, not of the frame's own. The four columns `idle` say how long the
-//! GPU stood still, by what it waited for (`WhatTheGpuDid::idle`). The last six say what was
-//! recorded of ray structures since the frame before: built, refitted and copied, each with
-//! its triangles.
+//! GPU stood still, by what it waited for (`WhatTheGpuDid::idle`).
 use super::Sums;
-use crate::rays::builder::RayCounts;
 use graphics_layer_metal::native_library::WhatTheGpuDid;
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -17,13 +14,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-const HEAD: &str = "frame,at ms,gap ms,gpu ms,longest commit ms,commits,passes,compute,draws,barriers,way of the trial,idle nothing handed in ms,idle not begun ms,idle encoded ms,idle not started ms,bottom levels built,triangles built,bottom levels refitted,triangles refitted,copies of ray structures,triangles copied\n";
+const HEAD: &str = "frame,at ms,gap ms,gpu ms,longest commit ms,commits,passes,compute,draws,barriers,way of the trial,idle nothing handed in ms,idle not begun ms,idle encoded ms,idle not started ms\n";
 /// A choice: about two seconds of play, so that a run that is ended loses no more.
 const ROWS_WRITTEN_TOGETHER: usize = 32;
 
 static BUSY_MICROSECONDS: AtomicU64 = AtomicU64::new(0);
 static IDLE_MICROSECONDS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
-static RAY_STRUCTURES: [AtomicU64; 6] = [const { AtomicU64::new(0) }; 6];
 static LONGEST_MICROSECONDS: AtomicU64 = AtomicU64::new(0);
 static COMMITS: AtomicU64 = AtomicU64::new(0);
 
@@ -39,28 +35,12 @@ pub fn a_commit_was_made(did: &WhatTheGpuDid) {
     }
 }
 
-/// After a call of the ray structures' builder: what was recorded in the run so far.
-pub fn ray_structures_so_far(counts: &RayCounts) {
-    let so_far = [
-        counts.bottom_levels_built,
-        counts.triangles_built,
-        counts.bottom_levels_refitted,
-        counts.triangles_refitted,
-        counts.copies,
-        counts.triangles_copied,
-    ];
-    for (kept, count) in RAY_STRUCTURES.iter().zip(so_far) {
-        kept.store(count, Ordering::Relaxed);
-    }
-}
-
 #[derive(Debug, Default)]
 pub(super) struct EveryFrame {
     began: Option<Instant>,
     shown_last: Duration,
     busy_then: u64,
     idle_then: [u64; 4],
-    ray_structures_then: [u64; 6],
     rows: String,
     row_count: usize,
 }
@@ -92,11 +72,6 @@ impl EveryFrame {
         );
         for (idle, then) in idle.iter().zip(idle_then) {
             let _ = write!(self.rows, ",{:.2}", idle.saturating_sub(then) as f64 / 1e3);
-        }
-        let ray_structures = RAY_STRUCTURES.each_ref().map(|kept| kept.load(Ordering::Relaxed));
-        let then = std::mem::replace(&mut self.ray_structures_then, ray_structures);
-        for (count, then) in ray_structures.iter().zip(then) {
-            let _ = write!(self.rows, ",{}", count.saturating_sub(then));
         }
         self.rows.push('\n');
         self.row_count += 1;

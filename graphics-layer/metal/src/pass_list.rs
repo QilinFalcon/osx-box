@@ -9,7 +9,7 @@ use crate::list::{Command, Encoder, read_command, write_command};
 use crate::pass_words::{read_pass_command, write_pass_command};
 use crate::render_pass::{AreaWithoutTargets, PassCommand, PassTargets, STEP_RESULTS_ALIGNMENT_BYTE_COUNT, StepKernel};
 use crate::target_words::{
-    KIND_BEGIN_PASS, KIND_BEGIN_PASS_WITHOUT_TARGETS, read_area_without_targets, read_targets, write_area_without_targets, write_targets, write_targets_again,
+    KIND_BEGIN_PASS, KIND_BEGIN_PASS_WITHOUT_TARGETS, read_area_without_targets, read_targets, write_area_without_targets, write_targets,
 };
 use crate::words::{LateWords, ListError, ListWriter, RecordedList, UploadOffset, raw_commands};
 
@@ -85,16 +85,6 @@ impl PassListRecorder {
         writer.counted.targets(targets);
         write_targets(&mut writer, targets);
         Self { writer }
-    }
-
-    /// The pass starts and ends its targets as `now` says in place of `before`, the targets it
-    /// was begun on: the same textures in the same slots. Whether it was done.
-    pub fn start_as(&mut self, before: &PassTargets, now: &PassTargets) -> bool {
-        let done = write_targets_again(&mut self.writer, now);
-        if done {
-            self.writer.counted.other_targets(before, now);
-        }
-        done
     }
 
     /// A pass without targets, over this area.

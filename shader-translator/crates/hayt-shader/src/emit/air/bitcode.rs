@@ -314,6 +314,11 @@ impl AirModule {
     }
 
     /// Returns the integer value if `v` is a scalar integer constant.
+    pub(crate) fn const_of(&self, v: V) -> Option<&Const> {
+        let V::Const(index) = v else { return None };
+        self.consts.get(index as usize).map(|(_, value)| value)
+    }
+
     pub fn const_int(&self, v: V) -> Option<i64> {
         let V::Const(ci) = v else { return None };
         match self.consts.get(ci as usize)?.1 {
@@ -652,6 +657,36 @@ impl AirModule {
         }
         self.blocks = new_blocks;
         self.block_children = vec![Vec::new(); n];
+    }
+
+    /// Leaves out the blocks not kept, rewriting all `Br`, `CondBr` and `Phi` block indices. No
+    /// kept block may lead to one left out, nor a phi of a kept block come from one.
+    pub(crate) fn keep_blocks(&mut self, kept: &[bool]) {
+        debug_assert_eq!(kept.len(), self.blocks.len());
+        let mut new_index = vec![usize::MAX; kept.len()];
+        let mut count = 0;
+        for (old, _) in kept.iter().enumerate().filter(|(_, kept)| **kept) {
+            new_index[old] = count;
+            count += 1;
+        }
+        let old_blocks = std::mem::take(&mut self.blocks);
+        for (mut block, _) in old_blocks.into_iter().zip(kept).filter(|(_, kept)| **kept) {
+            block.term = block.term.map(|term| match term {
+                Term::Br(to) => Term::Br(new_index[to]),
+                Term::CondBr(test, yes, no) => Term::CondBr(test, new_index[yes], new_index[no]),
+                other => other,
+            });
+            self.blocks.push(block);
+        }
+        let phis: Vec<u32> = self.blocks.iter().flat_map(|block| block.phis.iter().copied()).collect();
+        for phi in phis {
+            if let Op::Phi(comes) = &mut self.insts[phi as usize].op {
+                for (_, way) in comes.iter_mut() {
+                    *way = new_index[*way];
+                }
+            }
+        }
+        self.block_children = vec![Vec::new(); self.blocks.len()];
     }
 
     pub fn emit(&mut self, block: usize, ty: Ty, op: Op) -> V {

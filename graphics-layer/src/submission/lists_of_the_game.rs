@@ -1,7 +1,7 @@
 //! What was recorded into the game's lists and not yet submitted, by the list's object. The game
 //! records each list on one thread, many lists at a time, and submits them on another.
 
-use std::collections::{HashMap, HashSet};
+use graphics_layer_metal::fast_hash::{Map as HashMap, Set as HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::list_parts::ListInParts;
@@ -49,8 +49,8 @@ impl<W> Default for ListsOfTheGame<W> {
     fn default() -> Self {
         Self {
             recorded: Mutex::new(Recorded {
-                lists: HashMap::new(),
-                closed: HashSet::new(),
+                lists: HashMap::default(),
+                closed: HashSet::default(),
                 out_of_order: OutOfOrder::default(),
                 now: Moment(1),
             }),

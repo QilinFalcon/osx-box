@@ -33,6 +33,8 @@ pass through; `SEAMS_READY_MADE` takes a path as Wine has it, `Z:/...`.
     least_anisotropy = 1    # 1 to 16: road and pavement stay sharp further away, for some GPU time; 1: the game's own
     rays = true             # false, and always before the M3: without ray tracing, so with less light from all around
     frames_between = true   # a frame made up between each two of the game's
+    interpolator = "ours"   # who makes it: "ours" (the layer's own, made for this game) or "metal" (Apple's MetalFX
+                            # frame interpolator); F10 in the game goes from this one to Metal's, to none, and back
     hdr = false             # true: light above the desktop's white, on a screen that has it (docs/engine/hdr.md)
     panel = true            # the counter of frames a second is there from the start; F3 turns it
     lucia_as = "0123456789abcdef"   # the hash of the model Lucia is made with; none: her own

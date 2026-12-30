@@ -995,6 +995,18 @@ pub struct Options {
     /// barrier, and a group barrier that orders nothing goes (`air::alike`). The same results. The
     /// shader cache keys on it. Mac.
     pub group_alike: bool,
+    /// In a directly made program, whether a read lies in its buffer is asked of its index of 32
+    /// bits, not of its offset of 64 (`air::narrow_check`). The same results. The shader cache keys
+    /// on it. Mac.
+    pub checks_on_32_bits: bool,
+    /// In a directly made program, two counters of a loop that start and step alike are one
+    /// (`air::one_counter`): the lowering's count of a loop's passes beside the console's own. The
+    /// same results. The shader cache keys on it. Mac.
+    pub one_counter: bool,
+    /// In a directly made program, what Apple's linker would take out is taken out here
+    /// (`air::folds`): whole numbers reckoned from constants, branches on a constant, blocks
+    /// nothing leads to, blocks joined. The same results. The shader cache keys on it. Mac.
+    pub folds: bool,
     /// In a directly made program with group barriers, what a lane with a mask off does for
     /// nothing goes behind a branch on the mask, and behind such a branch the mask counts as true
     /// (`air::idle`). The same results. The shader cache keys on it. Mac.
@@ -1692,6 +1704,9 @@ fn emit_pruned(
     let _first_lane = shader::FirstLaneScope::new(options.first_lane);
     let _typed_fuse = shader::TypedFuseScope::new(options.typed_fuse);
     let _group_alike = air::AlikeScope::new(options.group_alike);
+    let _checks_on_32_bits = air::ChecksOn32BitsScope::new(options.checks_on_32_bits);
+    let _one_counter = air::OneCounterScope::new(options.one_counter);
+    let _folds = air::FoldsScope::new(options.folds);
     let _idle_guards = air::IdleScope::new(options.idle_guards);
     // Mac (`Options::halves_walk`): the program with its hand-overs opened
     // to every lane, where that makes it exact.
@@ -2040,14 +2055,6 @@ fn emit_form_with_fused(
             fp.res = kres;
         }
         l = lower::lower_with(&fp, keep, lockstep)?;
-    }
-    // Apple's converter takes the counts of a mesh shader only ahead of
-    // everything (`lower::Lower::announce_primitives`).
-    if options.air_direct && native.stage == HwStage::Ms && air::extract_hair_part(&l.dxil).is_none() {
-        let (st, res) = killed.as_ref().map_or((st, res), |(st, res)| (st, res));
-        let mut for_the_converter = parts(st, res, options.native_atomics);
-        for_the_converter.mac.air_direct = false;
-        l = lower::lower_with(&for_the_converter, keep, lockstep)?;
     }
     Ok(HostShader {
         stage: native.stage,

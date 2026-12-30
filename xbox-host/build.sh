@@ -21,6 +21,8 @@ mkdir -p $windows $mac $folder/wine/aarch64-windows
 
 shift
 cd $root
+# Where cargo builds: its own choice when CARGO_TARGET_DIR names one.
+target=${CARGO_TARGET_DIR:-target}
 libraries=(-Clink-arg=/libpath:$sdk/{crt/lib/arm64ec,sdk/lib/ucrt/arm64,sdk/lib/um/arm64})
 CARGO_TARGET_ARM64EC_PC_WINDOWS_MSVC_LINKER=$lld_link \
 CARGO_TARGET_ARM64EC_PC_WINDOWS_MSVC_RUSTFLAGS="$libraries" \
@@ -30,12 +32,12 @@ CFLAGS_arm64ec_pc_windows_msvc="-U__x86_64__ -U_M_X64" \
     cargo build --release -p host --target arm64ec-pc-windows-msvc "$@"
 cargo build --release -p host-native -p host-ahead
 
-install -m 755 target/release/libhost_native.dylib $mac/host.so
+install -m 755 $target/release/libhost_native.dylib $mac/host.so
 codesign -s ${WINE_SIGNING_IDENTITY:--} -f $mac/host.so
-install -m 755 target/release/{host-converter,host-ahead} $folder/
+install -m 755 $target/release/{host-converter,host-ahead} $folder/
 
 # Wine looks for a macOS half only of modules with this mark, which must end before the PE header.
-host=target/arm64ec-pc-windows-msvc/release/host.dll
+host=$target/arm64ec-pc-windows-msvc/release/host.dll
 header_at=$(od -An -t u4 -j 60 -N 4 $host | tr -d ' ')
 (( header_at >= 96 )) || { echo "the PE header at $header_at lies in the mark" >&2; exit 1 }
 install -m 755 $host $windows/host.dll

@@ -140,7 +140,6 @@ pub fn write_down() {
         ("calls", calls),
         ("sound", crate::audio::speech_edge::report() + &crate::audio::sound_thread::report()),
         ("made_in_a_draw", crate::shader_conversion::edge::report()),
-        ("shaders", crate::shader_conversion::edge::status()),
         ("input", crate::input::watching::report()),
     ] {
         // What cannot be written now is written the next time.

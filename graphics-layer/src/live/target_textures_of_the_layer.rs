@@ -47,7 +47,8 @@ use graphics_layer_metal::library_target_textures::NoTargetTexture;
 use graphics_layer_metal::native_library::NativeLibrary;
 use graphics_layer_metal::pixel_format::TargetPixelFormat;
 use graphics_layer_metal::target_texture::StorageMode;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap, Set as HashSet};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 /// The name of the report, and of the owner the textures are said by.
@@ -221,8 +222,8 @@ pub fn turn_on(game: &LocatedGame<'_>, library: NativeLibrary) -> Result<(), Pla
         kept: Mutex::new(Kept {
             book: TargetTextures::new(library),
             counts: BTreeMap::new(),
-            not_made: HashMap::new(),
-            seen_in_another_format: HashSet::new(),
+            not_made: HashMap::default(),
+            seen_in_another_format: HashSet::default(),
             of_another_format: BTreeMap::new(),
         }),
     };

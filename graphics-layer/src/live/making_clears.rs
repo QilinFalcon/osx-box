@@ -25,7 +25,7 @@ use crate::resources::texture::{TexturePlaces, read_texture};
 use crate::resources::tracking::{ClearValue, TrackingPlaces, clear_value, record_of};
 use crate::sga::ContextKind;
 use crate::takeover::Seam;
-use graphics_layer_metal::render_pass::PassTargets;
+use graphics_layer_metal::native_library::Work;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -73,7 +73,7 @@ impl ClearsMadeByTheLayer {
         value_of: impl Fn(ResourceObject) -> Option<ClearValue>,
         the_games_clear: impl FnOnce() -> Answer,
     ) -> Answer {
-        let mut passes: Vec<(PassTargets, FinishedPass)> = Vec::new();
+        let mut passes: Vec<FinishedPass> = Vec::new();
         for clear in &clears_of_single_targets(cleared) {
             // SAFETY: the caller's: the target is bound by a live context.
             match unsafe { self.pass_of(clear, value_of(clear.target.resource)) } {
@@ -93,22 +93,21 @@ impl ClearsMadeByTheLayer {
         answer
     }
 
-    /// A pass without a draw stages nothing and reads no memory of the game. The passes wait
-    /// for what the list goes on with (`super::clears_that_wait`).
-    fn put(&self, list: ListObject, passes: Vec<(PassTargets, FinishedPass)>) {
+    /// A pass without a draw stages nothing and reads no memory of the game.
+    fn put(&self, list: ListObject, passes: Vec<FinishedPass>) {
         if passes.is_empty() {
             return;
         }
         super::compute_pass::put_in_what_this_thread_holds_for(list);
-        for (targets, pass) in passes {
-            super::clears_that_wait::hold(self.lists, list, targets, pass.list);
+        for pass in passes {
+            self.lists.put(list, Work::Pass(pass.list));
             self.made.fetch_add(1, Ordering::Relaxed);
         }
     }
 
     /// # Safety
     /// As `ClearsReader::texture_of`.
-    unsafe fn pass_of(&self, clear: &ClearOfATarget, value: Option<ClearValue>) -> Result<(PassTargets, FinishedPass), ClearNotMade> {
+    unsafe fn pass_of(&self, clear: &ClearOfATarget, value: Option<ClearValue>) -> Result<FinishedPass, ClearNotMade> {
         // SAFETY: the caller's.
         let read = unsafe { self.reader.texture_of(clear, value) };
         targets_of_a_clear(clear, read).and_then(|targets| pass_of_a_clear(&targets))
@@ -117,7 +116,6 @@ impl ClearsMadeByTheLayer {
     fn report(&self) -> StageReport {
         let load = |count: &AtomicU64| count.load(Ordering::Relaxed);
         let mut counts = vec![("clears of single targets made by the layer", load(&self.made))];
-        counts.extend(super::clears_that_wait::counts());
         counts.extend(ClearNotMade::COUNT_NAMES.into_iter().zip(self.not_made.iter().map(load)));
         counts.push((
             "NOT MADE: the game's function left the context without a list",

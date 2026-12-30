@@ -103,6 +103,29 @@ void seamsSayAShow(double asked, double locked) {
     sinceTheShow.shownAt = now;
 }
 
+// GRAPHICS_LAYER_PRESENTS=<file>: a row for each commit of a present with the time the GPU worked on it. Such a
+// commit holds the frame in between (where one is made) and the two small passes to the screen, so its time with
+// a made frame less its time without one is what a frame in between costs.
+enum { PRESENTS_KEPT = 64 };
+static struct { _Atomic(uint64_t) commit; _Atomic(uint32_t) said; } presentsKept[PRESENTS_KEPT];
+static FILE *_Nullable fileOfPresents(void) {
+    static FILE *file;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ file = fileOfRows("GRAPHICS_LAYER_PRESENTS", "commit,frame in between,way,gpu ms\n"); });
+    return file;
+}
+void seamsNoteACommitOfAPresent(uint64_t commit, bool withAMadeFrame, uint64_t way) {
+    if (!fileOfPresents()) return;
+    atomic_store(&presentsKept[commit % PRESENTS_KEPT].said, (uint32_t)(way << 1) | (withAMadeFrame ? 1 : 0));
+    atomic_store(&presentsKept[commit % PRESENTS_KEPT].commit, commit);
+}
+void seamsSayTheGpuTimeOfACommit(uint64_t commit, double start, double end) {
+    FILE *file = fileOfPresents();
+    if (!file || atomic_load(&presentsKept[commit % PRESENTS_KEPT].commit) != commit) return;
+    const uint32_t said = atomic_load(&presentsKept[commit % PRESENTS_KEPT].said);
+    fprintf(file, "%llu,%u,%u,%.3f\n", commit, said & 1, said >> 1, (end - start) * 1e3);
+}
+
 void seamsSayWhenItIsOnTheScreen(id<MTLDrawable> drawable, uint64_t commit, bool isMade) {
     static FILE *file;
     static dispatch_once_t once;

@@ -205,14 +205,9 @@ static void makeSharedBuffer(SeamsLibrarySharedBuffer *asked) {
     asked->bytes = 0;
     if (!queue || !asked->byteCount || asked->byteCount > device.maxBufferLength) return;
     // Metal hands out a new buffer zeroed.
-    // A kept one only in way 2 of a trial: tried on 29 Dec (`pool-1`), residency commits fell from 42 % of commits to
-    // 29 % and the frame was no shorter (-0.21 +- 0.34 ms).
-    id<MTLBuffer> made = seamsSaves(4) ? [queue sharedBufferOf:asked->byteCount] : nil;
-    if (!made) {
-        made = [device newBufferWithLength:asked->byteCount options:MTLResourceStorageModeShared];
-        if (!made) return;
-        [queue makeResident:made];
-    }
+    id<MTLBuffer> made = [device newBufferWithLength:asked->byteCount options:MTLResourceStorageModeShared];
+    if (!made) return;
+    [queue makeResident:made];
     asked->gpuAddress = made.gpuAddress;
     asked->bytes = (uint64_t)made.contents;
     asked->buffer = (uint64_t)CFBridgingRetain(made);

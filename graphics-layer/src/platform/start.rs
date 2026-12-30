@@ -58,12 +58,28 @@ pub fn start(
         runs_of_pages_not_shown: AtomicU64::new(0),
     };
     let queues: &'static QueuesOfTheGame = Box::leak(Box::new(GameQueues::new(queue, around)));
-    // In a trial of ways, way 3 is one commit a list, as before.
-    // A GPU that has run dry gets the first list alone: 0.9 ms a frame less than all together (29 Dec, `first-1`).
-    queues.commit_together_when(|| !crate::frame_book::trial::is_in_way(3), || true);
     std::thread::Builder::new()
         .name("seams paying".to_string())
-        .spawn(|| queues.pay_until_stopped())?;
+        .spawn(|| {
+            // NOT RUN YET, off unless `GRAPHICS_LAYER_PAYING_FIRST=1`: the thread that tells the game its fences
+            // have moved ranks with the threads of what the user sees. In the user's play (29 Dec) the game
+            // handed frames in at jumping distances while the GPU was never idle, and its render thread stood in
+            // its wait for a fence: a payment that comes late on a busy Mac is one suspect.
+            #[cfg(windows)]
+            if std::env::var("GRAPHICS_LAYER_PAYING_FIRST").is_ok_and(|said| said == "1") {
+                #[link(name = "kernel32")]
+                unsafe extern "system" {
+                    fn GetCurrentThread() -> isize;
+                    fn SetThreadPriority(thread: isize, priority: i32) -> i32;
+                }
+                const THREAD_PRIORITY_HIGHEST: i32 = 2;
+                // SAFETY: of this thread only; a refusal leaves it as it was. (The layer is Windows code: Wine's
+                // server turns the rank into a Mach importance, as for the game's threads in metal4_threads.m.)
+                let taken = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
+                eprintln!("layer: the paying thread ranks first: {}", if taken != 0 { "yes" } else { "refused" });
+            }
+            queues.pay_until_stopped()
+        })?;
     let started = Started { queue, queues };
     let _ = STARTED.set(started);
     Ok(started)

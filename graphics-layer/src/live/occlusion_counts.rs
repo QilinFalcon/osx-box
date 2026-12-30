@@ -31,7 +31,8 @@ use crate::report::{StageReport, count_name_kept_once};
 use crate::submission::lists_of_the_game::Moment;
 use graphics_layer_metal::render_pass::SAMPLE_COUNT_PLACES;
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -114,13 +115,6 @@ static AWAITED: Mutex<VecDeque<Awaited>> = Mutex::new(VecDeque::new());
 
 thread_local! {
     static OPEN: RefCell<OpenQueries<Place>> = RefCell::new(OpenQueries::default());
-    /// The list a query began or ended on since this thread's last draw looked.
-    static CHANGED_ON: std::cell::Cell<Option<ListObject>> = const { std::cell::Cell::new(None) };
-}
-
-/// Whether a query began or ended on `list` since the last draw of this thread asked; asking forgets it.
-pub(super) fn the_queries_open_changed_on(list: ListObject) -> bool {
-    CHANGED_ON.take() == Some(list)
 }
 
 /// The counts of the layer's library; nothing before the queues stand, or if it gave none.
@@ -135,14 +129,8 @@ fn counts() -> Option<&'static [AtomicU64]> {
 
 /// The game asks `list` about queries, on the thread that records the list.
 pub fn asked_of_a_list(list: ListObject, asked: AskedOfQueries) {
-    // The pass held ends here. In way 1 of a trial it goes on over a begin and an end, and its next
-    // draw counts at a new place (`the_queries_open_changed_on`): 52 passes a frame fewer, the same GPU
-    // time, the frame 0.5 +- 0.4 ms longer (29 Dec, `queries-1`), so not the way without a trial.
-    if matches!(asked, AskedOfQueries::Resolved(_)) || !crate::frame_book::trial::is_in_way(1) {
-        super::compute_pass::put_in_what_this_thread_holds_for(list);
-    } else {
-        CHANGED_ON.set(Some(list));
-    }
+    // The pass held ends here: its samples belong to the queries open until now.
+    super::compute_pass::put_in_what_this_thread_holds_for(list);
     let (AskedOfQueries::Begins { kind, .. } | AskedOfQueries::Ends { kind, .. } | AskedOfQueries::Resolved(Resolve { kind, .. })) = asked;
     let Some(asks) = QueryAsks::of_the_kind(kind) else {
         OUTCOMES.record(OF_ANOTHER_KIND);

@@ -462,13 +462,6 @@ fn open_with_skips<T>(
             }
             Form { p, st, io, res }
         };
-        // A trial for the clock (the results are each half's own): the walked form, no hand-over.
-        if std::env::var_os("HAYT_TRIAL_WALK_LOCAL").is_some()
-            && lower((&next.p, &next.st, &next.io, &next.res), false).is_ok()
-            && let Ok(made) = lower((&next.p, &next.st, &next.io, &next.res), true)
-        {
-            return Some((made, opened_ats));
-        }
         match lower((&next.p, &next.st, &next.io, &next.res), false) {
             Ok(made) => return Some((made, opened_ats)),
             Err(e) => note_why(format!("walk round {round}: opened form still refused: {e}")),

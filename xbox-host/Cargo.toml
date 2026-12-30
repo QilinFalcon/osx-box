@@ -32,7 +32,7 @@ toml = { version = "1.2", default-features = false, features = ["parse", "serde"
 graphics-layer = { path = "../graphics-layer" }
 graphics-layer-metal = { path = "../graphics-layer/metal" }
 zlib-rs = "0.6"
-# Programs written again by hand, which take the place of their translation.
+# Programs written again by hand, which take the place of their translation where asked for.
 own-shaders = { path = "../own-shaders" }
 # The translation of the console's programs: what stays of WinMac.
 hayt-shader = { path = "../shader-translator/crates/hayt-shader" }

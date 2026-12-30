@@ -58,7 +58,8 @@ use crate::resources::streamed_views::{StreamedViewPlaces, has_no_memory, is_the
 use crate::resources::texture::TexturePlaces;
 use crate::takeover::Seam;
 use std::cell::Cell;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use graphics_layer_metal::fast_hash::{Map as HashMap};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 /// A function of the game heard here.

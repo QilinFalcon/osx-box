@@ -43,7 +43,7 @@ use graphics_layer_metal::library_memory::{
 use graphics_layer_metal::list::{BufferBytes, BufferHandle};
 use graphics_layer_metal::native_library::SharedBuffer;
 use graphics_layer_metal::pixel_format::ColourPixelFormat;
-use std::collections::{HashMap, HashSet};
+use graphics_layer_metal::fast_hash::{Map as HashMap, Set as HashSet};
 use std::ptr::NonNull;
 
 /// A page of the Mac. A device with other pages makes no buffer over a run, and says so.
@@ -342,7 +342,7 @@ impl<D: Device> GamesMemory<D> {
             pieces: Pieces::default(),
             runs: Runs::default(),
             ranges: Ranges::default(),
-            buffers: HashMap::new(),
+            buffers: HashMap::default(),
             leaving: Waiting::default(),
             hidden: Waiting::default(),
             a_section_was_freed: false,
@@ -438,7 +438,7 @@ impl<D: Device> GamesMemory<D> {
     /// of the same tile, which is then lost (`docs/todo.md`, the missing road). Only a section that is
     /// freed is unmapped, before its memory goes.
     pub fn map_what_changed(&mut self) {
-        let mut tiles: HashMap<(BufferHandle, Option<BufferHandle>), Vec<TilesMapped>> = HashMap::new();
+        let mut tiles: HashMap<(BufferHandle, Option<BufferHandle>), Vec<TilesMapped>> = HashMap::default();
         for (range, changed) in self.ranges.take_changed() {
             let tiles_at = |bytes: BytesOfTheGame, offset: u64| TilesMapped {
                 first_tile: (bytes.address - range.bytes.address) / TILE_BYTE_COUNT,
@@ -653,7 +653,7 @@ impl<D: Device> GamesMemory<D> {
     pub fn due_to_be_hidden(&mut self, run: Moment) -> Due {
         let leaving: Vec<Leaving> = self.leaving.free(run).collect();
         let mut buffers = Vec::new();
-        let mut texture_buffers = HashSet::new();
+        let mut texture_buffers = HashSet::default();
         for leaving in &leaving {
             match leaving.hidden {
                 Hidden::BytesOfABuffer { gpu_address, byte_count } => buffers.push((gpu_address.0, byte_count)),

@@ -554,7 +554,7 @@ mod tests {
             CopyForm::ALL
                 .map(CopyForm::name)
                 .iter()
-                .collect::<std::collections::HashSet<_>>()
+                .collect::<graphics_layer_metal::fast_hash::Set<_>>()
                 .len(),
             CopyForm::ALL.len()
         );

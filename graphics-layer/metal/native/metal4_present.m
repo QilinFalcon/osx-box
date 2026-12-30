@@ -1,4 +1,6 @@
 #import "metal4_present.h"
+#import "metal4_pass_steps.h"
+#import "metal4_stalls.h"
 #import "metal4_list_words.h"
 
 SeamsPlaceOfThePicture graphics_layer_metal4_place_of_the_picture(uint32_t pictureWidth, uint32_t pictureHeight, uint32_t drawableWidth,
@@ -240,13 +242,10 @@ uint64_t graphics_layer_metal4_show_frame(SeamsPresenter *presenter, SeamsQueue 
         thingsOfTheMade.target = pictures.made;
         encode(presenter, &checked, &thingsOfTheMade, open.commandBuffer);
     }
-    // For looking at made frames alone: the made frame in the picture's place too.
-    static int onlyMade = -1;
-    if (onlyMade < 0) onlyMade = getenv("GRAPHICS_LAYER_ONLY_MADE_FRAMES") != NULL;
-    if (made && onlyMade) things.picture = made;
     encode(presenter, &checked, &things, open.commandBuffer);
     open.shows = true;
     uint64_t commit = [queue commit:open];
+    seamsNoteACommitOfAPresent(commit, made != nil, seamsWayOfTheTrial);
     [frame->screen show:pictures
          withAMadeFrame:made != nil
                      on:frame->layer
