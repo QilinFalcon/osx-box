@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 // Raised with every change of an entry or of its words.
-enum { GRAPHICS_LAYER_LIBRARY_VERSION = 28 };
+enum { GRAPHICS_LAYER_LIBRARY_VERSION = 29 };
 
 enum {
     GRAPHICS_LAYER_LIBRARY_OPEN = 0,
@@ -26,6 +26,7 @@ enum {
     GRAPHICS_LAYER_LIBRARY_STEP_COUNTS = 12,
     GRAPHICS_LAYER_LIBRARY_SHOW_PANEL = 13,
     GRAPHICS_LAYER_LIBRARY_KEPT_RAY_STRUCTURES = 14,
+    GRAPHICS_LAYER_LIBRARY_SHOW_MENU = 15,
     // 16 to 23: what is made and kept by handle (library_memory.h) and the textures the GPU writes
     // (library_target_textures.h).
     // Pipelines (`library_pipelines.h`), and their finished code on the disk (`library_archives.h`).
@@ -116,6 +117,12 @@ typedef struct SeamsLibraryShow {
 typedef struct SeamsLibraryShowPanel {
     uint64_t isShown;
 } SeamsLibraryShowPanel;
+
+// The menu of settings (metal4_menu.h): `byteCount` bytes of UTF-8 at `text`, read before the call
+// returns, and the row that is marked. No bytes: the menu goes.
+typedef struct SeamsLibraryShowMenu {
+    uint64_t text, byteCount, selected;
+} SeamsLibraryShowMenu;
 
 typedef struct SeamsLibraryProgress {
     // `lastCommit`: a commit with a greater number is handed to the GPU after this was asked.

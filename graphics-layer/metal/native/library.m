@@ -132,6 +132,11 @@ static void showPanel(const SeamsLibraryShowPanel *told) {
     overlay.panelIsShown = told->isShown != 0;
 }
 
+static void showMenu(const SeamsLibraryShowMenu *told) {
+    NSString *text = told->byteCount ? [[NSString alloc] initWithBytes:(const void *)(uintptr_t)told->text length:told->byteCount encoding:NSUTF8StringEncoding] : nil;
+    [overlay showTheMenu:text selected:(uint32_t)told->selected];
+}
+
 static void progress(SeamsLibraryProgress *asked) {
     asked->finishedCommit = queue.finishedCommit;
     asked->lastCommit = queue.lastCommit;
@@ -242,6 +247,7 @@ ENTRY(commitEntry, commitWorks, SeamsLibraryCommit)
 ENTRY(showEntry, showFrame, SeamsLibraryShow)
 ENTRY(timesEntry, timesOfACommit, SeamsLibraryTimes)
 ENTRY(showPanelEntry, showPanel, SeamsLibraryShowPanel)
+ENTRY(showMenuEntry, showMenu, SeamsLibraryShowMenu)
 ENTRY(progressEntry, progress, SeamsLibraryProgress)
 ENTRY(waitEntry, waitForCommit, SeamsLibraryWait)
 ENTRY(slowestCommitEntry, slowestCommit, SeamsLibrarySlowestCommit)
@@ -271,6 +277,7 @@ __attribute__((visibility("default"))) int32_t (*const __wine_unix_call_funcs[GR
     [GRAPHICS_LAYER_LIBRARY_SAMPLE_COUNTS] = sampleCountsEntry,
     [GRAPHICS_LAYER_LIBRARY_STEP_COUNTS] = stepCountsEntry,
     [GRAPHICS_LAYER_LIBRARY_SHOW_PANEL] = showPanelEntry,
+    [GRAPHICS_LAYER_LIBRARY_SHOW_MENU] = showMenuEntry,
     [GRAPHICS_LAYER_LIBRARY_BUFFER_OVER_PAGES] = graphics_layer_library_buffer_over_pages,
     [GRAPHICS_LAYER_LIBRARY_TEXTURE_BUFFER] = graphics_layer_library_texture_buffer,
     [GRAPHICS_LAYER_LIBRARY_TEXTURE_OF_NOTHING] = graphics_layer_library_texture_of_nothing,

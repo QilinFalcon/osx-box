@@ -793,7 +793,8 @@ static void dispatchOver(id<MTL4ComputeCommandEncoder> encoder, id<MTLComputePip
     key.outputWidth = picture.width;
     key.outputHeight = picture.height;
     bool theInterpolatorIsNew;
-    id<MTL4FXFrameInterpolator> interpolator = [self interpolatorFor:key isNew:&theInterpolatorIsNew];
+    // After a commit the GPU reported an error for, the interpolator's network is not run: it asserts there.
+    id<MTL4FXFrameInterpolator> interpolator = _queue.firstError ? nil : [self interpolatorFor:key isNew:&theInterpolatorIsNew];
     if (!interpolator) {
         counted(results, GRAPHICS_LAYER_BETWEEN_NO_INTERPOLATOR);
         return nil;

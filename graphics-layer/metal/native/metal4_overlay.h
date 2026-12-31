@@ -20,7 +20,7 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-enum { GRAPHICS_LAYER_OVERLAY_MOST_PICTURES = 2 };
+enum { GRAPHICS_LAYER_OVERLAY_MOST_PICTURES = 3 };
 
 typedef struct SeamsOverlayPicture {
     __unsafe_unretained id<MTLTexture> texture;
@@ -44,6 +44,9 @@ typedef struct SeamsSaidOfAFrame {
                 withThePanel:(bool)withThePanel;
 // Any thread may change it; the next frame follows. Hidden, nothing is counted or drawn for it.
 @property(atomic) bool panelIsShown;
+// The menu of settings (metal4_menu.h) in the middle of the frames from the next one on, with the
+// row `selected` marked; nil takes it away. Any thread.
+- (void)showTheMenu:(nullable NSString *)text selected:(uint32_t)selected;
 // A frame of the game's is shown at `seconds` of any clock that only grows, with or without a
 // made frame in front of it.
 - (void)aFrameIsShownAt:(double)seconds withAMadeFrame:(bool)withAMadeFrame said:(SeamsSaidOfAFrame)said;

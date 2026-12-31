@@ -53,14 +53,15 @@ unsafe extern "system" fn answer(window: HWND, message: u32, first: WPARAM, seco
     }
     // SAFETY: asks for a number.
     what_happened::THREAD_OF_THE_WINDOW.store(unsafe { GetCurrentThreadId() }, Ordering::Relaxed);
+    // The keys of the menu of settings are its own: the game hears none of them.
+    #[cfg(not(feature = "without-the-layer"))]
+    if super::settings_menu::heard(message, first, second) {
+        return 0;
+    }
     crate::input::watching::hear(message, first, second);
     #[cfg(not(feature = "without-the-layer"))]
     if crate::input::messages::turns_the_panel(message, first, second) {
         super::with_the_layer::turn_the_panel();
-    }
-    #[cfg(not(feature = "without-the-layer"))]
-    if crate::input::messages::turns_the_frames_between(message, first, second) {
-        super::with_the_layer::the_next_way_of_frames_between();
     }
     if is_kept_from_windows(message, first) {
         return 0;

@@ -1,5 +1,6 @@
 #import "metal4_upscale.h"
 #import "metal4_queue_barrier.h"
+#import "metal4_upscale_fsr4.h"
 #import <MetalFX/MetalFX.h>
 #include <string.h>
 #include <unistd.h>
@@ -22,6 +23,7 @@ typedef struct ScalerKey {
 
 @implementation SeamsUpscaler {
     id<MTLDevice> _device;
+    id<MTL4CommandQueue> _metalQueue;
     id<MTL4Compiler> _compiler;
     id<MTL4FXTemporalScaler> _scaler, _scalerBefore;
     ScalerKey _key;
@@ -32,6 +34,7 @@ typedef struct ScalerKey {
     if (!(self = [super init])) return nil;
     if (!graphics_layer_metal4_the_scaler_may_be_used() || ![MTLFXTemporalScalerDescriptor supportsMetal4FX:device]) return nil;
     _device = device;
+    _metalQueue = queue.metalQueue;
     _compiler = [device newCompilerWithDescriptor:[MTL4CompilerDescriptor new] error:nil];
     MTLTextureDescriptor *oneTexel = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR16Float width:1 height:1 mipmapped:NO];
     oneTexel.usage = MTLTextureUsageShaderRead;
@@ -70,6 +73,14 @@ typedef struct ScalerKey {
     return _exposure;
 }
 
+- (id<MTLDevice>)device {
+    return _device;
+}
+
+- (id<MTL4CommandQueue>)metalQueue {
+    return _metalQueue;
+}
+
 @end
 
 static bool refused(_Atomic(uint64_t) *results, int why) {
@@ -85,6 +96,57 @@ static float floatOfTheBits(uint64_t bits) {
 }
 
 static bool hasTheUsage(id<MTLTexture> texture, MTLTextureUsage asked) { return (texture.usage & asked) == asked; }
+
+// The depth and motion of an upscale, for who makes the frames in between.
+static void keepForAFrameBetween(SeamsFramesBetweenOfAnUpscale between, id<MTL4CommandBuffer> commandBuffer, id<MTLTexture> depth,
+                                 id<MTLTexture> motion, const uint64_t *words, bool historyIsDropped) {
+    if (!between.framesBetween) return;
+    const SeamsViewOfAFrame view = {
+        .nearPlane = floatOfTheBits(words[GRAPHICS_LAYER_UPSCALE_CAMERA_PLANES]),
+        .farPlane = floatOfTheBits(words[GRAPHICS_LAYER_UPSCALE_CAMERA_PLANES] >> 32),
+        .verticalAngle = floatOfTheBits(words[GRAPHICS_LAYER_UPSCALE_ANGLE_AND_FRAME_TIME]),
+        .secondsSinceTheFrameBefore = floatOfTheBits(words[GRAPHICS_LAYER_UPSCALE_ANGLE_AND_FRAME_TIME] >> 32),
+        .motionScaleX = floatOfTheBits(words[GRAPHICS_LAYER_UPSCALE_MOTION_SCALE]),
+        .motionScaleY = floatOfTheBits(words[GRAPHICS_LAYER_UPSCALE_MOTION_SCALE] >> 32),
+        .depthIsReversed = (words[GRAPHICS_LAYER_UPSCALE_FLAGS] & GRAPHICS_LAYER_UPSCALE_DEPTH_IS_REVERSED) != 0,
+        .historyIsDropped = historyIsDropped,
+    };
+    graphics_layer_metal4_keep_for_a_frame_between(between.framesBetween, commandBuffer, depth, motion, &view, between.results);
+}
+
+#if GRAPHICS_LAYER_FSR4
+// FSR 4 upscales in place of Metal's scaler where it is asked for and takes the frame. False: nothing was encoded.
+static bool encodeByFsr4(SeamsUpscaler *upscaler, id<MTL4CommandBuffer> commandBuffer, const uint64_t *words, id<MTLTexture> colour,
+                         id<MTLTexture> depth, id<MTLTexture> motion, id<MTLTexture> output, SeamsFramesBetweenOfAnUpscale between) {
+    // The frame before was not FSR 4's: its history does not go on.
+    static bool theLastWasTaken = false;
+    uint64_t flags = words[GRAPHICS_LAYER_UPSCALE_FLAGS];
+    bool historyIsDropped = !theLastWasTaken || (flags & GRAPHICS_LAYER_UPSCALE_HISTORY_IS_DROPPED);
+    const SeamsFsr4Frame frame = {
+        .colour = colour,
+        .depth = depth,
+        .motion = motion,
+        .output = output,
+        .exposure = [upscaler exposure],
+        .inputWidth = (uint32_t)words[GRAPHICS_LAYER_UPSCALE_INPUT_SIZE],
+        .inputHeight = (uint32_t)(words[GRAPHICS_LAYER_UPSCALE_INPUT_SIZE] >> 32),
+        .outputWidth = (uint32_t)words[GRAPHICS_LAYER_UPSCALE_OUTPUT_SIZE],
+        .outputHeight = (uint32_t)(words[GRAPHICS_LAYER_UPSCALE_OUTPUT_SIZE] >> 32),
+        .jitterX = floatOfTheBits(words[GRAPHICS_LAYER_UPSCALE_JITTER]),
+        .jitterY = floatOfTheBits(words[GRAPHICS_LAYER_UPSCALE_JITTER] >> 32),
+        .motionScaleX = floatOfTheBits(words[GRAPHICS_LAYER_UPSCALE_MOTION_SCALE]),
+        .motionScaleY = floatOfTheBits(words[GRAPHICS_LAYER_UPSCALE_MOTION_SCALE] >> 32),
+        .depthIsReversed = (flags & GRAPHICS_LAYER_UPSCALE_DEPTH_IS_REVERSED) != 0,
+        .historyIsDropped = historyIsDropped,
+        .findsTheExposure = (flags & GRAPHICS_LAYER_UPSCALE_EXPOSURE_IS_FOUND_BY_THE_SCALER) != 0,
+    };
+    theLastWasTaken = graphics_layer_fsr4_encode(commandBuffer, [upscaler metalQueue], [upscaler device], &frame);
+    if (!theLastWasTaken) return false;
+    keepForAFrameBetween(between, commandBuffer, depth, motion, words, historyIsDropped);
+    [seamsEncoderBehindAQueueBarrier(commandBuffer) endEncoding];
+    return true;
+}
+#endif
 
 bool graphics_layer_metal4_encode_upscale(SeamsUpscaler *upscaler, id<MTL4CommandBuffer> commandBuffer, const uint64_t *words, size_t wordCount,
                                  const SeamsUpscaleHost *host, SeamsFramesBetweenOfAnUpscale between, _Atomic(uint64_t) *results) {
@@ -111,6 +173,12 @@ bool graphics_layer_metal4_encode_upscale(SeamsUpscaler *upscaler, id<MTL4Comman
         inputWidth, inputHeight, outputWidth, outputHeight,
         (flags & GRAPHICS_LAYER_UPSCALE_EXPOSURE_IS_FOUND_BY_THE_SCALER) != 0,
     };
+#if GRAPHICS_LAYER_FSR4
+    if (graphics_layer_fsr4_is_asked() && encodeByFsr4(upscaler, commandBuffer, words, colour, depth, motion, output, between)) {
+        atomic_fetch_add_explicit(&results[GRAPHICS_LAYER_UPSCALE_ENCODED], 1, memory_order_relaxed);
+        return true;
+    }
+#endif
     bool theScalerIsNew;
     id<MTL4FXTemporalScaler> scaler = [upscaler scalerFor:key isNew:&theScalerIsNew];
     if (!scaler) return refused(results, GRAPHICS_LAYER_UPSCALE_REFUSED_NO_SCALER);
@@ -123,19 +191,7 @@ bool graphics_layer_metal4_encode_upscale(SeamsUpscaler *upscaler, id<MTL4Comman
     if (!hasTheUsage(output, scaler.outputTextureUsage)) return refused(results, GRAPHICS_LAYER_UPSCALE_REFUSED_USAGE_OF_A_TEXTURE);
 
     bool historyIsDropped = theScalerIsNew || (flags & GRAPHICS_LAYER_UPSCALE_HISTORY_IS_DROPPED);
-    if (between.framesBetween) {
-        const SeamsViewOfAFrame view = {
-            .nearPlane = floatOfTheBits(words[GRAPHICS_LAYER_UPSCALE_CAMERA_PLANES]),
-            .farPlane = floatOfTheBits(words[GRAPHICS_LAYER_UPSCALE_CAMERA_PLANES] >> 32),
-            .verticalAngle = floatOfTheBits(words[GRAPHICS_LAYER_UPSCALE_ANGLE_AND_FRAME_TIME]),
-            .secondsSinceTheFrameBefore = floatOfTheBits(words[GRAPHICS_LAYER_UPSCALE_ANGLE_AND_FRAME_TIME] >> 32),
-            .motionScaleX = floatOfTheBits(words[GRAPHICS_LAYER_UPSCALE_MOTION_SCALE]),
-            .motionScaleY = floatOfTheBits(words[GRAPHICS_LAYER_UPSCALE_MOTION_SCALE] >> 32),
-            .depthIsReversed = (flags & GRAPHICS_LAYER_UPSCALE_DEPTH_IS_REVERSED) != 0,
-            .historyIsDropped = historyIsDropped,
-        };
-        graphics_layer_metal4_keep_for_a_frame_between(between.framesBetween, commandBuffer, depth, motion, &view, between.results);
-    }
+    keepForAFrameBetween(between, commandBuffer, depth, motion, words, historyIsDropped);
     [seamsEncoderBehindAQueueBarrier(commandBuffer) endEncoding];
     scaler.colorTexture = colour;
     scaler.depthTexture = depth;

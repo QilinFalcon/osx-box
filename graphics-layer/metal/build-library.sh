@@ -12,8 +12,19 @@ mkdir -p ${native_half:h} ${windows_half:h}
 
 sources=($native/(library|metal4)*.m)
 sources=(${sources:#*_compare.m})
+# FSR 4 beside Metal's scaler (native/metal4_upscale_fsr4.h), where the port's sources lie in the folder
+# GRAPHICS_LAYER_FSR4_SOURCES names, or in local/toolchain/fsr4 (fsr4-prepare.sh unpacks them). Without them the
+# library has no FSR 4.
+fsr4=()
+prepared=${GRAPHICS_LAYER_FSR4_SOURCES:-${0:A:h:h:h}/local/toolchain/fsr4}
+if [[ -f $prepared/src/fsr41x/fsr411_runtime.h ]]; then
+    port=$prepared/src
+    xcrun clang++ -arch arm64 -std=c++17 -mmacosx-version-min=27.0 -O2 -fobjc-arc -fvisibility=hidden \
+        -I$port/fsr41x -I$port/common -I$port -I$port/live -c $native/metal4_upscale_fsr4.mm -o ${native_half:h}/fsr4.o
+    fsr4=(-DGRAPHICS_LAYER_FSR4=1 ${native_half:h}/fsr4.o -lc++)
+fi
 xcrun clang -arch arm64 -mmacosx-version-min=27.0 -O2 -fobjc-arc -fvisibility=hidden -Wall -Wextra -Werror \
-    -dynamiclib -install_name @rpath/graphics_layer_metal.so -o $native_half.new $sources \
+    -dynamiclib -install_name @rpath/graphics_layer_metal.so -o $native_half.new $sources $fsr4 \
     -framework Metal -framework MetalFX -framework QuartzCore -framework AppKit -framework Foundation
 codesign -s ${WINE_SIGNING_IDENTITY:--} -f $native_half.new
 mv -f $native_half.new $native_half

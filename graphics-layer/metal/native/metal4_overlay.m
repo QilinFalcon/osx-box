@@ -1,4 +1,5 @@
 #import "metal4_overlay.h"
+#import "metal4_menu.h"
 #import "metal4_panel.h"
 #include <fcntl.h>
 #include <stdatomic.h>
@@ -46,6 +47,15 @@ static double memoryGigabytes(void) {
     // Drawn and not in a texture yet. Under `self`.
     NSData *_drawn;
     SeamsPanelSize _drawnSize;
+    // The menu as it was asked for last, and what was drawn of it and is in no texture yet. Under `self`.
+    NSString *_menuText;
+    uint32_t _menuSelected;
+    uint64_t _menuAsked;
+    NSData *_menuDrawn;
+    SeamsPanelSize _menuDrawnSize;
+    bool _menuIsGone;
+    id<MTLTexture> _menu;
+    double _menuScale;
 }
 
 - (instancetype)initWithDevice:(id<MTLDevice>)device
@@ -147,6 +157,62 @@ static double memoryGigabytes(void) {
     }
 }
 
+// Draws the menu asked for last, for the scale of the drawable shown last. One asked for meanwhile is drawn after it.
+- (void)drawTheMenu {
+    NSString *text;
+    uint32_t selected;
+    uint64_t asked;
+    @synchronized(self) {
+        text = _menuText;
+        selected = _menuSelected;
+        asked = _menuAsked;
+    }
+    if (!text) return;
+    double scale = _scale;
+    dispatch_async(_drawing, ^{
+        SeamsPanelSize size = graphics_layer_metal4_menu_size(text, scale);
+        NSMutableData *texels = [NSMutableData dataWithLength:(NSUInteger)size.width * size.height * 4];
+        graphics_layer_metal4_draw_menu(texels.mutableBytes, size, text, selected, scale);
+        @synchronized(self) {
+            if (self->_menuAsked != asked) return;
+            self->_menuDrawn = texels;
+            self->_menuDrawnSize = size;
+        }
+    });
+}
+
+- (void)showTheMenu:(nullable NSString *)text selected:(uint32_t)selected {
+    @synchronized(self) {
+        _menuText = [text copy];
+        _menuSelected = selected;
+        _menuAsked += 1;
+        _menuDrawn = nil;
+        _menuIsGone = text == nil;
+    }
+    [self drawTheMenu];
+}
+
+// The menu's texture as it stands for this frame, drawn again where the drawable's scale changed.
+- (nullable id<MTLTexture>)theMenu {
+    bool again = false;
+    @synchronized(self) {
+        if (_menuIsGone) {
+            if (_menu) [_queue giveBack:_menu];
+            _menu = nil;
+            _menuIsGone = false;
+        }
+        if (_menuDrawn) {
+            _menu = [self textureOf:_menuDrawn.bytes width:_menuDrawnSize.width height:_menuDrawnSize.height inPlaceOf:_menu];
+            _menuDrawn = nil;
+            _menuScale = _scale;
+        }
+        again = _menuText && _menu && _menuScale != _scale;
+        if (again) _menuScale = _scale;
+    }
+    if (again) [self drawTheMenu];
+    return _menu;
+}
+
 - (void)keepTheFrameTime:(float)milliseconds {
     if (_frameTimeCount == GRAPHICS_LAYER_PANEL_FRAME_TIMES) {
         memmove(_frameTimes, _frameTimes + 1, sizeof(_frameTimes) - sizeof(_frameTimes[0]));
@@ -206,6 +272,10 @@ static double memoryGigabytes(void) {
     else [self takeThePanelAway];
     uint32_t margin = (uint32_t)(16 * _scale);
     if (_panel) pictures[count++] = (SeamsOverlayPicture){_panel, margin, margin};
+    id<MTLTexture> menu = [self theMenu];
+    if (menu && menu.width <= width && menu.height <= height) {
+        pictures[count++] = (SeamsOverlayPicture){menu, (uint32_t)(width - menu.width) / 2, (uint32_t)(height - menu.height) / 2};
+    }
     return count;
 }
 

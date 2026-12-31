@@ -61,7 +61,10 @@ enum {
     GRAPHICS_LAYER_UPSCALE_REFUSED_SIZE_OF_A_TEXTURE = 4,
     GRAPHICS_LAYER_UPSCALE_REFUSED_NO_SCALER = 5,
     GRAPHICS_LAYER_UPSCALE_REFUSED_USAGE_OF_A_TEXTURE = 6,
-    GRAPHICS_LAYER_UPSCALE_RESULT_WORD_COUNT = 7,
+    // The GPU reported an error for a commit before this one. The scaler's network asserts, and the
+    // process ends, where it is run after that: nothing of the scaler is encoded from then on.
+    GRAPHICS_LAYER_UPSCALE_REFUSED_AFTER_A_FAILED_COMMIT = 7,
+    GRAPHICS_LAYER_UPSCALE_RESULT_WORD_COUNT = 8,
 };
 
 typedef struct SeamsUpscaleHost {
@@ -80,6 +83,8 @@ bool graphics_layer_metal4_the_scaler_may_be_used(void);
 @interface SeamsUpscaler : NSObject
 // Nil where the process may not use the scaler or the device has none for Metal 4.
 - (nullable instancetype)initWithDevice:(id<MTLDevice>)device queue:(SeamsQueue *)queue;
+@property(nonatomic, readonly) id<MTLDevice> device;
+@property(nonatomic, readonly) id<MTL4CommandQueue> metalQueue;
 @end
 
 // Who makes the frames in between, with the words of its results; `framesBetween` nil where

@@ -12,7 +12,7 @@ use std::ptr::NonNull;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
-const VERSION: u64 = 28;
+const VERSION: u64 = 29;
 const MESSAGE_BYTE_COUNT: usize = 256;
 
 #[repr(u32)]
@@ -33,6 +33,7 @@ pub(crate) enum Entry {
     StepCounts = 12,
     ShowPanel = 13,
     KeptRayStructures = 14,
+    ShowMenu = 15,
     // `library_memory`.
     BufferOverPages = 16,
     TextureBuffer = 17,
@@ -502,6 +503,15 @@ impl NativeLibrary {
         self.enter(Entry::ShowPanel, &mut u64::from(is_shown));
     }
 
+    /// The menu of settings in the middle of the frames, from the next one on: its title, then headings (`#`
+    /// in front) and rows (name, a tab, value), then the keys, a line each; `selected` counts the rows. Nothing
+    /// takes it away.
+    pub fn show_menu(&self, menu: Option<(&str, u32)>) {
+        let (text, selected) = menu.unwrap_or(("", 0));
+        let mut words = [text.as_ptr() as u64, text.len() as u64, u64::from(selected)];
+        self.enter(Entry::ShowMenu, &mut words);
+    }
+
     pub fn progress(&self) -> Progress {
         let mut words = ProgressWords { finished_commit: 0, last_commit: 0, has_failed: 0, failed_commit: 0, message: [0; MESSAGE_BYTE_COUNT] };
         self.enter(Entry::Progress, &mut words);
@@ -753,6 +763,7 @@ mod tests {
             ("MAKE_RAY_STRUCTURE", Entry::MakeRayStructure as u64),
             ("MAKE_SHARED_BUFFER", Entry::MakeSharedBuffer as u64),
             ("KEPT_RAY_STRUCTURES", Entry::KeptRayStructures as u64),
+            ("SHOW_MENU", Entry::ShowMenu as u64),
             ("SAMPLE_COUNTS", Entry::SampleCounts as u64),
             ("STEP_COUNTS", Entry::StepCounts as u64),
             ("MAKE_COMPUTE_PIPELINE", Entry::MakeComputePipeline as u64),

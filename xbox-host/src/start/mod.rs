@@ -32,6 +32,8 @@ mod wide_range;
 mod what_happened;
 mod what_it_says;
 #[cfg(not(feature = "without-the-layer"))]
+mod settings_menu;
+#[cfg(not(feature = "without-the-layer"))]
 mod with_the_layer;
 #[cfg(feature = "without-the-layer")]
 mod without_the_layer;

@@ -208,8 +208,8 @@ impl ComputeRun {
     }
 
     /// The layer asks that the next dispatch runs after the ones before it, which touch the same
-    /// texture through the same object: the order alone, with nothing shown at other addresses.
-    /// Where the game asked already, its wait stands. The game let these dispatches run side by
+    /// texture or the same bytes: a wait as the game's own, which shows what was written at other
+    /// addresses. Where the game asked already, its wait stands. The game let these dispatches run side by
     /// side, so none of them writes a record another reads its counts from: the steps of all of
     /// them stay together in front.
     pub fn later_dispatches_run_after(&mut self) {
@@ -271,12 +271,18 @@ impl ComputeRun {
             self.wait(waited_for.stages(), Stages::DISPATCH);
         } else if order_is_asked && self.before_a_dispatch.a_dispatch {
             // The layer's own wait stands among the dispatches the game let run side by side: their steps stay
-            // together in front of them all, and what they wrote at other addresses is still owed.
+            // together in front of them all. What was written at other addresses is shown as at a wait of the
+            // game's: the one that waits may read the same bytes through another view.
+            let visibility = match self.written_at_other_addresses || TEXTURES_SHARE_MEMORY.load(std::sync::atomic::Ordering::Relaxed) {
+                true => Visibility::DeviceAndResourceAlias,
+                false => Visibility::Device,
+            };
+            self.written_at_other_addresses = false;
             self.side_by_side.push(Command::Barrier(Barrier {
                 scope: BarrierScope::EncoderToEncoder,
                 after_stages: Stages::DISPATCH,
                 before_stages: Stages::DISPATCH,
-                visibility: Visibility::Device,
+                visibility,
             }));
         }
         self.written_at_other_addresses |= !writes_own_textures_only;

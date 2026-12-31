@@ -287,8 +287,9 @@ pub fn report() -> Option<StageReport> {
         ("not made: another kind of description, or none", count(&counts.another_kind)),
         (
             "not made: refused by the encoder (words, no texture, the size of a texture, no scaler, the usage of a texture, no view of the output)",
-            counted.refused.total(),
+            counted.refused.total() - counted.refused.after_a_failed_commit,
         ),
+        ("NOT MADE: the GPU reported an error for a commit before (no upscale from then on)", counted.refused.after_a_failed_commit),
     ];
     let first_difference = upscaling
         .first_not_translated

@@ -117,6 +117,16 @@ pub fn hdr() -> bool {
     is_on("HOST_HDR")
 }
 
+/// The player's `settings.toml`, where the launcher named it: the menu writes there what holds from the next start.
+pub fn file() -> Option<PathBuf> {
+    std::env::var_os("HOST_SETTINGS_FILE").map(PathBuf::from)
+}
+
+/// FSR 4 upscales in place of Metal's scaler (the launcher's `fsr4`).
+pub fn fsr4() -> bool {
+    std::env::var_os("GRAPHICS_LAYER_FSR4_ROOT").is_some()
+}
+
 /// The counter of frames a second.
 pub fn panel() -> bool {
     is_on("HOST_PANEL")

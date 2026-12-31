@@ -52,13 +52,18 @@ pub fn way() -> u64 {
     WAY.load(Ordering::Relaxed)
 }
 
-/// The way after the one held now, of `ways`, is held from the next frame on; which it is. For a key of the one
-/// who plays (the host's F10: the frames between by the layer, by Metal, none).
-pub fn hold_the_next_of(ways: u64) -> u64 {
-    let held = HELD.load(Ordering::Relaxed);
-    let next = if held == u64::MAX { 1 } else { (held + 1) % ways.max(1) };
-    HELD.store(next, Ordering::Relaxed);
-    next
+/// `way` is held from the next frame on, for a menu of the one who plays (the host's: the frames between by the
+/// layer, by Metal, none).
+pub fn hold(way: u64) {
+    HELD.store(way, Ordering::Relaxed);
+}
+
+/// The way held for the one who plays; 0 where none was asked for yet.
+pub fn held() -> u64 {
+    match HELD.load(Ordering::Relaxed) {
+        u64::MAX => 0,
+        held => held,
+    }
 }
 
 /// Whether `text` was a request for a trial.

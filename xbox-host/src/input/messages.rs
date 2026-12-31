@@ -51,13 +51,6 @@ pub fn turns_the_panel(message: u32, first: usize, second: isize) -> bool {
     message == WM_KEYDOWN && first == F3 && second & WAS_DOWN == 0
 }
 
-/// F10 goes down: the frames between are made another way (`start::with_the_layer::the_next_way_of_frames_between`).
-pub fn turns_the_frames_between(message: u32, first: usize, second: isize) -> bool {
-    const F10: usize = 0x79;
-    const WAS_DOWN: isize = 1 << 30;
-    matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN) && first == F10 && second & WAS_DOWN == 0
-}
-
 /// With ALT held Windows would open the window's menu, which stops the game's loop, or go to
 /// another window. Only Alt+F4 is left to it.
 pub fn is_kept_from_windows(message: u32, first: usize) -> bool {

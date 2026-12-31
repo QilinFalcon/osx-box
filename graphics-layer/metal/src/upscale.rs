@@ -95,7 +95,7 @@ impl Upscale {
     }
 }
 
-pub const UPSCALE_RESULT_WORD_COUNT: usize = 7;
+pub const UPSCALE_RESULT_WORD_COUNT: usize = 8;
 
 /// The words the native side counts into. Their address crosses with every upscale, so they
 /// must stay where they are: a `static`.
@@ -114,11 +114,13 @@ pub struct UpscaleRefused {
     pub no_scaler: u64,
     /// A texture lacks a usage the scaler asks of it.
     pub usage_of_a_texture: u64,
+    /// The GPU reported an error for an earlier commit: the scaler is not run after that.
+    pub after_a_failed_commit: u64,
 }
 
 impl UpscaleRefused {
     pub fn total(&self) -> u64 {
-        self.words + self.no_texture + self.size_of_a_texture + self.no_scaler + self.usage_of_a_texture
+        self.words + self.no_texture + self.size_of_a_texture + self.no_scaler + self.usage_of_a_texture + self.after_a_failed_commit
     }
 }
 
@@ -149,6 +151,7 @@ impl UpscaleResultWords {
                 size_of_a_texture: word(4),
                 no_scaler: word(5),
                 usage_of_a_texture: word(6),
+                after_a_failed_commit: word(7),
             },
         }
     }

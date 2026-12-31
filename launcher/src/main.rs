@@ -168,6 +168,7 @@ impl Start {
             .env("HOST_FRAMES_BETWEEN", u8::from(settings.frames_between).to_string())
             .env("HOST_HDR", u8::from(settings.hdr).to_string())
             .env("HOST_PANEL", u8::from(settings.panel).to_string())
+            .env("HOST_SETTINGS_FILE", format!("Z:{}", self.run.join("settings.toml").display()))
             .env("WINEMSYNC", "1")
             .env("FEX_MULTIBLOCK", "1")
             .env("FEX_DISKCACHE", "1")
@@ -201,6 +202,15 @@ impl Start {
         if let Some(converter) = &self.converter {
             // The name the kept converter reads.
             wine.env("WINMAC_MSC_LIB", converter);
+        }
+        // The prepared port lies beside the other tools (`graphics-layer/metal/fsr4-prepare.sh`).
+        let fsr4 = self.converter.as_deref().and_then(Path::parent).map(|tools| tools.join("fsr4"));
+        match fsr4.filter(|_| settings.fsr4 && settings.upscaler) {
+            Some(prepared) if prepared.join("build/.prepared-for-the-layer-1").is_file() => {
+                wine.env("GRAPHICS_LAYER_FSR4_ROOT", prepared);
+            }
+            Some(prepared) => eprintln!("fsr4 = true, and {} is not prepared: Apple's upscaler upscales", prepared.display()),
+            None => {}
         }
         let controls = self.run.join("controls.toml");
         if controls.is_file() {

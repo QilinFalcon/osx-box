@@ -356,6 +356,14 @@ static id<MTL4ComputeCommandEncoder> encodedInside(void *context, id<MTL4Compute
         atomic_fetch_add_explicit(&work->results[GRAPHICS_LAYER_UPSCALE_REFUSED_NO_SCALER], 1, memory_order_relaxed);
         return;
     }
+    NSError *failed = _queue.firstError;
+    if (failed) {
+        if (!atomic_fetch_add_explicit(&work->results[GRAPHICS_LAYER_UPSCALE_REFUSED_AFTER_A_FAILED_COMMIT], 1, memory_order_relaxed)) {
+            fprintf(stderr, "graphics layer: NO UPSCALE from here on: the GPU reported an error for commit %llu: %s\n",
+                    (unsigned long long)_queue.commitOfTheFirstError, failed.localizedDescription.UTF8String);
+        }
+        return;
+    }
     SeamsUpscaleHost host = {(__bridge void *)self, texture};
     SeamsFramesBetweenOfAnUpscale between = {_framesBetween, _framesBetween ? _resultsOfTheFramesBetween : NULL};
     const int turn = [self turnToTimeAnUpscale];

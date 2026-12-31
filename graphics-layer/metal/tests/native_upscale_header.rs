@@ -72,6 +72,7 @@ fn every_result_is_read_from_the_word_the_header_counts_it_in() {
         "REFUSED_SIZE_OF_A_TEXTURE",
         "REFUSED_NO_SCALER",
         "REFUSED_USAGE_OF_A_TEXTURE",
+        "REFUSED_AFTER_A_FAILED_COMMIT",
     ];
     for (at, name) in names.iter().enumerate() {
         words[header_value(&format!("GRAPHICS_LAYER_UPSCALE_{name}")) as usize].store(100 + at as u64, Ordering::Relaxed);
@@ -87,6 +88,7 @@ fn every_result_is_read_from_the_word_the_header_counts_it_in() {
             refused.size_of_a_texture,
             refused.no_scaler,
             refused.usage_of_a_texture,
+            refused.after_a_failed_commit,
         ],
         std::array::from_fn(|at| 100 + at as u64)
     );

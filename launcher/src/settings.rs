@@ -65,6 +65,43 @@ fn memory_of_this_mac() -> Option<u64> {
 }
 
 /// The Series X where the Mac has the memory for it: 24 GB or more.
+/// The sizes shown and drawn where the player names none, by how many pixels the main display has across: under
+/// 3000 (a MacBook Air has 2560 or 2880, a MacBook Pro 3024 or 3456) the game upscales to 1920x1080.
+fn sizes_for(pixels_across: Option<usize>) -> (Size, Size) {
+    match pixels_across {
+        Some(across) if across < 3000 => (of(1920, 1080), of(1280, 720)),
+        _ => (of(2560, 1440), of(1344, 756)),
+    }
+}
+
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGMainDisplayID() -> u32;
+    fn CGDisplayCopyAllDisplayModes(display: u32, options: *const std::ffi::c_void) -> *const std::ffi::c_void;
+    fn CGDisplayModeGetPixelWidth(mode: *const std::ffi::c_void) -> usize;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFArrayGetCount(array: *const std::ffi::c_void) -> isize;
+    fn CFArrayGetValueAtIndex(array: *const std::ffi::c_void, index: isize) -> *const std::ffi::c_void;
+    fn CFRelease(object: *const std::ffi::c_void);
+}
+
+/// The pixels of the main display's panel across: the widest of its modes, since the mode in use may be a scaled one.
+fn pixels_across_the_main_display() -> Option<usize> {
+    // SAFETY: the display's modes are an array the caller owns and gives back; its modes live as long as it does.
+    unsafe {
+        let modes = CGDisplayCopyAllDisplayModes(CGMainDisplayID(), std::ptr::null());
+        if modes.is_null() {
+            return None;
+        }
+        let widest = (0..CFArrayGetCount(modes)).map(|at| CGDisplayModeGetPixelWidth(CFArrayGetValueAtIndex(modes, at))).max();
+        CFRelease(modes);
+        widest
+    }
+}
+
 fn console_of(memory: Option<u64>) -> Console {
     if memory.is_some_and(|bytes| bytes < 24 << 30) { Console::S } else { Console::X }
 }
@@ -100,6 +137,9 @@ pub struct Settings {
     pub drawn: Size,
     /// Off: the game draws two thirds of the shown size a side, for its own upscaler.
     pub upscaler: bool,
+    /// FSR 4 upscales in place of Apple's upscaler: on the GPU alone, for a Mac whose Neural Engine fails under the
+    /// game (M5). Costs about 2 ms a frame more. Needs `graphics-layer/metal/fsr4-prepare.sh` run once.
+    pub fsr4: bool,
     /// Which console the game is told it runs on. Left out: by the Mac's memory.
     pub console: Console,
     /// With the Series X: the game keeps the Series S sizes of memory (its pool of pages 3,977 MiB in place of
@@ -147,11 +187,13 @@ impl Default for Settings {
     fn default() -> Self {
         let half = NonZeroUsize::new(performance_cores() / 2).unwrap_or(NonZeroUsize::MIN);
         let memory = memory_of_this_mac();
+        let (shown, drawn) = sizes_for(pixels_across_the_main_display());
         Self {
             converters: half,
-            shown: of(2560, 1440),
-            drawn: of(1344, 756),
+            shown,
+            drawn,
             upscaler: true,
+            fsr4: false,
             console: console_of(memory),
             small_memory: false,
             ray_structures_kept_mib: ray_structures_kept_with(memory),
@@ -232,6 +274,15 @@ pub fn read(file: &Path) -> Result<Settings, Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_display_under_3000_pixels_across_upscales_to_1080p() {
+        assert_eq!(sizes_for(Some(2560)).0, of(1920, 1080));
+        assert_eq!(sizes_for(Some(2880)).0, of(1920, 1080));
+        assert_eq!(sizes_for(Some(3024)).0, of(2560, 1440));
+        assert_eq!(sizes_for(None).0, of(2560, 1440));
+        assert!(pixels_across_the_main_display().is_none_or(|across| across >= 640));
+    }
 
     #[test]
     fn what_is_left_out_is_as_before_and_what_is_not_known_is_refused() {
