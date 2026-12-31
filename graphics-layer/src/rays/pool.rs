@@ -10,7 +10,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 /// What a program reads where an instance has no triangles to show.
 pub const NO_TRIANGLES: u32 = u32::MAX;
-const RANGE_ALIGNMENT_BYTE_COUNT: u64 = 16;
+/// A range is this many bytes or a multiple of them.
+pub(super) const RANGE_ALIGNMENT_BYTE_COUNT: u64 = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct PoolRange {

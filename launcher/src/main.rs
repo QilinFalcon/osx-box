@@ -182,8 +182,21 @@ impl Start {
                 }
             }
         }
+        // The larger pool is the Series X's: the smaller sizes, by either setting, stay as they are.
+        let has_the_pool_of_the_larger = settings.console == Console::X && !settings.small_memory && std::env::var_os("HOST_BUDGETS").is_none();
+        if has_the_pool_of_the_larger && std::env::var_os("HOST_POOL_MIB").is_none() && std::env::var_os("HOST_POOL_LESS_MIB").is_none() {
+            wine.env("HOST_POOL_MIB", settings.streaming_pool_mib.to_string());
+        }
+        // A value set before the launcher was called stays, as above.
+        if std::env::var_os("GRAPHICS_LAYER_RAYS_KEPT_MIB").is_none() {
+            wine.env("GRAPHICS_LAYER_RAYS_KEPT_MIB", settings.ray_structures_kept_mib.to_string());
+        }
         if settings.upscaler {
             wine.env("HOST_DRAWN_SIZE", settings.drawn.to_string());
+        }
+        // A value set before the launcher was called stays, as above.
+        if !settings.console_order && std::env::var_os("GRAPHICS_LAYER_DISPATCHES_IN_ORDER").is_none() {
+            wine.env("GRAPHICS_LAYER_DISPATCHES_IN_ORDER", "0");
         }
         if let Some(converter) = &self.converter {
             // The name the kept converter reads.

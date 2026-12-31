@@ -59,10 +59,33 @@ pub enum Console {
     S,
 }
 
+/// The memory of this Mac in bytes; nothing where the system does not say.
+fn memory_of_this_mac() -> Option<u64> {
+    of_the_system("hw.memsize").and_then(|bytes| bytes.parse::<u64>().ok())
+}
+
 /// The Series X where the Mac has the memory for it: 24 GB or more.
-fn console_of_this_mac() -> Console {
-    let bytes = of_the_system("hw.memsize").and_then(|bytes| bytes.parse::<u64>().ok());
-    if bytes.is_some_and(|bytes| bytes < 24 << 30) { Console::S } else { Console::X }
+fn console_of(memory: Option<u64>) -> Console {
+    if memory.is_some_and(|bytes| bytes < 24 << 30) { Console::S } else { Console::X }
+}
+
+/// What the layer keeps of the ray structures it built, in MiB, where the Mac has memory to spare beside the
+/// game: 32 GB or more. 2 GiB held every structure that was asked for again in a flight of the Series X
+/// (xrays41, 31 Dec), and is the most the layer takes.
+fn ray_structures_kept_with(memory: Option<u64>) -> u32 {
+    // Off on every Mac since the drive of 31 Dec: 0.015 to 0.05 ms a frame saved against 0.16 ms of keys.
+    let _ = memory;
+    0
+}
+
+/// The pool of the Series X as the console has it, in MiB.
+const POOL_OF_THE_CONSOLE_MIB: u32 = 6236;
+
+/// The game's pool for what it streams, in MiB, where the Mac has memory to spare beside the game: 32 GB or
+/// more. Half as much again as the console's is a choice: about 3 GB more of the Mac's memory, which leaves a
+/// Mac of 32 GB half of its memory free.
+fn streaming_pool_with(memory: Option<u64>) -> u32 {
+    if memory.is_some_and(|bytes| bytes >= 32 << 30) { POOL_OF_THE_CONSOLE_MIB / 2 * 3 } else { POOL_OF_THE_CONSOLE_MIB }
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -82,6 +105,13 @@ pub struct Settings {
     /// With the Series X: the game keeps the Series S sizes of memory (its pool of pages 3,977 MiB in place of
     /// 6,236) and is the Series X in all else, about 3 GB less. Nothing with the Series S, which has them.
     pub small_memory: bool,
+    /// MiB of memory in which the layer keeps ray structures it built, to load them when the game asks for the
+    /// same again in place of building them: 32 to 2048, 0 for none. Left out: by the Mac's memory.
+    pub ray_structures_kept_mib: u32,
+    /// MiB of the game's pool for what it streams (textures, models), with the Series X and not `small_memory`:
+    /// 6236 is the console's, up to 12472. A larger pool keeps more of the city in memory, so less is thrown
+    /// out and read again. Left out: by the Mac's memory.
+    pub streaming_pool_mib: u32,
     /// How many of the people and of the cars the game wants are there, 0 to 1.
     pub people: f32,
     pub cars: f32,
@@ -101,6 +131,10 @@ pub struct Settings {
     /// Light above the desktop's white, on a screen that has it (HDR): the game's own curve ends
     /// at what the screen can show.
     pub hdr: bool,
+    /// A clear and the counting that fills it run in the order the game recorded them, as on the console, where
+    /// the game asks for no order itself (the exposure's histogram). Off: only the game's own barriers, for a Mac
+    /// whose picture is right without (an M6 is; the cost there is 0.1 ms a frame).
+    pub console_order: bool,
     /// The counter of frames a second in the corner of the picture.
     pub panel: bool,
     /// The folder where the trainer menu (F4) was built; without it there is none.
@@ -112,13 +146,16 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let half = NonZeroUsize::new(performance_cores() / 2).unwrap_or(NonZeroUsize::MIN);
+        let memory = memory_of_this_mac();
         Self {
             converters: half,
             shown: of(2560, 1440),
             drawn: of(1344, 756),
             upscaler: true,
-            console: console_of_this_mac(),
+            console: console_of(memory),
             small_memory: false,
+            ray_structures_kept_mib: ray_structures_kept_with(memory),
+            streaming_pool_mib: streaming_pool_with(memory),
             people: 0.5,
             cars: 0.5,
             least_anisotropy: 1,
@@ -127,6 +164,7 @@ impl Default for Settings {
             frames_between: true,
             interpolator: Interpolator::Ours,
             hdr: false,
+            console_order: true,
             panel: true,
             trainer: None,
             lucia_as: None,
@@ -150,6 +188,12 @@ impl Settings {
         }
         if !(1..=16).contains(&self.least_anisotropy) {
             return Err("least_anisotropy: from 1 to 16".into());
+        }
+        if self.ray_structures_kept_mib != 0 && !(32..=2048).contains(&self.ray_structures_kept_mib) {
+            return Err("ray_structures_kept_mib: 0, or from 32 to 2048".into());
+        }
+        if !(POOL_OF_THE_CONSOLE_MIB..=2 * POOL_OF_THE_CONSOLE_MIB).contains(&self.streaming_pool_mib) {
+            return Err(format!("streaming_pool_mib: from {POOL_OF_THE_CONSOLE_MIB} to {}", 2 * POOL_OF_THE_CONSOLE_MIB));
         }
         if self.lucia_as.as_ref().is_some_and(|model| model.len() != 16 || u64::from_str_radix(model, 16).is_err()) {
             return Err("lucia_as: 16 digits, 0 to 9 and a to f".into());
@@ -204,6 +248,18 @@ mod tests {
         }
         for (model, is_one) in [("8cfeeb080b4bd49e", true), ("8cfeeb08", false), ("the woman of the ", false)] {
             assert_eq!(Settings { lucia_as: Some(model.into()), ..Settings::default() }.checked().is_ok(), is_one, "{model}");
+        }
+        const GIB: u64 = 1 << 30;
+        for (memory, console, kept, pool) in
+            [(Some(16 * GIB), Console::S, 0, 6236), (Some(24 * GIB), Console::X, 0, 6236), (Some(32 * GIB), Console::X, 0, 9354), (None, Console::X, 0, 6236)]
+        {
+            assert_eq!((console_of(memory), ray_structures_kept_with(memory), streaming_pool_with(memory)), (console, kept, pool), "{memory:?}");
+        }
+        for (streaming_pool_mib, is_one) in [(6235, false), (6236, true), (9354, true), (12472, true), (12473, false)] {
+            assert_eq!(Settings { streaming_pool_mib, ..Settings::default() }.checked().is_ok(), is_one, "{streaming_pool_mib}");
+        }
+        for (ray_structures_kept_mib, is_one) in [(0, true), (16, false), (32, true), (2048, true), (4096, false)] {
+            assert_eq!(Settings { ray_structures_kept_mib, ..Settings::default() }.checked().is_ok(), is_one, "{ray_structures_kept_mib}");
         }
         let read: Settings = toml::from_str("console = \"s\"").unwrap();
         assert_eq!(read, Settings { console: Console::S, ..Settings::default() });

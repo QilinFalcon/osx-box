@@ -12,6 +12,10 @@
 //! - `instances`: a top level's instance records and the header a tracing program reads.
 //! - `triangle_copy`, `pool`: a bottom level's triangles, where programs and builds find them.
 //! - `structures`: the table from the game's addresses to structures, and their lives.
+//! - `inputs_key`, `repeats`, `kept_bytes`: the key of what a bottom level is built of, and the count of
+//!   bottom levels built of inputs seen before in the run (on request).
+//! - `kept`: bottom levels kept as bytes and loaded from them in place of a build of the same inputs (on
+//!   request).
 //! - `base`: the two things this module needs from the rest of the layer;
 //!   `base_over_the_library`: who gives them in the game.
 //! - `builder`: the answers to the builder's calls, which put the others together; `sizes`,
@@ -33,7 +37,10 @@ pub mod builder_formats;
 pub mod calls_that_belong_together;
 pub mod compacted_unasked;
 pub mod copies;
+pub mod inputs_key;
 pub mod instances;
+pub mod kept;
+pub mod kept_bytes;
 pub mod live;
 pub mod memory;
 pub mod memory_calls;
@@ -43,6 +50,7 @@ pub mod packed_indices;
 mod piece_of_work;
 pub mod pool;
 pub mod refusal;
+pub mod repeats;
 pub mod scene_written_down;
 pub mod sizes;
 pub mod solid_count;

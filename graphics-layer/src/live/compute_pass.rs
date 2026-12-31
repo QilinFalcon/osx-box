@@ -36,6 +36,7 @@ use super::answering::LocatedGame;
 use super::games_context::{GamesContext, NotOwn};
 use super::host::HostServices;
 use super::left_out::LeftOut;
+use super::writes_of_dispatches::Writes;
 use super::records_copied_by_the_layer::{NoBytesOfTheRecord, RecordLies, three_counts_at};
 use super::tables_made::{TableCame, TablesMade};
 use super::written_depth_planes::records_of_planes;
@@ -44,7 +45,7 @@ use crate::pass::argument_bytes::{NotStaged, Staged, WordsOfTheCommand};
 use crate::pass::bound::{BoundArguments, DispatchCounts, PipelineObject, ResourceObject};
 use crate::pass::compute_run::{ComputeRun, CountsOfTheDispatch, NotRecorded};
 use crate::pass::games_memory_for_the_gpu::{BytesRead, ReadAs};
-use crate::pass::host::{ComputePipeline, ListObject, PassHost};
+use crate::pass::host::{ComputePipeline, ListObject, PassHost, UseOfMemory};
 use crate::platform::place_in_a_list::PlaceInAList;
 use crate::reading::arguments::{
     self, ArgumentPlaces, TableSource, TableSourcePlaces, layout_of_bank, read_bound_arguments_with_tables, table_sources,
@@ -109,7 +110,7 @@ impl WhyLeftOut {
     }
 }
 
-const OUTCOME_NAMES: [&str; 15] = [
+const OUTCOME_NAMES: [&str; 16] = [
     "dispatches in lists of ours",
     "of them with counts in a record",
     "dispatches of no threadgroups (nothing to record)",
@@ -125,6 +126,7 @@ const OUTCOME_NAMES: [&str; 15] = [
     "dispatches the game asked for order in front of",
     "of them behind writes into textures of the layer's own alone (the plain wait)",
     "dispatches that write into textures of the layer's own alone",
+    "dispatches the layer has wait for the ones before them (the game asked for no order there)",
 ];
 const IN_A_LIST: usize = 0;
 const WITH_COUNTS_IN_A_RECORD: usize = 1;
@@ -141,6 +143,7 @@ const WHY_ANOTHER_LIST: usize = 11;
 const ORDER_ASKED_IN_FRONT: usize = 12;
 const ORDER_ASKED_BEHIND_OWN_TEXTURES: usize = 13;
 const WRITES_OWN_TEXTURES_ONLY: usize = 14;
+const ORDER_OF_THE_LAYER: usize = 15;
 
 static DISPATCHES_LEFT_OUT: LeftOut = LeftOut::new();
 static OUTCOMES: Tally<{ OUTCOME_NAMES.len() }> = Tally::new();
@@ -167,6 +170,8 @@ struct HeldRun {
     written: Vec<(u64, TextureHandle)>,
     /// The game's textures its dispatches write that the CPU reads: copied out behind them.
     read_by_the_cpu: Vec<ResourceObject>,
+    /// What its dispatches since the last wait write.
+    written_since_a_wait: Writes,
 }
 
 thread_local! {
@@ -189,6 +194,7 @@ fn insert(lists: &dyn PlaceInAList, list: ListObject, held: HeldRun, why: usize)
         place,
         written,
         read_by_the_cpu,
+        written_since_a_wait: _,
     } = held;
     if run.is_empty() {
         return;
@@ -372,14 +378,19 @@ impl ComputePass {
         }
         let recorded = counts.and_then(|counts| {
             // SAFETY: passed on from the caller.
-            let bound = unsafe { self.bound_with_tables_of(&mut pass, context, program) };
+            let (bound, mut writes) = unsafe { self.bound_with_tables_of(&mut pass, context, program) };
+            let used = crate::pipelines::memory_use_of_a_compute_pipeline(self.host, object);
+            if !used.not_known {
+                let changes_what_stands = |of: UseOfMemory| of.atomics_that_count || of.atomics_that_repeat;
+                writes.of_a_program_that([used.textures, used.buffers].map(UseOfMemory::writes), [used.textures, used.buffers].map(changes_what_stands));
+            }
             let waits = ORDER_IS_ASKED.get();
             // Asked only while it can still make a wait of the run a plain one.
             // SAFETY: passed on from the caller.
             let own_textures_only = !pass.held.run.has_written_at_other_addresses()
                 && unsafe { writes_own_textures_only(&self.arguments, &self.table_sources, &self.tables, context, program) };
             let recorded = ARGUMENT_BYTES
-                .with_borrow_mut(|bytes| self.record_with(&mut pass, object, &pipeline, &bound, bytes, counts, &planes, own_textures_only));
+                .with_borrow_mut(|bytes| self.record_with(&mut pass, object, &pipeline, &bound, bytes, counts, &planes, own_textures_only, writes));
             if recorded.is_ok() && crate::frame_book::uses::is_on() {
                 // SAFETY: passed on from the caller.
                 let written = unsafe { self.places_written_through(context, program) };
@@ -476,11 +487,12 @@ impl ComputePass {
     ///
     /// # Safety
     /// As `dispatch`, with `program` the program bound in `context`.
-    unsafe fn bound_with_tables_of(&self, pass: &mut OpenPass, context: usize, program: usize) -> BoundArguments {
+    unsafe fn bound_with_tables_of(&self, pass: &mut OpenPass, context: usize, program: usize) -> (BoundArguments, Writes) {
         // SAFETY (this and the reads and calls below): passed on from the caller; a layout is
         // one of the bound program's, and a table the pass holds was filled for its layout.
         let sources = unsafe { table_sources(&self.arguments, &self.table_sources, context, program) };
         let mut tables = Vec::with_capacity(sources.len());
+        let mut writes = Writes::default();
         for (bank, source) in sources {
             let table = match source {
                 TableSource::Prepared(prepared) => prepared,
@@ -495,10 +507,15 @@ impl ComputePass {
                     }
                 },
             };
+            let (layout, filled_as) = match source {
+                TableSource::Prepared(_) => (unsafe { layout_of_bank(&self.table_sources, program, bank) }, None),
+                TableSource::OfLayout(layout) => (layout, Some(&self.tables)),
+            };
+            unsafe { super::heap_of_views::written_through_a_table(table, layout, filled_as, &mut writes) };
             tables.push((bank, table));
         }
         let table_of_bank = |bank: usize| tables.iter().find(|(of_bank, _)| *of_bank == bank).map_or(0, |(_, table)| *table);
-        unsafe { read_bound_arguments_with_tables(&self.arguments, context, program, table_of_bank) }
+        (unsafe { read_bound_arguments_with_tables(&self.arguments, context, program, table_of_bank) }, writes)
     }
 
     /// Of each table `program` takes, the places it writes through.
@@ -542,16 +559,39 @@ impl ComputePass {
         counts: CountsOfTheDispatch,
         planes: &[PlaneAndNumbers],
         writes_own_textures_only: bool,
+        writes: Writes,
     ) -> Result<(), WhyLeftOut> {
         let list = pass.list;
         let staged = self.stage(object, bound, bytes)?;
-        if ORDER_IS_ASKED.take() {
+        // On the console dispatches run in the order recorded, and the game counts on it where it asks for no
+        // order: a dispatch waits for the ones before it where the order decides what is left in memory
+        // (`super::writes_of_dispatches`). `GRAPHICS_LAYER_DISPATCHES_IN_ORDER`, to find such a place on another
+        // Mac: `1` has every dispatch wait (18 ms of GPU time a frame on an M6), `0` only those the game asks
+        // order in front of.
+        static ORDER: std::sync::OnceLock<Option<bool>> = std::sync::OnceLock::new();
+        let order = *ORDER.get_or_init(|| match std::env::var("GRAPHICS_LAYER_DISPATCHES_IN_ORDER").as_deref() {
+            Ok("1") => Some(true),
+            Ok("0") => Some(false),
+            _ => None,
+        });
+        let the_game_asks = ORDER_IS_ASKED.take();
+        let program = object.0 as u64;
+        let the_layer_asks = !the_game_asks && order.unwrap_or_else(|| writes.wait_for(program, &pass.held.written_since_a_wait));
+        if the_game_asks {
             OUTCOMES.record(ORDER_ASKED_IN_FRONT);
             if !pass.held.run.is_empty() && !pass.held.run.has_written_at_other_addresses() {
                 OUTCOMES.record(ORDER_ASKED_BEHIND_OWN_TEXTURES);
             }
             pass.held.run.later_dispatches_wait();
+            pass.held.written_since_a_wait.clear();
+        } else if the_layer_asks {
+            if !pass.held.run.is_empty() {
+                OUTCOMES.record(ORDER_OF_THE_LAYER);
+            }
+            pass.held.run.later_dispatches_run_after();
+            pass.held.written_since_a_wait.clear();
         }
+        pass.held.written_since_a_wait.take_in(program, &writes);
         // For one question (29 Dec, `docs/todo.md`: the shadow maps of local lights at night): how much of a plane
         // does a dispatch that writes one cover? `GRAPHICS_LAYER_SAY_DEPTH_DISPATCHES=1`, at most 60 lines.
         if !planes.is_empty() {
@@ -700,6 +740,7 @@ impl ComputePass {
         if let Some(lists) = LISTS.get() {
             insert(*lists, list, std::mem::take(&mut pass.held), why_the_run_ends);
         }
+        pass.held.written_since_a_wait.take_in(object.0 as u64, &writes);
         let staged = self.stage(object, bound, bytes)?;
         pass.held.run.copies_given_whole(&copies_in(planes));
         pass.held

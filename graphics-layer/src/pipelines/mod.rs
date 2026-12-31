@@ -81,6 +81,15 @@ pub fn compute_pipeline(host: &dyn PassHost, pipeline: PipelineObject) -> Result
     }
 }
 
+/// What the program of the game's compute `pipeline` loads and writes of memory; not known where the layer has
+/// no such pipeline.
+pub fn memory_use_of_a_compute_pipeline(host: &dyn PassHost, pipeline: PipelineObject) -> graphics_layer_metal::memory_use::MemoryUseOfStages {
+    match host.pipeline_of_the_layer(pipeline).as_deref() {
+        Some(PipelineOfTheLayer::Compute(compute)) => compute.memory_use,
+        _ => graphics_layer_metal::memory_use::MemoryUseOfStages::NOT_KNOWN,
+    }
+}
+
 /// The pipeline a draw of the game's `pipeline` runs in a pass with `attached`.
 pub fn render_pipeline(
     host: &dyn PassHost,

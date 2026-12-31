@@ -249,6 +249,82 @@ pub fn a_table_holds_a_view_of(owner: &str, numbers: &[u64]) -> bool {
         .any(|own_slot| book.copies.hold(*own_slot).copies().next().is_some())
 }
 
+/// What a program with `layout` may write through the written views of the table named by
+/// `word`, added to `writes` (`super::writes_of_dispatches`). `filled_as`: how a fill reads the
+/// layout of a table made from what a context has bound; nothing for a table other code built.
+/// A slot that is not the layer's holds nothing a program could write. A table in no heap the
+/// layer knows that the layout has written views in leaves the writes not known.
+///
+/// # Safety
+/// `layout` is a live layout of the game.
+pub unsafe fn written_through_a_table(
+    word: u64,
+    layout: usize,
+    filled_as: Option<&TablePlaces>,
+    writes: &mut super::writes_of_dispatches::Writes,
+) {
+    use super::views_of_target_textures;
+    use super::writes_of_dispatches::Reached;
+    let Some(on) = ON.get() else {
+        return writes.is_not_known();
+    };
+    let is_written = |entry: &TableEntry| entry.category == Category::WrittenView;
+    // SAFETY (both): passed on from the caller.
+    let entries: Vec<TableEntry> = match filled_as {
+        Some(places) => unsafe { entries_of_layout(places, layout, Writer::Fill) }.filter(is_written).collect(),
+        None => unsafe { entries_of_layout(&on.tables, layout, Writer::Build(&on.only_a_build_takes)) }.filter(is_written).collect(),
+    };
+    if entries.is_empty() {
+        return;
+    }
+    let Some((book, first)) = BOOK.get().and_then(|book| Some((book, book.slot_of_word(on, word)?))) else {
+        return writes.is_not_known();
+    };
+    let mut views_of_targets = Vec::new();
+    let textures = textures::locked();
+    for entry in entries {
+        let slot = first + (entry.byte_place_in_table as u64 / on.record_byte_count) as u32;
+        let held = book.in_slot(slot);
+        if held.mark != Mark::TheLayers {
+            continue;
+        }
+        let reached = match book.own_slot_shown_in(slot).map(|own_slot| textures.texture_shown_in_its_own_slot(own_slot)) {
+            Some(None) => continue,
+            Some(Some((owner, number))) if owner == views_of_target_textures::OWNER => {
+                views_of_targets.push(number);
+                continue;
+            }
+            Some(Some((owner, number))) => Reached::whole_texture(owner, number),
+            None => {
+                let (entry, numbers) = (held.in_the_slot.entry, held.in_the_slot.read_as_numbers);
+                let address_of_the_game = u64::from(numbers[0]) | u64::from(numbers[1] & 0xFFFF) << 32;
+                match (entry.address, address_of_the_game) {
+                    (0, _) => continue,
+                    (first, 0) => Reached::BytesOfTheLayer { first, count: entry.metadata },
+                    (_, first) => Reached::Bytes { first, count: entry.metadata },
+                }
+            }
+        };
+        writes.writes(reached);
+    }
+    drop(textures);
+    // Every view of one texture has a number of its own: the game's texture says which are one,
+    // and the view which levels and slices of it.
+    const OWNER: &str = views_of_target_textures::OWNER;
+    let parts = views_of_target_textures::parts_of_textures_of_the_game_of(views_of_targets.iter().copied());
+    for (number, part) in views_of_targets.into_iter().zip(parts) {
+        writes.writes(match part {
+            Some((texture, levels, slices)) => Reached::Texture {
+                owner: "a texture of the game the GPU writes",
+                number: texture.0 as u64,
+                levels,
+                slices,
+            },
+            None => Reached::whole_texture(OWNER, number),
+        });
+    }
+}
+
 /// The game's address of the ray structure `view` names, for whoever keeps the structures
 /// (`crate::rays::live`). Nothing where the table is in no heap the layer knows, or the slot
 /// names no structure.

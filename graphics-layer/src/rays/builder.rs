@@ -25,11 +25,13 @@ use super::base::{Base, LayerBuffer, ListOfTheGame, Moment};
 use graphics_layer_metal::list::BufferHandle;
 use std::ptr::NonNull;
 use super::builder_formats::{Build, Inputs, Level, builds, rehydrations};
+use super::inputs_key::InputsKeys;
 use super::instances::{ShownToPrograms, TopLevelLayout};
 use super::memory::{GameMemory, GameRange};
 use super::piece_of_work::PieceOfWork;
 use super::pool::{PoolRange, PoolRanges};
 use super::refusal::Refusal;
+use super::repeats::Repeats;
 use super::structures::{Structures, TopLevel};
 use super::triangle_copy::TriangleCopy;
 use graphics_layer_metal::GpuAddress;
@@ -104,7 +106,7 @@ pub(super) struct PoolMemory {
 unsafe impl Send for PoolMemory {}
 
 impl PoolMemory {
-    fn new(base: &mut (impl Base + ?Sized), byte_count: u64) -> Option<Self> {
+    pub(super) fn new(base: &mut (impl Base + ?Sized), byte_count: u64) -> Option<Self> {
         let whole_asked = std::env::var_os("GRAPHICS_LAYER_RAY_POOL_WHOLE").is_some();
         let stepped = if whole_asked { None } else { base.make_stepped_buffer(byte_count.next_multiple_of(STEP_OF_THE_POOL)) };
         if let Some((handle, address)) = stepped {
@@ -218,6 +220,12 @@ pub struct Rays {
     pub(super) counts: RayCounts,
     pub(super) first_updates_of_nothing: Vec<UpdateOfNothing>,
     pub(super) unasked: super::compacted_unasked::CompactedUnasked,
+    /// The keys of the inputs of bottom levels, for whoever asks for them.
+    pub(super) inputs_keys: InputsKeys,
+    /// The count of bottom levels built of inputs seen before, where the run asked for it (`repeats`).
+    pub(super) repeats: Option<Repeats>,
+    /// The bottom levels kept as bytes, where the run asked for that and the device can (`kept`).
+    pub(super) kept: Option<super::kept::Kept>,
 }
 
 pub(super) fn barrier(scope: BarrierScope, after_stages: Stages, before_stages: Stages) -> Command {
@@ -268,7 +276,7 @@ impl Rays {
         if scratch_byte_count < bottom_sizes.build_scratch_byte_count.max(top_sizes.build_scratch_byte_count) {
             return None;
         }
-        Some(Self {
+        let mut rays = Self {
             structures: Structures::default(),
             pool,
             scratch,
@@ -283,11 +291,22 @@ impl Rays {
             },
             first_updates_of_nothing: Vec::new(),
             unasked: Default::default(),
+            inputs_keys: InputsKeys::default(),
+            repeats: super::repeats::is_on().then(Repeats::default),
             stand_ins_are_built: false,
             piece: None,
             sizes: HashMap::default(),
             counts: RayCounts::default(),
-        })
+            kept: None,
+        };
+        if let Some(byte_count) = super::kept::byte_count_asked() {
+            if rays.keep_bottom_levels(base, byte_count) {
+                eprintln!("layer: bottom levels that are never refitted are kept as bytes, in {} MiB at most", byte_count >> 20);
+            } else {
+                eprintln!("layer: no ray structures are kept: the device has no calls for it, or there is no memory for {} MiB", byte_count >> 20);
+            }
+        }
+        Some(rays)
     }
 
     pub fn counts(&self) -> RayCounts {
@@ -336,6 +355,16 @@ impl Rays {
         (self.unasked.compacted, self.unasked.bytes_saved >> 20)
     }
 
+    /// The rows of the count of repeats; none where the run did not ask for it.
+    pub fn repeats_in_words(&self) -> Vec<(&'static str, u64)> {
+        self.repeats.as_ref().map(Repeats::in_words).unwrap_or_default()
+    }
+
+    /// The rows of the keys of inputs and what they cost; none where nobody asks for keys.
+    pub fn inputs_keys_in_words(&self) -> Vec<(&'static str, u64)> {
+        if self.repeats.is_some() || self.kept.is_some() { self.inputs_keys.in_words().to_vec() } else { Vec::new() }
+    }
+
     /// The pool of triangles, for the slot a program reads the corners of its hit through.
     pub fn pool_of_triangles(&self) -> GpuAddress {
         self.pool.buffer.address
@@ -377,6 +406,9 @@ impl Rays {
         let finished = base.lists_run_up_to();
         self.structures.commits_finished(base, finished);
         self.pool.ranges.commits_finished(finished);
+        if let Some(kept) = &mut self.kept {
+            kept.commits_finished(finished);
+        }
     }
 
     /// The game builds or updates `count` structures described at `descriptions`.
@@ -415,7 +447,11 @@ impl Rays {
             })
             .collect();
         let before = self.counts;
+        let repeats_before = self.repeats.as_ref().map(Repeats::never_refitted);
         self.build_all(base, memory, list, &builds, true);
+        if let (Some(repeats), Some(before)) = (&mut self.repeats, repeats_before) {
+            repeats.the_game_loaded_what_came_since(before);
+        }
         self.counts.bottom_levels_loaded += self.counts.bottom_levels_built - before.bottom_levels_built;
         self.counts.triangles_loaded += self.counts.triangles_built - before.triangles_built;
     }
@@ -527,6 +563,9 @@ impl Rays {
         let Some(mut piece) = self.take_the_piece(base, list) else {
             return;
         };
+        // The saves before the compacting copies: a save reads the structure as it was built, which a copy
+        // of the same call replaces.
+        self.keep_what_is_ready(base, &mut piece);
         if super::compacted_unasked::is_on() {
             self.compact_what_is_ready(base, &mut piece);
         }

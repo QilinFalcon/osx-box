@@ -201,6 +201,11 @@ static void makeRayStructure(SeamsLibraryRayStructure *asked) {
     asked->structure = (uint64_t)CFBridgingRetain(made);
 }
 
+static void keptRayStructures(SeamsLibraryKeptRayStructures *asked) {
+    asked->keeps = queue && graphics_layer_metal4_device_keeps_ray_structures(device);
+    asked->takesTheBytes = asked->keeps && graphics_layer_metal4_device_takes_kept_bytes(device, asked->firstBytes);
+}
+
 static void makeSharedBuffer(SeamsLibrarySharedBuffer *asked) {
     asked->buffer = 0;
     asked->gpuAddress = 0;
@@ -245,6 +250,7 @@ ENTRY(residentEntry, makeResident, SeamsLibraryAllocation)
 ENTRY(giveBackEntry, giveBack, SeamsLibraryAllocation)
 ENTRY(raySizesEntry, rayStructureSizes, SeamsLibraryRayStructureSizes)
 ENTRY(rayStructureEntry, makeRayStructure, SeamsLibraryRayStructure)
+ENTRY(keptRayStructuresEntry, keptRayStructures, SeamsLibraryKeptRayStructures)
 ENTRY(sharedBufferEntry, makeSharedBuffer, SeamsLibrarySharedBuffer)
 ENTRY(sampleCountsEntry, sampleCounts, SeamsLibrarySampleCounts)
 ENTRY(stepCountsEntry, stepCounts, SeamsLibraryStepCounts)
@@ -260,6 +266,7 @@ __attribute__((visibility("default"))) int32_t (*const __wine_unix_call_funcs[GR
     [GRAPHICS_LAYER_LIBRARY_PROGRESS] = progressEntry, [GRAPHICS_LAYER_LIBRARY_WAIT] = waitEntry,
     [GRAPHICS_LAYER_LIBRARY_MAKE_RESIDENT] = residentEntry, [GRAPHICS_LAYER_LIBRARY_GIVE_BACK] = giveBackEntry,
     [GRAPHICS_LAYER_LIBRARY_RAY_STRUCTURE_SIZES] = raySizesEntry, [GRAPHICS_LAYER_LIBRARY_MAKE_RAY_STRUCTURE] = rayStructureEntry,
+    [GRAPHICS_LAYER_LIBRARY_KEPT_RAY_STRUCTURES] = keptRayStructuresEntry,
     [GRAPHICS_LAYER_LIBRARY_MAKE_SHARED_BUFFER] = sharedBufferEntry,
     [GRAPHICS_LAYER_LIBRARY_SAMPLE_COUNTS] = sampleCountsEntry,
     [GRAPHICS_LAYER_LIBRARY_STEP_COUNTS] = stepCountsEntry,

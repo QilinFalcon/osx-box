@@ -32,6 +32,18 @@ enum {
     GRAPHICS_LAYER_COMMAND_WRITE_COMPACTED_SIZE = 52,
     // first triangle, count of triangles, whether opaque
     GRAPHICS_LAYER_COMMAND_GEOMETRY_OF_THE_NEXT_BOTTOM_LEVEL = 53,
+    // The four below keep a bottom level as bytes and make it again of them, by calls of the driver that
+    // no header names. A list with one of them is refused unless the device was asked and has the calls
+    // (graphics_layer_metal4_device_keeps_ray_structures).
+    // structure, GPU address of eight bytes: how many bytes KEEP_BOTTOM_LEVEL writes for it
+    GRAPHICS_LAYER_COMMAND_WRITE_SIZE_OF_KEPT_BYTES = 54,
+    // structure, GPU address of the bytes, their count (what WRITE_SIZE_OF_KEPT_BYTES said)
+    GRAPHICS_LAYER_COMMAND_KEEP_BOTTOM_LEVEL = 55,
+    // GPU address of kept bytes, their count, GPU address of eight bytes: the size of the structure a
+    // load of them takes
+    GRAPHICS_LAYER_COMMAND_WRITE_SIZE_OF_A_LOAD = 56,
+    // structure, GPU address of kept bytes, their count
+    GRAPHICS_LAYER_COMMAND_LOAD_BOTTOM_LEVEL = 57,
 };
 
 enum {
@@ -58,11 +70,35 @@ enum {
 // builds from addresses and reads instance transforms in rows (Apple9, by Apple's tables).
 bool graphics_layer_metal4_device_builds_ray_structures(id<MTLDevice> device);
 
+// Whether the driver has the four calls of the compute encoder that keep a bottom level as bytes and load
+// it again, and the device's own question whether it takes such bytes. Seen on the M6 with macOS 27.3
+// (prototypes/metal-experiments/ray-structure-saved.m); no header names them, so every one is asked for by
+// name, once, of an encoder of a list that is never committed. Without any of them: no, and a list with a
+// command that needs them is refused.
+bool graphics_layer_metal4_device_keeps_ray_structures(id<MTLDevice> device);
+
+// Whether the device says it makes a bottom level of kept bytes that begin with these eight. Bytes the same
+// device wrote in the same run are taken; the question is the driver's guard against bytes of another one.
+bool graphics_layer_metal4_device_takes_kept_bytes(id<MTLDevice> device, uint64_t firstBytes);
+
 // The kernel that makes triangles, with an argument table of its own.
 API_AVAILABLE(macos(26.0))
 @interface SeamsRayTriangles : NSObject
 // Nothing where the device builds no ray structures or does not compile the kernel.
 - (nullable instancetype)initWithDevice:(id<MTLDevice>)device;
+@end
+
+// `GRAPHICS_LAYER_RAY_TIMES=<file>`: the GPU's clock in front of and behind every ray command that is work
+// (triangles made, a build, a refit, a copy, bytes kept or loaded), a row for each: the commit it ran in, when
+// it began, what it was, of how many triangles, and the milliseconds. The stamps are precise ones, which may
+// cost time themselves: a meter for a run that measures, not for play.
+API_AVAILABLE(macos(26.0))
+@interface SeamsRayTimes : NSObject
+// Nothing where the file is not asked for or the device has no such stamps.
+- (nullable instancetype)initWithDevice:(id<MTLDevice>)device;
+// The commands timed since the last call ran in this commit, or in none (0): they are dropped. Writes down
+// the rows of the commits that have run by now.
+- (void)theCommandsSinceAreOf:(uint64_t)commit finished:(uint64_t)finishedCommit;
 @end
 
 // The geometries recorded in front of a build of a bottom level, while a list is walked.
@@ -75,7 +111,7 @@ typedef struct SeamsRayGeometries {
 } SeamsRayGeometries;
 
 static inline bool seamsIsARayCommand(const SeamsCommand *command) {
-    return command->kind >= GRAPHICS_LAYER_COMMAND_MAKE_TRIANGLES && command->kind <= GRAPHICS_LAYER_COMMAND_GEOMETRY_OF_THE_NEXT_BOTTOM_LEVEL;
+    return command->kind >= GRAPHICS_LAYER_COMMAND_MAKE_TRIANGLES && command->kind <= GRAPHICS_LAYER_COMMAND_LOAD_BOTTOM_LEVEL;
 }
 
 // Only for a ray command. `geometries` follows the list from its start, zeroed there.

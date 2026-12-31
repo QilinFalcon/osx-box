@@ -114,6 +114,16 @@ pub trait StructureMaker {
     /// A structure of that many bytes with nothing built in it, resident for every list from
     /// now on.
     fn make_structure(&mut self, byte_count: u64) -> Option<MadeStructure>;
+    /// Whether the device hands a built bottom level out as bytes and makes it again of them
+    /// (`crate::ray_words::RayCommand::KeepBottomLevel`, `LoadBottomLevel`). The calls are the driver's
+    /// own and no header names them: a maker that was not asked, or has none, says no, and nothing is kept.
+    fn keeps_structures(&mut self) -> bool {
+        false
+    }
+    /// Whether the device makes a bottom level of kept bytes that begin with these eight.
+    fn takes_kept_bytes(&mut self, _first_bytes: u64) -> bool {
+        false
+    }
 }
 
 /// Metal's record of one instance of an indirect instance structure

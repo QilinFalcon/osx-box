@@ -73,6 +73,7 @@ enum { kUpscalesTimed = 64 };
     bool _waitsForRayStructures;
     // Nothing where the device builds no ray structures: a list that makes triangles is refused.
     SeamsRayTriangles *_rayTriangles;
+    SeamsRayTimes *_rayTimes;
     // Oldest use first.
     NSMutableArray<SeamsUploadBlock *> *_usedBlocks;
     NSMutableArray<SeamsUploadBlock *> *_blocksOfThisCommit;
@@ -111,6 +112,7 @@ static id<MTL4ArgumentTable> newTable(id<MTLDevice> device, NSUInteger bufferCou
     _hasDepthBoundsTest = graphics_layer_metal4_gpu_has_depth_bounds_test(device);
     _hasMeshDrawsByABuffer = graphics_layer_metal4_gpu_has_mesh_draws_by_a_buffer(device);
     _rayTriangles = [[SeamsRayTriangles alloc] initWithDevice:device];
+    _rayTimes = [[SeamsRayTimes alloc] initWithDevice:device];
     _usedBlocks = [NSMutableArray new];
     _blocksOfThisCommit = [NSMutableArray new];
     return self;
@@ -335,6 +337,7 @@ static id<MTL4ComputeCommandEncoder> encodedInside(void *context, id<MTL4Compute
         .steps = _steps,
         .accelerationStructure = accelerationStructure,
         .rayTriangles = _rayTriangles,
+        .rayTimes = _rayTimes,
         .encoded = _timedInside ? encodedInside : NULL,
     };
     if (_timedInside) [self noteTimeIn:commandBuffer];
@@ -495,6 +498,7 @@ static id<MTL4ComputeCommandEncoder> encodedInside(void *context, id<MTL4Compute
     } else {
         [_queue discard:open];
     }
+    [_rayTimes theCommandsSinceAreOf:result.status == GRAPHICS_LAYER_LIST_OK ? result.commit : 0 finished:_queue.finishedCommit];
     [self closeBlocksUsedBy:result.commit];
     return result;
 }

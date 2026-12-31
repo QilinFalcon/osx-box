@@ -182,7 +182,7 @@ typedef enum SeamsListStatus {
     GRAPHICS_LAYER_LIST_GEOMETRIES_DO_NOT_FIT_THE_BUILD = 42,
 } SeamsListStatus;
 
-@class SeamsRayTriangles;
+@class SeamsRayTriangles, SeamsRayTimes;
 
 typedef struct SeamsHost {
     void *_Nullable context;
@@ -210,6 +210,8 @@ typedef struct SeamsHost {
     // The kernel that makes the triangles of bottom levels, or nil: a list that makes
     // triangles is then refused.
     SeamsRayTriangles *__unsafe_unretained _Nullable rayTriangles;
+    // Who takes the time of every ray command, or nil.
+    SeamsRayTimes *__unsafe_unretained _Nullable rayTimes;
     // Told behind every dispatch, copy, ray command and barrier of a list of dispatches, with the pipeline
     // that is set, for whoever takes the time inside a list; the list goes on in the encoder it answers.
     // NULL: nobody does.

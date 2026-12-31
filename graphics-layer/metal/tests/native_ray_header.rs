@@ -99,6 +99,41 @@ fn every_ray_command_has_the_headers_number_and_its_operands_in_the_headers_orde
             },
             vec![51, 52],
         ),
+        (
+            "GRAPHICS_LAYER_COMMAND_WRITE_SIZE_OF_KEPT_BYTES",
+            RayCommand::WriteSizeOfKeptBytes {
+                structure: StructureHandle(61),
+                at: GpuAddress(62),
+            },
+            vec![61, 62],
+        ),
+        (
+            "GRAPHICS_LAYER_COMMAND_KEEP_BOTTOM_LEVEL",
+            RayCommand::KeepBottomLevel {
+                structure: StructureHandle(71),
+                bytes: GpuAddress(72),
+                byte_count: 73,
+            },
+            vec![71, 72, 73],
+        ),
+        (
+            "GRAPHICS_LAYER_COMMAND_WRITE_SIZE_OF_A_LOAD",
+            RayCommand::WriteSizeOfALoad {
+                bytes: GpuAddress(81),
+                byte_count: 82,
+                at: GpuAddress(83),
+            },
+            vec![81, 82, 83],
+        ),
+        (
+            "GRAPHICS_LAYER_COMMAND_LOAD_BOTTOM_LEVEL",
+            RayCommand::LoadBottomLevel {
+                structure: StructureHandle(91),
+                bytes: GpuAddress(92),
+                byte_count: 93,
+            },
+            vec![91, 92, 93],
+        ),
     ];
     for (name, command, operands) in cases {
         assert_eq!(words_of(command, PARAMETERS_BYTE_COUNT), (header_value(name), operands), "{name}");

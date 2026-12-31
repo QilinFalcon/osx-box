@@ -126,6 +126,8 @@ pub struct ComputeRun {
     before_a_copy: NotWaitedFor,
     /// The game asked that dispatches from here on wait for the ones before.
     order_is_asked: bool,
+    /// The order asked is the layer's own, for dispatches that meet in one texture: the plain wait.
+    only_the_plain_wait_is_asked: bool,
     /// The dispatch recorded next writes through nothing but textures the layer made, which stand
     /// at one address: told for one dispatch, and forgotten with it.
     the_next_writes_own_textures_only: bool,
@@ -179,6 +181,7 @@ impl ComputeRun {
             before_a_dispatch: NotWaitedFor::default(),
             before_a_copy: NotWaitedFor::default(),
             order_is_asked: false,
+            only_the_plain_wait_is_asked: false,
             the_next_writes_own_textures_only: false,
             written_at_other_addresses: false,
             copy_count: 0,
@@ -200,6 +203,18 @@ impl ComputeRun {
     /// The game asks here that later dispatches see what the ones before wrote.
     pub fn later_dispatches_wait(&mut self) {
         self.give_the_held_copies_back();
+        self.order_is_asked = true;
+        self.only_the_plain_wait_is_asked = false;
+    }
+
+    /// The layer asks that the next dispatch runs after the ones before it, which touch the same
+    /// texture through the same object: the order alone, with nothing shown at other addresses.
+    /// Where the game asked already, its wait stands. The game let these dispatches run side by
+    /// side, so none of them writes a record another reads its counts from: the steps of all of
+    /// them stay together in front.
+    pub fn later_dispatches_run_after(&mut self) {
+        self.give_the_held_copies_back();
+        self.only_the_plain_wait_is_asked = !self.order_is_asked;
         self.order_is_asked = true;
     }
 
@@ -249,10 +264,20 @@ impl ComputeRun {
             self.recorder.a_program_traces();
         }
         let order_is_asked = std::mem::take(&mut self.order_is_asked);
+        let only_the_plain_wait_is_asked = std::mem::take(&mut self.only_the_plain_wait_is_asked);
         let writes_own_textures_only = std::mem::take(&mut self.the_next_writes_own_textures_only);
-        if self.before_a_dispatch.holds_a_copy() || order_is_asked && self.before_a_dispatch.a_dispatch {
+        if self.before_a_dispatch.holds_a_copy() || order_is_asked && !only_the_plain_wait_is_asked && self.before_a_dispatch.a_dispatch {
             let waited_for = std::mem::take(&mut self.before_a_dispatch);
             self.wait(waited_for.stages(), Stages::DISPATCH);
+        } else if order_is_asked && self.before_a_dispatch.a_dispatch {
+            // The layer's own wait stands among the dispatches the game let run side by side: their steps stay
+            // together in front of them all, and what they wrote at other addresses is still owed.
+            self.side_by_side.push(Command::Barrier(Barrier {
+                scope: BarrierScope::EncoderToEncoder,
+                after_stages: Stages::DISPATCH,
+                before_stages: Stages::DISPATCH,
+                visibility: Visibility::Device,
+            }));
         }
         self.written_at_other_addresses |= !writes_own_textures_only;
         self.before_a_dispatch.note_a_dispatch();
@@ -733,6 +758,25 @@ mod tests {
         from_a_record(&mut run);
         run.copies_given_whole(&[whole(3, 4).into()]);
         assert_eq!(order_of(run), "ss[d>d]DRR[d>d]s[d>d]RD[d>c]C[dc>d]s[d>d]R[dc>c]C");
+    }
+
+    #[test]
+    fn a_wait_of_the_layers_own_stands_among_the_dispatches_and_their_steps_stay_in_front() {
+        let from_a_record = |run: &mut ComputeRun| {
+            let counts = CountsOfTheDispatch::InRecordCopiedByTheRun(GpuAddress(0x7000_0010));
+            run.dispatch(&pipeline(7), staged(0, 0x1000, 0x2000), &[], counts).unwrap();
+        };
+        let mut run = ComputeRun::new();
+        from_a_record(&mut run);
+        run.later_dispatches_run_after();
+        from_a_record(&mut run);
+        run.later_dispatches_wait();
+        from_a_record(&mut run);
+        // Where the game asked as well, its wait stands.
+        run.later_dispatches_run_after();
+        run.later_dispatches_wait();
+        dispatch_into(&mut run);
+        assert_eq!(order_of(run), "ss[d>d]R[d>d]R[d>d]s[d>d]R[d>d]D");
     }
 
     #[test]

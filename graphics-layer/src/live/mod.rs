@@ -29,6 +29,7 @@ pub mod places_of_passes;
 pub mod plan;
 pub mod queues_of_the_layer;
 pub mod ray_inputs_of_the_book;
+mod writes_of_dispatches;
 pub mod records_after_writes;
 pub mod records_bounded_on_the_gpu;
 pub mod records_copied_by_the_layer;

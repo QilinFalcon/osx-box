@@ -2,6 +2,7 @@
 use super::{NoPipeline, names, ready_made};
 use graphics_layer_metal::arguments::LaidOutStage;
 use graphics_layer_metal::list::{PipelineHandle, Size};
+use graphics_layer_metal::memory_use::MemoryUseOfStages;
 use graphics_layer_metal::pipeline_description::PipelineMaker;
 use graphics_layer_metal::translated_pipeline::TranslatedProgram;
 use std::sync::Arc;
@@ -12,6 +13,8 @@ pub struct ComputePipelineOfTheLayer {
     pub handle: PipelineHandle,
     pub threads_per_threadgroup: Size,
     pub layout: Option<Arc<LaidOutStage>>,
+    /// What the program loads and writes of memory, by class.
+    pub memory_use: MemoryUseOfStages,
 }
 
 impl ComputePipelineOfTheLayer {
@@ -26,6 +29,7 @@ impl ComputePipelineOfTheLayer {
             maker,
             handle,
             threads_per_threadgroup,
+            memory_use: program.memory_use,
             layout: program.layout,
         })
     }

@@ -12,7 +12,7 @@ use std::ptr::NonNull;
 use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
-const VERSION: u64 = 27;
+const VERSION: u64 = 28;
 const MESSAGE_BYTE_COUNT: usize = 256;
 
 #[repr(u32)]
@@ -32,6 +32,7 @@ pub(crate) enum Entry {
     SampleCounts = 11,
     StepCounts = 12,
     ShowPanel = 13,
+    KeptRayStructures = 14,
     // `library_memory`.
     BufferOverPages = 16,
     TextureBuffer = 17,
@@ -251,6 +252,13 @@ struct RayStructureWords {
     byte_count: u64,
     structure: u64,
     resource_id: u64,
+}
+
+#[repr(C)]
+struct KeptRayStructuresWords {
+    first_bytes: u64,
+    keeps: u64,
+    takes_the_bytes: u64,
 }
 
 #[repr(C)]
@@ -611,6 +619,26 @@ impl StructureMaker for NativeLibrary {
         self.enter(Entry::MakeRayStructure, &mut words);
         (words.structure != 0).then_some(MadeStructure { handle: StructureHandle(words.structure), resource_id: words.resource_id })
     }
+
+    fn keeps_structures(&mut self) -> bool {
+        let mut words = KeptRayStructuresWords {
+            first_bytes: 0,
+            keeps: 0,
+            takes_the_bytes: 0,
+        };
+        self.enter(Entry::KeptRayStructures, &mut words);
+        words.keeps != 0
+    }
+
+    fn takes_kept_bytes(&mut self, first_bytes: u64) -> bool {
+        let mut words = KeptRayStructuresWords {
+            first_bytes,
+            keeps: 0,
+            takes_the_bytes: 0,
+        };
+        self.enter(Entry::KeptRayStructures, &mut words);
+        words.takes_the_bytes != 0
+    }
 }
 
 /// The library as Wine loads it.
@@ -724,6 +752,7 @@ mod tests {
             ("RAY_STRUCTURE_SIZES", Entry::RayStructureSizes as u64),
             ("MAKE_RAY_STRUCTURE", Entry::MakeRayStructure as u64),
             ("MAKE_SHARED_BUFFER", Entry::MakeSharedBuffer as u64),
+            ("KEPT_RAY_STRUCTURES", Entry::KeptRayStructures as u64),
             ("SAMPLE_COUNTS", Entry::SampleCounts as u64),
             ("STEP_COUNTS", Entry::StepCounts as u64),
             ("MAKE_COMPUTE_PIPELINE", Entry::MakeComputePipeline as u64),

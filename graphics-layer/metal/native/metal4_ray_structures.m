@@ -12,6 +12,54 @@ bool graphics_layer_metal4_device_builds_ray_structures(id<MTLDevice> device) {
     return device.supportsRaytracing && [device supportsFamily:MTLGPUFamilyApple9] && [device supportsFamily:MTLGPUFamilyMetal4];
 }
 
+// The driver's calls that no header names, as its encoder and its device answer them (the type encodings
+// of the M6's, macOS 27.3: v40@0:8@16{MTL4BufferRange=QQ}24 for the three with a structure,
+// v48@0:8{MTL4BufferRange=QQ}16{MTL4BufferRange=QQ}32 for the size of a load, B24@0:8{?=II}16 for the
+// device's question, whose two words are the first eight bytes of kept bytes).
+@protocol SeamsEncoderThatKeepsStructures
+- (void)writeSerializedAccelerationStructureSize:(id<MTLAccelerationStructure>)structure toBuffer:(MTL4BufferRange)eightBytes;
+- (void)serializePrimitiveAccelerationStructure:(id<MTLAccelerationStructure>)structure toBuffer:(MTL4BufferRange)bytes;
+- (void)writeDeserializedAccelerationStructureSize:(MTL4BufferRange)bytes toBuffer:(MTL4BufferRange)eightBytes;
+- (void)deserializePrimitiveAccelerationStructure:(id<MTLAccelerationStructure>)structure fromBuffer:(MTL4BufferRange)bytes;
+@end
+
+typedef struct SeamsFirstWordsOfKeptBytes {
+    uint32_t first, second;
+} SeamsFirstWordsOfKeptBytes;
+
+@protocol SeamsDeviceThatKeepsStructures
+- (BOOL)isCompatibleWithAccelerationStructure:(SeamsFirstWordsOfKeptBytes)words;
+@end
+
+// Written once, by the first question; read by every check of a list after it.
+static bool deviceKeepsStructures;
+
+bool graphics_layer_metal4_device_keeps_ray_structures(id<MTLDevice> device) {
+    static dispatch_once_t asked;
+    dispatch_once(&asked, ^{
+        if (!graphics_layer_metal4_device_builds_ray_structures(device)) return;
+        if (![device respondsToSelector:@selector(isCompatibleWithAccelerationStructure:)]) return;
+        id<MTL4CommandAllocator> allocator = [device newCommandAllocator];
+        id<MTL4CommandBuffer> list = [device newCommandBuffer];
+        if (!allocator || !list) return;
+        [list beginCommandBufferWithAllocator:allocator];
+        id<MTL4ComputeCommandEncoder> encoder = [list computeCommandEncoder];
+        deviceKeepsStructures = [encoder respondsToSelector:@selector(writeSerializedAccelerationStructureSize:toBuffer:)] &&
+                                [encoder respondsToSelector:@selector(serializePrimitiveAccelerationStructure:toBuffer:)] &&
+                                [encoder respondsToSelector:@selector(writeDeserializedAccelerationStructureSize:toBuffer:)] &&
+                                [encoder respondsToSelector:@selector(deserializePrimitiveAccelerationStructure:fromBuffer:)];
+        [encoder endEncoding];
+        [list endCommandBuffer];
+    });
+    return deviceKeepsStructures;
+}
+
+bool graphics_layer_metal4_device_takes_kept_bytes(id<MTLDevice> device, uint64_t firstBytes) {
+    if (!graphics_layer_metal4_device_keeps_ray_structures(device)) return false;
+    SeamsFirstWordsOfKeptBytes words = {(uint32_t)firstBytes, (uint32_t)(firstBytes >> 32)};
+    return [(id<SeamsDeviceThatKeepsStructures>)device isCompatibleWithAccelerationStructure:words];
+}
+
 // The kernel. What it does is said, and done again on the CPU for the tests, in
 // src/ray_triangles.rs: this source and that file are kept the same by tests/gpu_rays.rs.
 // Every read is held against the count of dwords the source was given with, and a triangle
@@ -201,13 +249,145 @@ SeamsListStatus seamsCheckRayCommand(const SeamsCommand *command, size_t uploadB
         if (command->operandCount != 2) return GRAPHICS_LAYER_LIST_WRONG_OPERAND_COUNT;
         if (!operands[1]) return GRAPHICS_LAYER_LIST_BAD_OPERAND;
         return structureOf(host, operands[0]) ? GRAPHICS_LAYER_LIST_OK : GRAPHICS_LAYER_LIST_UNKNOWN_STRUCTURE;
+    case GRAPHICS_LAYER_COMMAND_WRITE_SIZE_OF_KEPT_BYTES:
+        // A device that has no such call knows no such command.
+        if (!deviceKeepsStructures) return GRAPHICS_LAYER_LIST_UNKNOWN_COMMAND;
+        if (command->operandCount != 2) return GRAPHICS_LAYER_LIST_WRONG_OPERAND_COUNT;
+        if (!operands[1]) return GRAPHICS_LAYER_LIST_BAD_OPERAND;
+        return structureOf(host, operands[0]) ? GRAPHICS_LAYER_LIST_OK : GRAPHICS_LAYER_LIST_UNKNOWN_STRUCTURE;
+    case GRAPHICS_LAYER_COMMAND_KEEP_BOTTOM_LEVEL:
+    case GRAPHICS_LAYER_COMMAND_LOAD_BOTTOM_LEVEL:
+        if (!deviceKeepsStructures) return GRAPHICS_LAYER_LIST_UNKNOWN_COMMAND;
+        if (command->operandCount != 3) return GRAPHICS_LAYER_LIST_WRONG_OPERAND_COUNT;
+        if (!operands[1] || !operands[2]) return GRAPHICS_LAYER_LIST_BAD_OPERAND;
+        return structureOf(host, operands[0]) ? GRAPHICS_LAYER_LIST_OK : GRAPHICS_LAYER_LIST_UNKNOWN_STRUCTURE;
+    case GRAPHICS_LAYER_COMMAND_WRITE_SIZE_OF_A_LOAD:
+        if (!deviceKeepsStructures) return GRAPHICS_LAYER_LIST_UNKNOWN_COMMAND;
+        if (command->operandCount != 3) return GRAPHICS_LAYER_LIST_WRONG_OPERAND_COUNT;
+        return operands[0] && operands[1] && operands[2] ? GRAPHICS_LAYER_LIST_OK : GRAPHICS_LAYER_LIST_BAD_OPERAND;
     default:
         return GRAPHICS_LAYER_LIST_UNKNOWN_COMMAND;
     }
 }
 
+// How many timed commands wait for their commit to run: a frame has some hundreds.
+// The driver makes a heap of 4,096 stamps at most (a larger one is refused, and on the M6 it faults): several.
+enum { kRayCommandsAHeap = 2048, kRayHeaps = 8, kRayCommandsTimed = kRayCommandsAHeap * kRayHeaps };
+
+typedef struct SeamsRayTimeRow {
+    const char *what;
+    uint64_t triangles;
+    // 0: not committed yet.
+    uint64_t commit;
+    bool isDropped;
+} SeamsRayTimeRow;
+
+@implementation SeamsRayTimes {
+    @public
+    id<MTL4CounterHeap> _stamps[kRayHeaps];
+    @private
+    FILE *_file;
+    double _millisecondsATick;
+    SeamsRayTimeRow _rows[kRayCommandsTimed];
+    // A ring: rows from `_written` up to `_taken` wait, those from `_committed` on for their commit.
+    uint32_t _written, _committed, _taken;
+}
+
+- (nullable instancetype)initWithDevice:(id<MTLDevice>)device {
+    const char *path = getenv("GRAPHICS_LAYER_RAY_TIMES");
+    if (!path || !(self = [super init])) return nil;
+    if ([device sizeOfCounterHeapEntry:MTL4CounterHeapTypeTimestamp] != sizeof(uint64_t)) return nil;
+    MTL4CounterHeapDescriptor *described = [MTL4CounterHeapDescriptor new];
+    described.type = MTL4CounterHeapTypeTimestamp;
+    described.count = 2 * kRayCommandsAHeap;
+    for (int heap = 0; heap < kRayHeaps; heap++) {
+        if (!(_stamps[heap] = [device newCounterHeapWithDescriptor:described error:NULL])) return nil;
+    }
+    _file = fopen(path, "w");
+    if (!_file) return nil;
+    _millisecondsATick = 1e3 / (double)[device queryTimestampFrequency];
+    fprintf(_file, "commit,began ms,what,triangles,gpu ms\n");
+    return self;
+}
+
+// The row whose two stamps the next command writes, or -1 where the ring is full.
+- (int)rowOf:(const char *)what triangles:(uint64_t)triangles {
+    const uint32_t next = (_taken + 1) % kRayCommandsTimed;
+    if (next == _written) return -1;
+    const int row = (int)_taken;
+    _rows[row] = (SeamsRayTimeRow){what, triangles, 0, false};
+    _taken = next;
+    return row;
+}
+
+- (void)theCommandsSinceAreOf:(uint64_t)commit finished:(uint64_t)finishedCommit {
+    for (; _committed != _taken; _committed = (_committed + 1) % kRayCommandsTimed) {
+        _rows[_committed].commit = commit;
+        _rows[_committed].isDropped = commit == 0;
+    }
+    bool wrote = false;
+    while (_written != _committed && (_rows[_written].isDropped || _rows[_written].commit <= finishedCommit)) {
+        const SeamsRayTimeRow *row = &_rows[_written];
+        NSData *resolved = row->isDropped ? nil : [_stamps[_written / kRayCommandsAHeap] resolveCounterRange:NSMakeRange(2 * (_written % kRayCommandsAHeap), 2)];
+        if (resolved.length == 2 * sizeof(uint64_t)) {
+            const uint64_t *stamps = resolved.bytes;
+            fprintf(_file, "%llu,%.3f,%s,%llu,%.4f\n", (unsigned long long)row->commit, (double)stamps[0] * _millisecondsATick, row->what,
+                    (unsigned long long)row->triangles, (double)(stamps[1] - stamps[0]) * _millisecondsATick);
+            wrote = true;
+        }
+        _written = (_written + 1) % kRayCommandsTimed;
+    }
+    if (wrote) fflush(_file);
+}
+@end
+
+static uint64_t trianglesOf(const SeamsRayGeometries *geometries) {
+    uint64_t triangles = 0;
+    for (uint32_t index = 0; index < geometries->count; index++) triangles += geometries->of[index].triangleCount;
+    return triangles;
+}
+
+// What a ray command is to the meter and of how many triangles, or NULL: it is no work of the GPU's.
+static const char *workOf(const SeamsCommand *command, const SeamsRayGeometries *geometries, uint64_t *triangles) {
+    const uint64_t *operands = command->operands;
+    *triangles = 0;
+    switch (command->kind) {
+    case GRAPHICS_LAYER_COMMAND_MAKE_TRIANGLES:
+        // At most: the last threadgroup may be part empty.
+        *triangles = operands[4] * GRAPHICS_LAYER_RAY_TRIANGLE_THREADS_PER_THREADGROUP;
+        return "triangles made";
+    case GRAPHICS_LAYER_COMMAND_BUILD_BOTTOM_LEVEL:
+        *triangles = trianglesOf(geometries);
+        return operands[6] ? "refit" : "build";
+    case GRAPHICS_LAYER_COMMAND_BUILD_TOP_LEVEL:
+        return "top level";
+    case GRAPHICS_LAYER_COMMAND_COPY_STRUCTURE:
+        return operands[2] ? "compaction" : "copy";
+    case GRAPHICS_LAYER_COMMAND_KEEP_BOTTOM_LEVEL:
+        return "kept";
+    case GRAPHICS_LAYER_COMMAND_LOAD_BOTTOM_LEVEL:
+        return "loaded";
+    default:
+        return NULL;
+    }
+}
+
+static void encodeRayCommand(id<MTL4ComputeCommandEncoder> encoder, const SeamsCommand *command, SeamsListUpload upload, const SeamsHost *host,
+                             SeamsRayGeometries *geometries);
+
 void seamsEncodeRayCommand(id<MTL4ComputeCommandEncoder> encoder, const SeamsCommand *command, SeamsListUpload upload, const SeamsHost *host,
                            SeamsRayGeometries *geometries) {
+    SeamsRayTimes *times = host->rayTimes;
+    uint64_t triangles;
+    const char *what = times ? workOf(command, geometries, &triangles) : NULL;
+    const int row = what ? [times rowOf:what triangles:triangles] : -1;
+    if (row >= 0) [encoder writeTimestampWithGranularity:MTL4TimestampGranularityPrecise intoHeap:times->_stamps[row / kRayCommandsAHeap] atIndex:2 * (NSUInteger)(row % kRayCommandsAHeap)];
+    encodeRayCommand(encoder, command, upload, host, geometries);
+    if (row >= 0) [encoder writeTimestampWithGranularity:MTL4TimestampGranularityPrecise intoHeap:times->_stamps[row / kRayCommandsAHeap] atIndex:2 * (NSUInteger)(row % kRayCommandsAHeap) + 1];
+}
+
+static void encodeRayCommand(id<MTL4ComputeCommandEncoder> encoder, const SeamsCommand *command, SeamsListUpload upload, const SeamsHost *host,
+                             SeamsRayGeometries *geometries) {
     const uint64_t *operands = command->operands;
     switch (command->kind) {
     case GRAPHICS_LAYER_COMMAND_MAKE_TRIANGLES: {
@@ -256,6 +436,22 @@ void seamsEncodeRayCommand(id<MTL4ComputeCommandEncoder> encoder, const SeamsCom
     }
     case GRAPHICS_LAYER_COMMAND_WRITE_COMPACTED_SIZE:
         [encoder writeCompactedAccelerationStructureSize:structureOf(host, operands[0]) toBuffer:MTL4BufferRangeMake(operands[1], sizeof(uint64_t))];
+        break;
+    case GRAPHICS_LAYER_COMMAND_WRITE_SIZE_OF_KEPT_BYTES:
+        [(id<SeamsEncoderThatKeepsStructures>)encoder writeSerializedAccelerationStructureSize:structureOf(host, operands[0])
+                                                                                      toBuffer:MTL4BufferRangeMake(operands[1], sizeof(uint64_t))];
+        break;
+    case GRAPHICS_LAYER_COMMAND_KEEP_BOTTOM_LEVEL:
+        [(id<SeamsEncoderThatKeepsStructures>)encoder serializePrimitiveAccelerationStructure:structureOf(host, operands[0])
+                                                                                     toBuffer:MTL4BufferRangeMake(operands[1], operands[2])];
+        break;
+    case GRAPHICS_LAYER_COMMAND_WRITE_SIZE_OF_A_LOAD:
+        [(id<SeamsEncoderThatKeepsStructures>)encoder writeDeserializedAccelerationStructureSize:MTL4BufferRangeMake(operands[0], operands[1])
+                                                                                        toBuffer:MTL4BufferRangeMake(operands[2], sizeof(uint64_t))];
+        break;
+    case GRAPHICS_LAYER_COMMAND_LOAD_BOTTOM_LEVEL:
+        [(id<SeamsEncoderThatKeepsStructures>)encoder deserializePrimitiveAccelerationStructure:structureOf(host, operands[0])
+                                                                                     fromBuffer:MTL4BufferRangeMake(operands[1], operands[2])];
         break;
     }
 }

@@ -33,6 +33,9 @@ pub(super) struct WrittenDown {
     pub(super) asked_resident: Vec<(GameRange, UseOnTheGpu)>,
     pub(super) knows_no_list: bool,
     pub(super) gives_no_structure: bool,
+    /// Whether the device keeps bottom levels as bytes, and whether it then refuses the bytes it is shown.
+    pub(super) keeps_structures: bool,
+    pub(super) takes_no_kept_bytes: bool,
     pub(super) now: u64,
     pub(super) has_run_up_to: u64,
 }
@@ -60,6 +63,14 @@ impl StructureMaker for WrittenDown {
             handle,
             resource_id: 0x1000 + handle.0,
         })
+    }
+
+    fn keeps_structures(&mut self) -> bool {
+        self.keeps_structures
+    }
+
+    fn takes_kept_bytes(&mut self, _: u64) -> bool {
+        self.keeps_structures && !self.takes_no_kept_bytes
     }
 }
 
@@ -172,6 +183,15 @@ pub(super) fn scene() -> PiecesOfMemory {
     descriptions.extend(written::geometry(0, 0, (0, 6), (0, 0), 0, 0, 12));
     memory.put(0x2000, descriptions);
     memory.put(0x3000, (0..12u32).flat_map(|index| (index as f32).to_le_bytes()).collect());
+    memory
+}
+
+/// The scene with the bytes of its buffers, which the key of a bottom level's inputs reads: 24 bytes of
+/// indices and 96 of vertices, every vertex byte `vertex_byte`.
+pub(super) fn scene_with_its_buffers(vertex_byte: u8) -> PiecesOfMemory {
+    let mut memory = scene();
+    memory.put(0x5000, (0..24).collect());
+    memory.put(0x6000, vec![vertex_byte; 96]);
     memory
 }
 

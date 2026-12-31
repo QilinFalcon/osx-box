@@ -356,6 +356,21 @@ pub(super) fn texture_of_the_number(number: u64) -> Option<TextureHandle> {
     views().handles.get(&number).copied()
 }
 
+/// The game's texture that the views with the numbers `numbers` show, each in its place, and
+/// the levels and slices of it the view names (first and count of each): the texture is the
+/// same for every view of one. Nothing for a number whose texture went.
+pub(super) fn parts_of_textures_of_the_game_of(numbers: impl Iterator<Item = u64>) -> Vec<Option<(ResourceObject, [u32; 2], [u32; 2])>> {
+    let views = views();
+    numbers
+        .map(|number| {
+            let texture = *views.texture_of_the_number.get(&number)?;
+            let (shown, _) = views.numbers.get(&texture.0)?.iter().find(|(_, of)| *of == number)?;
+            let view = shown.view;
+            Some((texture, [view.first_level, view.level_count], [view.first_slice, view.slice_count]))
+        })
+        .collect()
+}
+
 pub fn report() -> StageReport {
     let views = views();
     let mut counts = vec![

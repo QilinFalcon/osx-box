@@ -39,13 +39,18 @@ impl PieceOfWork {
         self.triangles.push(made);
     }
 
-    /// A build, with its geometries in front, or a copy of a structure.
+    /// A build, with its geometries in front, a copy of a structure, or a save or load of one as bytes.
     pub(super) fn build(&mut self, commands: impl IntoIterator<Item = RayCommand>) {
         self.builds.extend(commands);
     }
 
     pub(super) fn write_the_compacted_size(&mut self, structure: StructureHandle, at: GpuAddress) {
         self.sizes_to_write.push(RayCommand::WriteCompactedSize { structure, at });
+    }
+
+    /// A size the GPU writes behind the builds of the piece, of something one of them made.
+    pub(super) fn write_behind_the_builds(&mut self, size: RayCommand) {
+        self.sizes_to_write.push(size);
     }
 
     /// `byte_count` bytes of `whole` for the next build.

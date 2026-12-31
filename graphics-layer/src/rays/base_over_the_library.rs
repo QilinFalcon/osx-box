@@ -179,6 +179,14 @@ impl<D: Device, M: GameMemoryOnTheGpu> StructureMaker for BaseOverTheLibrary<D, 
         self.held.insert(made.handle.0);
         Some(made)
     }
+
+    fn keeps_structures(&mut self) -> bool {
+        self.device.keeps_structures()
+    }
+
+    fn takes_kept_bytes(&mut self, first_bytes: u64) -> bool {
+        self.device.takes_kept_bytes(first_bytes)
+    }
 }
 
 impl<D: Device, M: GameMemoryOnTheGpu> Base for BaseOverTheLibrary<D, M> {

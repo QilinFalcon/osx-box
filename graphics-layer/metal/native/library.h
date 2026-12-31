@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 // Raised with every change of an entry or of its words.
-enum { GRAPHICS_LAYER_LIBRARY_VERSION = 27 };
+enum { GRAPHICS_LAYER_LIBRARY_VERSION = 28 };
 
 enum {
     GRAPHICS_LAYER_LIBRARY_OPEN = 0,
@@ -25,6 +25,7 @@ enum {
     GRAPHICS_LAYER_LIBRARY_SAMPLE_COUNTS = 11,
     GRAPHICS_LAYER_LIBRARY_STEP_COUNTS = 12,
     GRAPHICS_LAYER_LIBRARY_SHOW_PANEL = 13,
+    GRAPHICS_LAYER_LIBRARY_KEPT_RAY_STRUCTURES = 14,
     // 16 to 23: what is made and kept by handle (library_memory.h) and the textures the GPU writes
     // (library_target_textures.h).
     // Pipelines (`library_pipelines.h`), and their finished code on the disk (`library_archives.h`).
@@ -160,6 +161,16 @@ typedef struct SeamsLibraryRayStructure {
     // What an instance record and a header name it by.
     uint64_t resourceId;
 } SeamsLibraryRayStructure;
+
+// Bottom levels kept as bytes (metal4_ray_structures.h, GRAPHICS_LAYER_COMMAND_KEEP_BOTTOM_LEVEL).
+typedef struct SeamsLibraryKeptRayStructures {
+    // The first eight bytes of kept bytes, as the GPU wrote them; anything where only `keeps` is asked.
+    uint64_t firstBytes;
+    // Whether the driver has the calls that keep a bottom level as bytes and load it again.
+    uint64_t keeps;
+    // Whether it keeps, and the device says it loads bytes that begin with `firstBytes`.
+    uint64_t takesTheBytes;
+} SeamsLibraryKeptRayStructures;
 
 typedef struct SeamsLibrarySharedBuffer {
     uint64_t byteCount;

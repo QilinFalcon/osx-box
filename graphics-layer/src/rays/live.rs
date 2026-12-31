@@ -305,6 +305,9 @@ pub fn report() -> Option<StageReport> {
             let (refitted, others) = rays.structures().mib_of_bottom_levels();
             rows.push(("MiB of bottom levels standing that may be refitted", refitted));
             rows.push(("MiB of bottom levels standing that are never refitted", others));
+            rows.extend(rays.kept_in_words());
+            rows.extend(rays.repeats_in_words());
+            rows.extend(rays.inputs_keys_in_words());
             rows
         },
         first_difference: updates_of_nothing_in_words(rays.first_updates_of_nothing()),

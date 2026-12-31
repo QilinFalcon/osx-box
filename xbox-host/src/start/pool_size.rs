@@ -78,10 +78,67 @@ fn change_whose_sizes() -> Result<(), String> {
     Ok(())
 }
 
+/// The pool of the Series X as built, and the budgets beside it that differ by the console: what the game may
+/// stream of each of four kinds (the words at +0x98D26E0, +0x98D26E8, +0x98D26F0, and one for +0x98D2708 and
+/// +0x98D2718), each an instruction of the function with its value last. The game thins a kind that is over its
+/// budget and refuses a page past the pool's, so the two go together.
+const POOL_AS_BUILT_MIB: u64 = 6236;
+const BUDGETS_OF_THE_LARGER: [(usize, &[u8]); 4] = [
+    (0x247_9690 + 0x10, &[0xB9, 0x00, 0x00, 0xF0, 0x73]),
+    (0x247_9690 + 0x15, &[0xBA, 0x00, 0x00, 0x60, 0x0F]),
+    (0x247_9690 + 0x20, &[0x41, 0xBA, 0x00, 0x00, 0x00, 0x04]),
+    (0x247_9690 + 0x26, &[0x41, 0xB8, 0x00, 0x00, 0x80, 0x0C]),
+];
+/// Twice the console's: the largest budget is then 3,710 MiB, and its instruction holds 32 bits.
+const MOST_POOL_MIB: u64 = 2 * POOL_AS_BUILT_MIB;
+const PAGE: u64 = 64 << 10;
+
+/// `HOST_POOL_MIB=<n>`, for a Mac with more memory than the console: the pool of the Series X is that large
+/// and each budget beside it grows by the same share, so the game keeps more of what it streams and throws
+/// less of it out to read it again. Only larger than the console's; the Series S sizes are left alone.
+fn change_how_much_is_streamed() -> Result<(), String> {
+    let asked = std::env::var("HOST_POOL_MIB").ok().and_then(|value| value.parse::<u64>().ok());
+    let Some(mib) = asked.filter(|mib| *mib != 0 && *mib != POOL_AS_BUILT_MIB) else {
+        return Ok(());
+    };
+    if !(POOL_AS_BUILT_MIB..=MOST_POOL_MIB).contains(&mib) {
+        return Err(format!("HOST_POOL_MIB is {mib}: the game's pool is made {POOL_AS_BUILT_MIB} to {MOST_POOL_MIB} MiB"));
+    }
+    if std::env::var_os("HOST_POOL_LESS_MIB").is_some() || std::env::var("HOST_BUDGETS").is_ok_and(|said| said == "s") {
+        return Err("HOST_POOL_MIB makes the pool of the Series X larger: not together with HOST_POOL_LESS_MIB or HOST_BUDGETS=s".into());
+    }
+    // In whole pages, as the game counts what it hands out.
+    let grown = |bytes: u64| (u128::from(bytes) * u128::from(mib) / u128::from(POOL_AS_BUILT_MIB)) as u64 / PAGE * PAGE;
+    let mut pool = LARGER_AS_BUILT;
+    pool[2..].copy_from_slice(&grown(POOL_AS_BUILT_MIB << 20).to_le_bytes());
+    let mut changed = vec![(OF_THE_LARGER, LARGER_AS_BUILT.to_vec(), pool.to_vec())];
+    for (place, as_built) in BUDGETS_OF_THE_LARGER {
+        let (instruction, value) = as_built.split_at(as_built.len() - 4);
+        let budget = grown(u64::from(u32::from_le_bytes(value.try_into().expect("four bytes"))));
+        let budget = u32::try_from(budget).map_err(|_| format!("a budget of {} MiB does not fit its instruction", budget >> 20))?;
+        changed.push((place, as_built.to_vec(), [instruction, &budget.to_le_bytes()].concat()));
+    }
+    for (place, as_built, now) in changed {
+        // SAFETY: inside the game's image.
+        let at = unsafe { image_of_the_game().add(place) };
+        // SAFETY: bytes of the game's code.
+        if unsafe { std::slice::from_raw_parts(at, as_built.len()) } != as_built {
+            return Err("the game's budgets for what it streams are not where they were looked for".into());
+        }
+        // SAFETY: a whole instruction of a function nothing runs yet, written whole.
+        if !unsafe { write(at, &now) } {
+            return Err("the game's budgets for what it streams cannot be written".into());
+        }
+    }
+    eprintln!("host: the game's pool of physical pages is {mib} MiB and its budgets grow with it (the console's: {POOL_AS_BUILT_MIB})");
+    Ok(())
+}
+
 /// No thread of the game runs yet.
 pub fn change() -> Result<(), String> {
     change_the_pool_of_targets()?;
     change_whose_sizes()?;
+    change_how_much_is_streamed()?;
     let less = std::env::var("HOST_POOL_LESS_MIB").ok().and_then(|value| value.parse::<u64>().ok()).unwrap_or(0);
     if less == 0 {
         return Ok(());

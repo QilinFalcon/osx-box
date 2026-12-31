@@ -19,6 +19,10 @@ pub(crate) const KIND_BUILD_TOP_LEVEL: u64 = 50;
 pub(crate) const KIND_COPY_STRUCTURE: u64 = 51;
 pub(crate) const KIND_WRITE_COMPACTED_SIZE: u64 = 52;
 pub(crate) const KIND_GEOMETRY_OF_THE_NEXT_BOTTOM_LEVEL: u64 = 53;
+pub(crate) const KIND_WRITE_SIZE_OF_KEPT_BYTES: u64 = 54;
+pub(crate) const KIND_KEEP_BOTTOM_LEVEL: u64 = 55;
+pub(crate) const KIND_WRITE_SIZE_OF_A_LOAD: u64 = 56;
+pub(crate) const KIND_LOAD_BOTTOM_LEVEL: u64 = 57;
 
 /// The threadgroups one dispatch of the triangle kernel may have: 2^24 triangles.
 pub const MOST_THREADGROUPS_OF_TRIANGLES: u32 = 1 << 18;
@@ -74,6 +78,31 @@ pub enum RayCommand {
     },
     /// Eight bytes at `at`: the size `structure` can be compacted to.
     WriteCompactedSize { structure: StructureHandle, at: GpuAddress },
+    /// Eight bytes at `at`: how many bytes `KeepBottomLevel` writes for the bottom level `structure`.
+    /// This and the three below are calls of the driver that no header names: recorded only where the
+    /// device was asked and has them (`StructureMaker::keeps_structures`).
+    WriteSizeOfKeptBytes { structure: StructureHandle, at: GpuAddress },
+    /// Writes the bottom level `structure` out as `byte_count` bytes at `bytes`, the count
+    /// `WriteSizeOfKeptBytes` said. The bytes name no address: `LoadBottomLevel` makes the same bottom
+    /// level of them in any structure.
+    KeepBottomLevel {
+        structure: StructureHandle,
+        bytes: GpuAddress,
+        byte_count: u64,
+    },
+    /// Eight bytes at `at`: the size of the structure a load of the kept bytes at `bytes` takes.
+    WriteSizeOfALoad {
+        bytes: GpuAddress,
+        byte_count: u64,
+        at: GpuAddress,
+    },
+    /// Makes `structure` the bottom level the kept bytes at `bytes` are of, in place of a build. The
+    /// structure has at least the size `WriteSizeOfALoad` said.
+    LoadBottomLevel {
+        structure: StructureHandle,
+        bytes: GpuAddress,
+        byte_count: u64,
+    },
 }
 
 fn scratch_words(scratch: Scratch) -> [u64; 2] {
@@ -154,6 +183,20 @@ pub(crate) fn write_ray_command(writer: &mut ListWriter, command: RayCommand) ->
             writer.push_command(KIND_COPY_STRUCTURE, &[source.0, target.0, u64::from(compacts)])
         }
         RayCommand::WriteCompactedSize { structure, at } => writer.push_command(KIND_WRITE_COMPACTED_SIZE, &[structure.0, at.0]),
+        RayCommand::WriteSizeOfKeptBytes { structure, at } => writer.push_command(KIND_WRITE_SIZE_OF_KEPT_BYTES, &[structure.0, at.0]),
+        RayCommand::KeepBottomLevel {
+            structure,
+            bytes,
+            byte_count,
+        } => writer.push_command(KIND_KEEP_BOTTOM_LEVEL, &[structure.0, bytes.0, byte_count]),
+        RayCommand::WriteSizeOfALoad { bytes, byte_count, at } => {
+            writer.push_command(KIND_WRITE_SIZE_OF_A_LOAD, &[bytes.0, byte_count, at.0])
+        }
+        RayCommand::LoadBottomLevel {
+            structure,
+            bytes,
+            byte_count,
+        } => writer.push_command(KIND_LOAD_BOTTOM_LEVEL, &[structure.0, bytes.0, byte_count]),
     }
 }
 
@@ -171,6 +214,7 @@ pub(crate) fn read_ray_command(raw: &RawCommand, upload_byte_count: usize) -> Op
             byte_count: *byte_count,
         })
     };
+    let some_bytes = |word: &u64| if *word == 0 { Err(bad_operand) } else { Ok(*word) };
     let count_within = |word: &u64, most: u32| raw.count(*word).ok().filter(|count| (1..=most).contains(count)).ok_or(bad_operand);
     let command = match (raw.kind, raw.operands) {
         (KIND_MAKE_TRIANGLES, [indices, positions, triangles, parameters, threadgroup_count]) => (|| {
@@ -253,13 +297,44 @@ pub(crate) fn read_ray_command(raw: &RawCommand, upload_byte_count: usize) -> Op
                 at: address(at)?,
             })
         })(),
+        (KIND_WRITE_SIZE_OF_KEPT_BYTES, [structure, at]) => (|| {
+            Ok(RayCommand::WriteSizeOfKeptBytes {
+                structure: StructureHandle(*structure),
+                at: address(at)?,
+            })
+        })(),
+        (KIND_KEEP_BOTTOM_LEVEL, [structure, bytes, byte_count]) => (|| {
+            Ok(RayCommand::KeepBottomLevel {
+                structure: StructureHandle(*structure),
+                bytes: address(bytes)?,
+                byte_count: some_bytes(byte_count)?,
+            })
+        })(),
+        (KIND_WRITE_SIZE_OF_A_LOAD, [bytes, byte_count, at]) => (|| {
+            Ok(RayCommand::WriteSizeOfALoad {
+                bytes: address(bytes)?,
+                byte_count: some_bytes(byte_count)?,
+                at: address(at)?,
+            })
+        })(),
+        (KIND_LOAD_BOTTOM_LEVEL, [structure, bytes, byte_count]) => (|| {
+            Ok(RayCommand::LoadBottomLevel {
+                structure: StructureHandle(*structure),
+                bytes: address(bytes)?,
+                byte_count: some_bytes(byte_count)?,
+            })
+        })(),
         (
             KIND_MAKE_TRIANGLES
             | KIND_GEOMETRY_OF_THE_NEXT_BOTTOM_LEVEL
             | KIND_BUILD_BOTTOM_LEVEL
             | KIND_BUILD_TOP_LEVEL
             | KIND_COPY_STRUCTURE
-            | KIND_WRITE_COMPACTED_SIZE,
+            | KIND_WRITE_COMPACTED_SIZE
+            | KIND_WRITE_SIZE_OF_KEPT_BYTES
+            | KIND_KEEP_BOTTOM_LEVEL
+            | KIND_WRITE_SIZE_OF_A_LOAD
+            | KIND_LOAD_BOTTOM_LEVEL,
             _,
         ) => Err(raw.wrong_operand_count()),
         _ => return None,
@@ -336,6 +411,25 @@ mod tests {
                     structure: StructureHandle(5),
                     at: GpuAddress(0x5000),
                 },
+                RayCommand::WriteSizeOfKeptBytes {
+                    structure: StructureHandle(5),
+                    at: GpuAddress(0x5008),
+                },
+                RayCommand::KeepBottomLevel {
+                    structure: StructureHandle(5),
+                    bytes: GpuAddress(0x6000),
+                    byte_count: 700,
+                },
+                RayCommand::WriteSizeOfALoad {
+                    bytes: GpuAddress(0x6000),
+                    byte_count: 700,
+                    at: GpuAddress(0x62C0),
+                },
+                RayCommand::LoadBottomLevel {
+                    structure: StructureHandle(9),
+                    bytes: GpuAddress(0x6000),
+                    byte_count: 700,
+                },
             ]
         });
         assert_eq!(read, Ok(commands.into_iter().map(Command::Ray).collect()));
@@ -360,6 +454,21 @@ mod tests {
         assert!(is_refused(|_| RayCommand::WriteCompactedSize {
             structure: StructureHandle(1),
             at: GpuAddress::NONE
+        }));
+        assert!(is_refused(|_| RayCommand::LoadBottomLevel {
+            structure: StructureHandle(1),
+            bytes: GpuAddress::NONE,
+            byte_count: 700,
+        }));
+        assert!(is_refused(|_| RayCommand::KeepBottomLevel {
+            structure: StructureHandle(1),
+            bytes: GpuAddress(0x6000),
+            byte_count: 0,
+        }));
+        assert!(is_refused(|_| RayCommand::WriteSizeOfALoad {
+            bytes: GpuAddress(0x6000),
+            byte_count: 700,
+            at: GpuAddress::NONE,
         }));
         assert!(is_refused(|_| RayCommand::BuildBottomLevel {
             structure: StructureHandle(1),

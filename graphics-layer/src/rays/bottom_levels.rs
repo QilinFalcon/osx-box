@@ -4,10 +4,13 @@
 use super::base::{Base, ListOfTheGame, Moment, UseOnTheGpu};
 use super::builder::{Rays, UPDATES_OF_NOTHING_KEPT, UpdateOfNothing};
 use super::builder_formats::{Build, Geometry, Inputs, geometries};
+use super::inputs_key::{GeometryInputs, InputsKey, InputsKeys};
+use super::kept::{Loadable, SizeAsked};
 use super::memory::{GameMemory, GameRange};
 use super::piece_of_work::PieceOfWork;
 use super::pool::PoolRange;
 use super::refusal::Refusal;
+use super::repeats::BuiltNow;
 use super::sizes::usage_of;
 use super::structures::{BottomLevel, Structure};
 use super::triangle_copy::TriangleCopy;
@@ -35,6 +38,36 @@ fn transform_of(memory: &(impl GameMemory + ?Sized), geometry: &Geometry) -> Res
     Ok(std::array::from_fn(|index| {
         u32::from_le_bytes([bytes[4 * index], bytes[4 * index + 1], bytes[4 * index + 2], bytes[4 * index + 3]])
     }))
+}
+
+impl TriangleSources {
+    /// The key of what a bottom level built by `usage` of these geometries is made of (`inputs_key`): what
+    /// the kernel is told of each, and the bytes of the game's memory it will read. Nothing where they
+    /// cannot be read now.
+    fn key(
+        &self,
+        keys: &mut InputsKeys,
+        memory: &(impl GameMemory + ?Sized),
+        usage: StructureUsage,
+        described: &[Geometry],
+    ) -> Option<InputsKey> {
+        let told: Vec<_> = self.sources.iter().map(|(_, _, source)| source.to_bytes()).collect();
+        let mut geometries = Vec::with_capacity(described.len());
+        for (geometry, told) in described.iter().zip(&told) {
+            // A geometry without a triangle reads nothing (`Rays::triangle_sources`).
+            let read = if geometry.triangle_count() == 0 {
+                [None, None]
+            } else {
+                [geometry.index_range(memory).ok()?, Some(geometry.vertex_range())]
+            };
+            geometries.push(GeometryInputs {
+                is_opaque: geometry.is_opaque,
+                told,
+                read,
+            });
+        }
+        keys.key_of(memory, usage.bits(), &geometries)
+    }
 }
 
 /// What of a build its triangles do not say.
@@ -118,15 +151,8 @@ impl Rays {
             .collect()
     }
 
-    /// The triangles made anew at `triangles`, and `built` from them.
-    fn build_from_triangles(
-        &self,
-        piece: &mut PieceOfWork,
-        sources: &TriangleSources,
-        parameters: &[UploadOffset],
-        triangles: PoolRange,
-        built: BuiltFromTriangles,
-    ) {
+    /// The triangles made anew at `triangles`: where their copy begins in the pool.
+    fn make_the_triangles(&self, piece: &mut PieceOfWork, sources: &TriangleSources, parameters: &[UploadOffset], triangles: PoolRange) -> GpuAddress {
         let copy_at = self.pool.address_of(triangles);
         for (index, ((indices, positions, source), parameters)) in sources.sources.iter().zip(parameters).enumerate() {
             piece.make_triangles(RayCommand::MakeTriangles {
@@ -137,6 +163,19 @@ impl Rays {
                 threadgroup_count: source.threadgroup_count(),
             });
         }
+        copy_at
+    }
+
+    /// The triangles made anew at `triangles`, and `built` from them.
+    fn build_from_triangles(
+        &self,
+        piece: &mut PieceOfWork,
+        sources: &TriangleSources,
+        parameters: &[UploadOffset],
+        triangles: PoolRange,
+        built: BuiltFromTriangles,
+    ) {
+        let copy_at = self.make_the_triangles(piece, sources, parameters, triangles);
         let geometries = &sources.copy.geometries;
         piece.build(geometries.iter().map(|geometry| RayCommand::GeometryOfTheNextBottomLevel(*geometry)));
         piece.build([RayCommand::BuildBottomLevel {
@@ -221,6 +260,23 @@ impl Rays {
             return Ok(());
         }
 
+        // A bottom level that is never refitted has a key the processor can trust (`inputs_key`): its bytes
+        // may be kept, and loaded where they are.
+        let may_be_kept = self.kept.is_some() && update_of.is_none() && usage.bits() & StructureUsage::REFIT.bits() == 0;
+        let key = if may_be_kept || self.repeats.is_some() { sources.key(&mut self.inputs_keys, memory, usage, &described) } else { None };
+        let key_to_keep_by = key.filter(|_| may_be_kept);
+        let stood_as = self.structures.number_of_the_name_at(build.target);
+        let kept = key_to_keep_by.and_then(|key| self.kept.as_mut()?.ready(&key, usage, &sources.copy.geometries));
+        if let Some(kept) = kept {
+            let loaded = self.load_kept(base, list, piece, build, inputs, &sources, usage, kept)?;
+            self.a_bottom_level_stands(base, build.target, loaded, key, stood_as, triangle_count);
+            if let Some(kept) = &mut self.kept {
+                kept.counts.loaded += 1;
+                kept.counts.triangles_loaded += triangle_count;
+            }
+            return Ok(());
+        }
+
         let scratch = piece.scratch(base, list, self.whole_scratch(), sizes.build_scratch_byte_count)?;
         let parameters = Self::uploaded_parameters(base, list, &sources)?;
         let no_commit = Moment::BEFORE_ALL_LISTS;
@@ -253,15 +309,7 @@ impl Rays {
             piece.write_the_compacted_size(structure.handle, self.pool.address_of(slot));
         }
         if wants_compacted_size {
-            for wanted_at in &build.compacted_size_wanted_at {
-                let range = GameRange {
-                    address: *wanted_at,
-                    byte_count: COMPACTED_SIZE_BYTE_COUNT,
-                };
-                if let Some(at) = base.resident(list, range, UseOnTheGpu::Written) {
-                    piece.write_the_compacted_size(structure.handle, at);
-                }
-            }
+            Self::tell_the_game_the_compacted_size(base, list, piece, build, structure.handle);
         }
         let built = BuiltFromTriangles {
             structure: structure.handle,
@@ -275,23 +323,135 @@ impl Rays {
             structure,
             structure_byte_count: sizes.structure_byte_count,
             usage,
-            geometries: sources.copy.geometries,
+            geometries: sources.copy.geometries.clone(),
             triangles,
             compacted_size,
             revision,
         };
-        if let Some(stood) = self.structures.name(build.target, Structure::Bottom(bottom)) {
-            let after = base.moment();
-            self.structures.let_go_of(&mut self.pool.ranges, stood, after);
-        }
+        self.a_bottom_level_stands(base, build.target, bottom, key, stood_as, triangle_count);
         if unasked && compacted_size.is_some() {
             let after = base.moment();
             self.may_be_compacted_unasked(build.target, revision, after);
         }
-        self.counts.bottom_levels_built += 1;
-        self.counts.triangles_built += triangle_count;
+        // Not kept yet and nothing of it on its way: the GPU writes how many bytes it would be.
+        if let (Some(key), Some(kept)) = (key_to_keep_by, &mut self.kept)
+            && kept.wants(&key)
+        {
+            let asked = SizeAsked {
+                key,
+                target: build.target,
+                named_as: self.structures.number_of_the_name_at(build.target),
+                structure: structure.handle,
+                built_byte_count: sizes.structure_byte_count,
+                usage,
+                geometries: sources.copy.geometries,
+            };
+            let after = base.moment();
+            if let Some(at) = kept.ask_for_the_size(base, asked, after) {
+                piece.write_behind_the_builds(RayCommand::WriteSizeOfKeptBytes {
+                    structure: structure.handle,
+                    at,
+                });
+            }
+        }
         self.counts.bottom_levels_built_as_the_target_of_an_update += u64::from(builds_the_target_of_an_update);
         Ok(())
+    }
+
+    /// The GPU writes the compacted size of `structure` wherever the game asked for it.
+    fn tell_the_game_the_compacted_size(
+        base: &mut (impl Base + ?Sized),
+        list: ListOfTheGame,
+        piece: &mut PieceOfWork,
+        build: &Build,
+        structure: StructureHandle,
+    ) {
+        for wanted_at in &build.compacted_size_wanted_at {
+            let range = GameRange {
+                address: *wanted_at,
+                byte_count: COMPACTED_SIZE_BYTE_COUNT,
+            };
+            if let Some(at) = base.resident(list, range, UseOnTheGpu::Written) {
+                piece.write_the_compacted_size(structure, at);
+            }
+        }
+    }
+
+    /// In place of a build: the triangles made as ever, since a tracing program reads the corners of a hit
+    /// in the pool, and the structure loaded from the bytes kept of an earlier build of the same inputs. A
+    /// loaded structure is as small as a compacted one: the game is told that size where it asked, and
+    /// the layer compacts nothing by itself.
+    #[allow(clippy::too_many_arguments)]
+    fn load_kept(
+        &mut self,
+        base: &mut (impl Base + ?Sized),
+        list: ListOfTheGame,
+        piece: &mut PieceOfWork,
+        build: &Build,
+        inputs: &Inputs,
+        sources: &TriangleSources,
+        usage: StructureUsage,
+        kept: Loadable,
+    ) -> Result<BottomLevel, Refusal> {
+        let parameters = Self::uploaded_parameters(base, list, sources)?;
+        let triangles = self.pool.take(base, sources.copy.byte_count()).ok_or(Refusal::PoolFull)?;
+        let Some(structure) = base.make_structure(kept.structure_byte_count) else {
+            // Nothing names the range: it is free again at once.
+            self.pool.ranges.give_back_after(triangles, Moment::BEFORE_ALL_LISTS);
+            return Err(Refusal::NoMemory);
+        };
+        // A fresh range, which no list names yet: the CPU may write it.
+        self.pool.buffer.write(u64::from(triangles.offset), &sources.copy.leading_bytes());
+        if inputs.options.may_be_compacted {
+            Self::tell_the_game_the_compacted_size(base, list, piece, build, structure.handle);
+        }
+        self.make_the_triangles(piece, sources, &parameters, triangles);
+        piece.build([RayCommand::LoadBottomLevel {
+            structure: structure.handle,
+            bytes: kept.bytes,
+            byte_count: kept.byte_count,
+        }]);
+        Ok(BottomLevel {
+            structure,
+            structure_byte_count: kept.structure_byte_count,
+            usage,
+            geometries: sources.copy.geometries.clone(),
+            triangles,
+            compacted_size: None,
+            revision: self.structures.next_revision(),
+        })
+    }
+
+    /// `bottom`, built or loaded, stands at the game's address `target` from now on; `stood_as` is the
+    /// number of the name that stood there before, and `key` the key of its inputs where one was made.
+    fn a_bottom_level_stands(
+        &mut self,
+        base: &mut (impl Base + ?Sized),
+        target: u64,
+        bottom: BottomLevel,
+        key: Option<InputsKey>,
+        stood_as: u64,
+        triangle_count: u64,
+    ) {
+        let may_be_refitted = bottom.usage.bits() & StructureUsage::REFIT.bits() != 0;
+        if let Some(stood) = self.structures.name(target, Structure::Bottom(bottom)) {
+            let after = base.moment();
+            self.structures.let_go_of(&mut self.pool.ranges, stood, after);
+        }
+        if let (Some(repeats), Some(key)) = (&mut self.repeats, key) {
+            repeats.a_bottom_level_is_built(
+                key,
+                BuiltNow {
+                    target,
+                    stood_as,
+                    named_as: self.structures.number_of_the_name_at(target),
+                    may_be_refitted,
+                    triangle_count,
+                },
+            );
+        }
+        self.counts.bottom_levels_built += 1;
+        self.counts.triangles_built += triangle_count;
     }
 
     fn note_an_update_of_nothing(&mut self, target: u64, source: u64) {
@@ -532,6 +692,51 @@ mod tests {
             .collect();
         assert_eq!(refitted, [(source.structure.handle, true), (target.structure.handle, true)]);
         assert_eq!(rays.counts().refused, [0; Refusal::ALL.len()]);
+    }
+
+    #[test]
+    fn a_run_that_counts_repeats_sees_the_same_mesh_built_again_and_builds_as_ever() {
+        let (mut rays, mut base) = started();
+        let mut memory = scene_with_its_buffers(1);
+        rays.repeats = Some(Default::default());
+        build_bottom(&mut rays, &mut base, &mut memory, 0x7000, 0, (0, 0));
+        // Again where it stands, and at another address.
+        build_bottom(&mut rays, &mut base, &mut memory, 0x7000, 0, (0, 0));
+        build_bottom(&mut rays, &mut base, &mut memory, 0x7400, 0, (0, 0));
+        // Other vertices are another mesh; one that may be refitted is counted apart.
+        let mut memory = scene_with_its_buffers(2);
+        build_bottom(&mut rays, &mut base, &mut memory, 0x7800, 0, (0, 0));
+        build_bottom(&mut rays, &mut base, &mut memory, 0x7C00, 1, (0, 0));
+        let counts = rays.repeats.as_ref().unwrap().counts();
+        let built = |bottom_levels: u64| crate::rays::repeats::Built {
+            bottom_levels,
+            triangles: 5 * bottom_levels,
+        };
+        assert_eq!((counts.keyed, counts.seen_before), ([built(4), built(1)], [built(2), built(0)]));
+        assert_eq!(counts.where_the_same_stood, built(1));
+        assert_eq!((rays.counts().bottom_levels_built, rays.inputs_keys.made), (5, 5));
+        // 24 bytes of indices and 96 of vertices for each key.
+        assert_eq!(rays.inputs_keys.byte_count_read, 5 * 120);
+        let builds = base.ray_commands().iter().filter(|command| matches!(command, RayCommand::BuildBottomLevel { .. })).count();
+        assert_eq!(builds, 1 + 5, "the stand-in and every one of them");
+        assert!(rays.repeats_in_words().contains(&("repeats: bottom levels never refitted, of inputs seen before in this run", 2)));
+        assert!(rays.inputs_keys_in_words().contains(&("keys of inputs made", 5)));
+    }
+
+    #[test]
+    fn a_mesh_whose_bytes_cannot_be_read_is_built_and_not_counted() {
+        let (mut rays, mut base) = started();
+        let mut memory = scene();
+        rays.repeats = Some(Default::default());
+        build_bottom(&mut rays, &mut base, &mut memory, 0x7000, 0, (0, 0));
+        assert!(rays.structures().bottom_level_at(0x7000).is_some());
+        assert_eq!((rays.inputs_keys.made, rays.inputs_keys.not_readable), (0, 1));
+        assert_eq!(rays.repeats.as_ref().unwrap().counts(), Default::default());
+        // Without the count nothing is read at all.
+        rays.repeats = None;
+        build_bottom(&mut rays, &mut base, &mut memory, 0x7100, 0, (0, 0));
+        assert_eq!(rays.inputs_keys.not_readable, 1);
+        assert!(rays.repeats_in_words().is_empty() && rays.inputs_keys_in_words().is_empty());
     }
 
     #[test]
