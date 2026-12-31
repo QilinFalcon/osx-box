@@ -15,7 +15,7 @@ layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 1, std430) readonly buffer NgDil { uint d[]; } dil;
 layout(set = 0, binding = 2, std430) buffer NgKeys { uint k[]; } keys;
 #ifdef WRITE
-layout(set = 0, binding = 3, std430) writeonly buffer NgField { uint f[]; } field;
+layout(set = 0, binding = 3, std430) buffer NgField { uint f[]; } field;
 #endif
 
 void main()
@@ -35,7 +35,10 @@ void main()
         uint i = uint(q.y * ng.render_size.x + q.x);
 #ifdef WRITE
         if (keys.k[i] == key) {
-            field.f[i * 2u] = bm;
+            // The Mac layer's: texels of one depth that land on one cell all hold its key, and a plain store kept
+            // whichever came last (a sky under a turning camera: another picture from the same planes at each run).
+            // The largest motion word of them stays, whatever the order; the cell is empty (0) before this pass.
+            atomicMax(field.f[i * 2u], bm);
             field.f[i * 2u + 1u] = cell_word(depth, SCATTERED);
         }
 #else

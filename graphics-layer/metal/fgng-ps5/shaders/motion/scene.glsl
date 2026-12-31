@@ -18,9 +18,9 @@ bool scene_frame(ivec2 p, float t)
     if ((NG_FLAGS & FLAG_REAL) == 0u)
         return false;
     if ((NG_FLAGS & FLAG_MIX) != 0u)
-        imageStore(dst, p, mix(texelFetch(older, p, 0), texelFetch(newer, p, 0), t));
+        NG_STORE(p, mix(texelFetch(older, p, 0), texelFetch(newer, p, 0), t));
     else
-        imageStore(dst, p, t < 0.5 ? texelFetch(older, p, 0) : texelFetch(newer, p, 0));
+        NG_STORE(p, t < 0.5 ? texelFetch(older, p, 0) : texelFetch(newer, p, 0));
     return true;
 }
 

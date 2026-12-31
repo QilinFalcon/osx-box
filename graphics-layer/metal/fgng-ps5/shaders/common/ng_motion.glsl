@@ -66,12 +66,21 @@ const uint FLAG_PASS_RING = 0x2000000u; // pan_fix 64: the dilation's ring takes
 
 const float NEAR = 0.05;
 const uint EMPTY = 0u, FILLED = 1u, SCATTERED = 2u; // a field cell's state
+// The Mac layer's: a filled hole that holes.comp aimed anew. The cell keeps its motion and depth as the pyramid left
+// them, and what the resolve takes for it is in the dilated copy at the cell's place (holes.comp).
+const uint REAIMED = 3u;
 
 float metres(float d) { return d > 0.0 ? NEAR / d : 1e5; }
 
 // a field cell's second word
-uint cell_word(float depth, uint state) { return (floatBitsToUint(max(depth, 0.0)) & ~3u) | state; }
-float cell_depth(uint w) { return uintBitsToFloat(w & ~3u); }
+// The Mac layer's: the depth's bits stand two places up, above the state (a depth below 2 has its two highest bits
+// free), and all 30 of them are kept. The layer's scatter (metal4_frames_between.m, `snapOfTheFrame`) puts a cell's
+// two words in with one 64-bit atomic max, this word the higher: the nearest texel wins by its whole depth, as the
+// key did in scatter.comp, and of texels of one depth the largest motion word. What is read back as the cell's
+// depth is as it was, without its two lowest bits. There is no buffer of keys: a cell is a hole when it is not
+// SCATTERED.
+uint cell_word(float depth, uint state) { return (floatBitsToUint(clamp(depth, 0.0, 1.99999988)) << 2) | state; }
+float cell_depth(uint w) { return uintBitsToFloat((w >> 2) & ~3u); }
 uint cell_state(uint w) { return w & 3u; }
 
 #endif

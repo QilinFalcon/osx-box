@@ -118,7 +118,7 @@ static id<MTLBuffer> bufferOfAHandle(void *context, uint64_t handle) {
 
 SeamsHost seamsTestComputeHost(SeamsTestHostState *state) {
     return (SeamsHost){(__bridge void *)state, computePipeline, textureOfAHandle, scratchBuffer, bufferOfAHandle, state.passSteps,
-                       seamsTestRayStructure, seamsTestRayTriangles(state), NULL};
+                       seamsTestRayStructure, seamsTestRayTriangles(state), NULL, NULL};
 }
 
 void seamsTestCommitAndWait(SeamsTestHostState *state, uint32_t timeoutMilliseconds, SeamsTestRun *run) {

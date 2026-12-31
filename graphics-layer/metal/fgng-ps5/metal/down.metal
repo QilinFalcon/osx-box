@@ -1,3 +1,6 @@
+#if !defined(FGNG_LAYOUT) || FGNG_LAYOUT != 3
+#error these passes are for a layer that hands them the buffers of layout 3: build the host anew
+#endif
 #pragma clang diagnostic ignored "-Wmissing-prototypes"
 
 #include <metal_stdlib>
@@ -37,7 +40,7 @@ uint cell_state(thread const uint& w)
 static inline __attribute__((always_inline))
 float cell_depth(thread const uint& w)
 {
-    return as_type<float>(w & 4294967292u);
+    return as_type<float>((w >> uint(2)) & 4294967292u);
 }
 
 kernel void main0(constant NgMotion& ng [[buffer(0)]], device NgField& field [[buffer(1)]], uint3 gl_GlobalInvocationID [[thread_position_in_grid]])
@@ -60,18 +63,18 @@ kernel void main0(constant NgMotion& ng [[buffer(0)]], device NgField& field [[b
         uint i = ng.fine + (uint((q.y * ng.fine_size.x) + q.x) * 2u);
         uint w = field.f[i + 1u];
         uint param = w;
-        bool _123 = cell_state(param) != 0u;
-        bool _131;
-        if (_123)
+        bool _124 = cell_state(param) != 0u;
+        bool _132;
+        if (_124)
         {
             uint param_1 = w;
-            _131 = cell_depth(param_1) < bd;
+            _132 = cell_depth(param_1) < bd;
         }
         else
         {
-            _131 = _123;
+            _132 = _124;
         }
-        if (_131)
+        if (_132)
         {
             uint param_2 = w;
             bd = cell_depth(param_2);

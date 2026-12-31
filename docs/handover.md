@@ -91,6 +91,13 @@ these made the difference was not measured apart.
 - Build (in `binja-air`): `CARGO_BUILD_JOBS=8 env -u CARGO_TARGET_DIR zsh launcher/scripts/build.sh <name>`
 - Tests: `CARGO_TARGET_DIR=~/Downloads/gta6-ports/binja/target/check cargo test --release --offline -j10 -p graphics-layer -p host --lib`
   with `/opt/homebrew/opt/rustup/bin` first in `PATH`
+- The frames of ps5-fgng's passes held against the kept ones (before and after any change to `fgng-ps5/` or
+  `encodeFgngBefore`; a few seconds, no game): in `graphics-layer/metal`,
+  `CARGO_TARGET_DIR=~/Downloads/gta6-ports/binja/target/check cargo test --offline --features gpu-tests --test gpu_fgng -- --nocapture`
+  (what it can be asked for is in the head of `tests/gpu_fgng.rs`). A host built before the evening of 1 January and
+  the passes of the tree do not go together (layout 3): such a host says "a pass is not built" and makes its frames
+  the old way. What the passes cost: `zsh local/tools/work/fgng/time.sh <name>` (1.72 ms before the rewrite, 1.35 ms
+  after its first day; the shares are in `graphics-layer/metal/fgng-ps5/README.md`).
 - Any edit in `shader-translator/crates/hayt-shader` converts all shaders again (4 to 5 minutes): collect such edits.
 
 ## Night of 29 December: commits to the GPU (nothing committed to git; all in the working tree of `main`)

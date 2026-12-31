@@ -302,7 +302,7 @@ static id<MTLBuffer> stagingOfAHandle(void *context, uint64_t handle) {
 
 uint32_t graphics_layer_streamed_host_commit_a_list(SeamsStreamedHost *host, const uint64_t *words, uint64_t wordCount) {
     SeamsStreamedHostState *state = stateOf(host);
-    SeamsHost encoderHost = {(__bridge void *)state, noPipeline, textureOfAHandle, NULL, stagingOfAHandle, nil, NULL, nil, NULL};
+    SeamsHost encoderHost = {(__bridge void *)state, noPipeline, textureOfAHandle, NULL, stagingOfAHandle, nil, NULL, nil, NULL, NULL};
     [state.commandBuffer beginCommandBufferWithAllocator:state.allocator];
     id<MTL4ComputeCommandEncoder> encoder = [state.commandBuffer computeCommandEncoder];
     size_t skippedDispatchCount;

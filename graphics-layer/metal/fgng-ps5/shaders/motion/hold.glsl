@@ -40,23 +40,8 @@ bool on_minimap(vec2 q, float grow, float k, bool large)
     return distance(q, clamp(q, lo, hi)) <= 30.5 + grow;
 }
 
-// the player's car: the nearest of five points across the screen at 62 % of its height. Its texel in the newer
-// frame's snapshot.
-ivec2 car_texel(out float depth)
-{
-    const int y = int(float(ng.render_size.y) * 0.62);
-    ivec2 at = ivec2(int(float(ng.render_size.x) * 0.44), y);
-    depth = -1.0;
-    for (int j = 0; j < 5; j++) {
-        const ivec2 q = ivec2(int(float(ng.render_size.x) * (0.44 + 0.03 * float(j))), y);
-        const float d = depth_of(ng.cur, q);
-        if (d > depth) {
-            depth = d;
-            at = q;
-        }
-    }
-    return at;
-}
+// (the player's car, car_texel(): car.glsl)
+#include "car.glsl"
 
 // The numbers with 10-bit buffers. A 10-bit pixel is a PQ code (ST 2084), here 0..255; the numbers of the tests below
 // are ps5-mvfg's, found on 8-bit sRGB pictures. His 10-bit resolve runs the first test with the same numbers on the PQ
@@ -85,7 +70,11 @@ vec4 mean4(sampler2D s, vec2 q, vec2 size)
 #endif
     vec4 sum = vec4(0.0);
     for (int k = 0; k < 4; k++)
+#ifdef ABL_RECIP // timing only: a product in place of each division (not the same place to the last bit)
+        sum += textureLod(s, (q + vec2((k & 1) != 0 ? 8.0 : -8.0, (k & 2) != 0 ? 8.0 : -8.0)) * (1.0 / size), 0.0);
+#else
         sum += textureLod(s, (q + vec2((k & 1) != 0 ? 8.0 : -8.0, (k & 2) != 0 ? 8.0 : -8.0)) / size, 0.0);
+#endif
     return sum;
 }
 
@@ -237,7 +226,17 @@ bool held(ivec2 p, ivec2 r, vec2 qA, vec2 qB, vec4 cA, vec4 cB, vec4 pa, vec4 pb
     bool means = false;
     // the Mac layer's: the two samples' means, where they were read before the place's (below)
     vec4 sqA = vec4(0.0), sqB = vec4(0.0);
-    bool sampled = false, may = true;
+    bool sampled = false, may = true, asked = false;
+    // the half-way round's places and conditions (the round itself: below)
+    const vec2 m5 = motion_of(ng.cur, r) * s;
+    const vec2 hA = c + 0.5 * m5, hB = c - 0.5 * m5;
+    const bool inside = (NG_FLAGS & FLAG_HOLD_EDGE) == 0u ||
+                        (all(greaterThanEqual(min(hA, hB), vec2(9.0))) && all(lessThanEqual(max(hA, hB), size - 9.0)));
+#ifdef ABL_NOHALF
+    const bool half5 = false;
+#else
+    const bool half5 = travel && depth_of(ng.cur, r) >= 0.5 * car_depth && dot(m5, m5) > 4.0 && dot(m5, m5) < 1e6 && inside;
+#endif
     // hold_fix 16 (the contact shadow, above): near the player only, as the half-way round below
     const bool contact = (NG_FLAGS & FLAG_HOLD_DIM) != 0u && travel && depth_of(ng.cur, r) >= 0.5 * car_depth;
     if (dot(m, m) > 4.0 && ((visA && visB) || (travel && (visA || visB)))) {
@@ -271,18 +270,34 @@ bool held(ivec2 p, ivec2 r, vec2 qA, vec2 qB, vec4 cA, vec4 cB, vec4 pa, vec4 pb
         // and hold_fix 2 on, the round on means below can hold only where the two samples' means differ by more than
         // 16 (the least its tolerance can be) and one is the darker. Those two means are read first, and where they
         // do not say so the place's own means are not read at all. Not with hold_fix 16, whose rule asks more of them.
+#ifdef ABL_NOMEANS
+        if (false) {
+#else
         if (!hold && travel && visA && visB && (NG_FLAGS & FLAG_HOLD_DARK) != 0u && !contact) {
+#endif
             sqA = mean4(older, qA, size), sqB = mean4(newer, qB, size);
             sampled = true;
             may = 63.75 * mx3(ad3(sqA, sqB)) > 16.0 && darker(sqA, sqB);
         }
-        if (!hold && travel && may) {
+#ifdef ABL_NOMEANS
+        may = false;
+#endif
+        asked = !hold && travel && may;
+    }
+    // The Mac layer's, the same answer: the place's means are read here for both rounds that use them, the round on
+    // means (asked) and the half-way round (half5, whose conditions are looked at before, above). They were read in
+    // each round's own branch: where the pixels a GPU runs together took one each (a hole's pixel beside a plain
+    // one), both branches ran for all of them.
+    if (!hold && (asked || half5)) {
+        bA = mean4(older, c, size), bB = mean4(newer, c, size);
+        means = true;
+    }
+    { // (the round on means: indented as it was inside the test above)
+        if (asked) {
             // over textured road the grain runs under the shadow and the pixel is not still although the shadow is:
             // the same test on means, where the grain averages out. It holds only where the place's means are still
             // (sb < 24), or with hold_fix 8 and one sample only (below): the samples' means are read only there, and
             // only the visible samples' (the one compared)
-            bA = mean4(older, c, size), bB = mean4(newer, c, size);
-            means = true;
             const float sb = 63.75 * mx3(ad3(bA, bB));
             // hold_fix 8 here too (dev issue #7, what the first test's part of it left: single dark pixels on coarse
             // light road in the exit band). On a road whose features are as large as the means' 16 px the place's
@@ -335,12 +350,11 @@ bool held(ivec2 p, ivec2 r, vec2 qA, vec2 qB, vec4 cA, vec4 cB, vec4 pa, vec4 pb
 #endif
         }
     }
-    if (!hold && travel) {
+    if (!hold && half5) {
         // The tests above use the samples of this added frame's time: a pixel could be held in one added frame and
         // warped in the next (flicker). One more that is the same for both: B's own vector here, samples half way.
         // Near the player only (within twice the car's distance: the shadow is on the ground beside it).
-        const vec2 m5 = motion_of(ng.cur, r) * s;
-        const vec2 hA = c + 0.5 * m5, hB = c - 0.5 * m5;
+        // (m5, hA, hB, inside and the round's conditions, half5: at the head of this function)
         // hold_fix 1 (bsk193's edge reads, his bottom-boxes branch, not on ps5-mvfg's main; the vault's
         // findings/2026-12-06-bottom-band-edge-reads.md): both places at least 9 px inside the screen. In the exit band
         // at speed hB lies below the screen, its reads clamp to the edge rows, and that "mismatch" held a band of road
@@ -348,11 +362,7 @@ bool held(ivec2 p, ivec2 r, vec2 qA, vec2 qB, vec4 cA, vec4 cB, vec4 pa, vec4 pb
         // His code is not in reach here: rebuilt from the finding's text (whether his bound is 9 inclusive is not
         // known). On by default since a console A/B of dev issue #7: fewer dark specks around the car's shadow at speed
         // (switches.def)
-        const bool inside = (NG_FLAGS & FLAG_HOLD_EDGE) == 0u ||
-                            (all(greaterThanEqual(min(hA, hB), vec2(9.0))) && all(lessThanEqual(max(hA, hB), size - 9.0)));
-        if (depth_of(ng.cur, r) >= 0.5 * car_depth && dot(m5, m5) > 4.0 && dot(m5, m5) < 1e6 && inside) {
-            if (!means)
-                bA = mean4(older, c, size), bB = mean4(newer, c, size);
+        {
             const float s6 = 63.75 * mx3(ad3(bA, bB));
             if (s6 < 24.0) { // as above: the half-way means are read only where the place's are still
                 // (the Mac layer's: half way is where the two samples are when the field's vector is B's own and the

@@ -42,13 +42,28 @@
 #define NG_HDR 0
 #endif
 
+// The Mac layer's trial, not built (convert.sh): with -DNG_FRAG the pass is a pixel program drawn over the whole frame
+// (glslang -S frag), not a compute pass that stores into an image. The same picture to the byte in the same time
+// (1.731 ms against 1.732 a made frame, tests/gpu_fgng.rs), so the compute pass stays. NG_STORE writes the pixel
+// either way; NG_PIXEL is its place.
+#ifdef NG_FRAG
+layout(location = 0) out vec4 ng_pixel;
+#define NG_STORE(p, v) ng_pixel = (v)
+#define NG_PIXEL ivec2(gl_FragCoord.xy)
+#else
 layout(local_size_x = 8, local_size_y = 8) in;
+#define NG_STORE(p, v) imageStore(dst, p, v)
+#define NG_PIXEL ivec2(gl_GlobalInvocationID.xy)
+#endif
 layout(set = 0, binding = 1) uniform sampler2D older; // A
 layout(set = 0, binding = 2) uniform sampler2D newer; // B
 layout(set = 0, binding = 3, std430) readonly buffer NgSnap { uint data[]; } snap;
-layout(set = 0, binding = 4, std430) readonly buffer NgKeys { uint k[]; } keys;
 layout(set = 0, binding = 5, std430) readonly buffer NgField { uint f[]; } field;
+#ifndef NG_FRAG
 layout(set = 0, binding = 6, rgba8) uniform writeonly image2D dst;
+#endif
+// The Mac layer's: the dilated copy, where holes.comp leaves the motion and depth of the holes it aimed anew
+layout(set = 0, binding = 11, std430) readonly buffer NgDil { uint d[]; } dil;
 // The Mac layer's trial, not built (convert.sh): the pass in two. With -DNG_SPLIT_FAST the pass writes every pixel
 // that is no hole and puts the hole pixels on a list; with -DNG_SPLIT_SLOW it runs over that list alone (a grid
 // SPLIT_ROW wide). The same pixels, but slower: on a fast drive 15 % of the pixels are holes, and in the list's order
@@ -110,7 +125,7 @@ void main()
         return;
     const ivec2 p = ivec2(int(list.at[listed] & 0xffffu), int(list.at[listed] >> 16));
 #else
-    const ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    const ivec2 p = NG_PIXEL;
 #endif
     if (any(greaterThanEqual(p, ng.display_size)))
         return;
@@ -119,7 +134,7 @@ void main()
     if (scene_frame(p, t))
         return;
     if ((NG_FLAGS & FLAG_COUNTER) != 0u && all(greaterThanEqual(p, COUNTER_AT)) && all(lessThan(p, COUNTER_AT + COUNTER_SIZE))) {
-        imageStore(dst, p, mix(texelFetch(older, p, 0), texelFetch(newer, p, 0), t));
+        NG_STORE(p, mix(texelFetch(older, p, 0), texelFetch(newer, p, 0), t));
         return;
     }
     const vec2 size = vec2(ng.display_size);
@@ -131,16 +146,22 @@ void main()
     // this pixel in A and in B: read once here, for every rule that asks (fill_fix's still place, the hold's first
     // round, ui_edge_px)
     const vec4 a0 = px(older, p), b0 = px(newer, p);
+    uint fm = field.f[cell * 2u], fw = field.f[cell * 2u + 1u];
 #ifdef NG_SPLIT_FAST
-    if (keys.k[cell] == 0u) {
+    if (cell_state(fw) != SCATTERED) {
         list.at[atomicAdd(list.n, 1u)] = uint(p.x) | (uint(p.y) << 16);
         return;
     }
     const bool isHole = false;
 #else
-    const bool isHole = keys.k[cell] == 0u;
+    const bool isHole = cell_state(fw) != SCATTERED;
 #endif
-    Point pt = Point(unpackHalf2x16(field.f[cell * 2u]), cell_depth(field.f[cell * 2u + 1u]), isHole, false, false,
+    // The Mac layer's: a hole that holes.comp aimed anew has its motion and depth in the dilated copy (REAIMED)
+    if (cell_state(fw) == REAIMED) {
+        fm = dil.d[cell * 2u];
+        fw = dil.d[cell * 2u + 1u];
+    }
+    Point pt = Point(unpackHalf2x16(fm), cell_depth(fw), isHole, false, false,
                      false, false, vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0), vec2(0.0));
 #ifndef ABL_NOFILL
     if (prev)
@@ -157,7 +178,7 @@ void main()
     const vec4 cB = textureLod(newer, rqB / size, 0.0) * 255.0;
     const vec4 nr = t < 0.5 ? a0 : b0; // the nearer game frame at this pixel
 #ifdef ABL_READS
-    imageStore(dst, p, mix(cB, cA, 0.5) / 255.0);
+    NG_STORE(p, mix(cB, cA, 0.5) / 255.0);
     return;
 #endif
     const bool moving = dot(m, m) > 4.0;
@@ -390,7 +411,7 @@ void main()
     vec4 o = keep ? nr : mix(cB, cA, wA);
     int rule = keep ? 1 : 0; // debug view 13: which rule drew the pixel
 #ifdef ABL_VIS
-    imageStore(dst, p, o / 255.0);
+    NG_STORE(p, o / 255.0);
     return;
 #endif
 
@@ -426,8 +447,11 @@ void main()
         float car_depth = 0.0;
         ivec2 car = ivec2(0);
 #ifndef ABL_NOCAR
-        if (travel)
-            car = car_texel(car_depth);
+        // (the Mac layer's: found once a frame by the holes pass, car.glsl)
+        if (travel) {
+            car = ivec2(int(uist.w[ST_CAR]), int(uist.w[ST_CAR + 1u]));
+            car_depth = uintBitsToFloat(uist.w[ST_CAR + 2u]);
+        }
 #endif
         const bool reject = held(p, r, qA, qB, cA, cB, a0, b0, visA, visB, m, s, size, travel, car_depth);
         tHeld = reject && travel;
@@ -452,7 +476,7 @@ void main()
     }
 
 #ifdef ABL_HOLD
-    imageStore(dst, p, o / 255.0);
+    NG_STORE(p, o / 255.0);
     return;
 #endif
     // --- pixels the game's vectors do not describe ---
@@ -468,7 +492,13 @@ void main()
     if (du < 3.0 && moving && !passing && same) {
         o = (a0 + b0) * 0.5; // the same in both frames while the field says it moves: an overlay, kept in place
         rule = 2;
-    } else if (visA && visB && !tHeld) {
+#ifdef ABL_NOTAIL
+    } else if (false) {
+#else
+    } else if (visA && visB && !tHeld && (same || mx3(ad3(cA, cB)) > 20.0)) {
+#endif
+        // (the Mac layer's: asked only where the two samples are more than 20 apart, the least that rules 3 and 5
+        // below take; rule 4 runs with `same` alone)
         const float dw = mx3(ad3(cA, cB));
         const vec3 Y = vec3(0.299, 0.587, 0.114);
         const float lU = dot(mix(a0, b0, t).rgb, Y);
@@ -635,8 +665,10 @@ void main()
         o.rgb = mix(o.rgb, vec3(0.0, tint, tint), 0.6);
     else if (tinted && !gone && nearUI)
         o.rgb = mix(o.rgb, vec3(tint, 0.0, tint), 0.6);
+#ifndef ABL_NOSEAM
     if (rule == 0 && !nearhud && inA && pt.carried && hole)
         o = seam_feather(o, pt, qB, s, size);
+#endif
     o /= 255.0;
 #ifdef NG_DEBUG_BUILD
     if ((NG_FLAGS & FLAG_VIEW) != 0u) {
@@ -754,5 +786,5 @@ void main()
 #endif
     }
 #endif
-    imageStore(dst, p, o);
+    NG_STORE(p, o);
 }

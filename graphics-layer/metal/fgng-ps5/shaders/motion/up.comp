@@ -25,18 +25,24 @@ layout(set = 0, binding = 1, std430) buffer NgField { uint f[]; } field;
 // those: a depth image's values, 0..1, all pass its test; and the levels filled since only mark empty cells FILLED).
 // With none of the 3 x 3 around o scattered, rule 1 can find nothing: it is not walked (a sky, every texel of it a
 // hole far from anything scattered, read 96 cells each)
-bool scattered_near(ivec2 o)
+// The Mac layer's: which of the nine are scattered, a bit each (bit (dy + 1) * 3 + dx + 1), not only whether one is.
+// A walk in one direction stays in o's cell of level 6 and the next one that way (the two beside too when it goes
+// diagonally): with none of those scattered the direction is not walked either (a sky above roofs walks down, not up
+// and sideways). The same cells are found.
+uint scattered_near(ivec2 o)
 {
     const ivec2 n = (ng.render_size + 63) / 64, c = o >> 6; // level 6's size: halved six times, rounded up
-    bool any_ = false;
+    uint near = 0u;
     for (int dy = -1; dy <= 1; dy++)
         for (int dx = -1; dx <= 1; dx++) {
             const ivec2 q = c + ivec2(dx, dy);
-            if (all(greaterThanEqual(q, ivec2(0))) && all(lessThan(q, n)))
-                any_ = any_ || cell_state(field.f[ng.reach + uint(q.y * n.x + q.x) * 2u + 1u]) == SCATTERED;
+            if (all(greaterThanEqual(q, ivec2(0))) && all(lessThan(q, n)) &&
+                cell_state(field.f[ng.reach + uint(q.y * n.x + q.x) * 2u + 1u]) == SCATTERED)
+                near |= 1u << uint((dy + 1) * 3 + dx + 1);
         }
-    return any_;
+    return near;
 }
+uint near_bit(int dx, int dy) { return 1u << uint((dy + 1) * 3 + dx + 1); }
 
 void main()
 {
@@ -47,7 +53,8 @@ void main()
     if (cell_state(field.f[at + 1u]) != EMPTY)
         return;
     const bool level0 = (ng.flags & FLAG_LEVEL0) != 0u;
-    if (level0 && scattered_near(o)) {
+    const uint near = level0 ? scattered_near(o) : 0u;
+    if (near != 0u) {
         const int OFFS[12] = int[12](1, 2, 3, 4, 6, 8, 11, 16, 22, 32, 45, 64);
         uint hit_m[8];
         float hit_d[8], hit_z[8];
@@ -57,6 +64,8 @@ void main()
         for (int k = 0; k < 8; k++) {
             ivec2 dir = ivec2(k == 0 || k == 4 || k == 5 ? 1 : (k == 1 || k == 6 || k == 7 ? -1 : 0),
                               k == 2 || k == 4 || k == 6 ? 1 : (k == 3 || k == 5 || k == 7 ? -1 : 0));
+            if ((near & (near_bit(0, 0) | near_bit(dir.x, 0) | near_bit(0, dir.y) | near_bit(dir.x, dir.y))) == 0u)
+                continue;
             for (int s = 0; s < 12; s++) {
                 ivec2 q = o + dir * OFFS[s];
                 if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, ng.fine_size)))

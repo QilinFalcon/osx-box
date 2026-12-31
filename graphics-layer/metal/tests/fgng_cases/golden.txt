@@ -1,0 +1,273 @@
+# The frames ps5-fgng's passes made of the cases of tests/gpu_fgng.rs when they were known to be right:
+# <case> <frame> none | <case> <frame> <width>x<height> <sum over the bytes>. Written by FGNG_GOLDEN=write.
+car-followed 0 none
+car-followed 1 608x342 9c67d4067677ef0b
+car-followed 2 608x342 44728a131e5a4f5e
+car-followed 3 608x342 0252f11887b5b121
+car-followed-fast 0 none
+car-followed-fast 1 608x342 a78c951d25ff899b
+car-followed-fast 2 608x342 58c8e2ca21f2b931
+car-followed-fast 3 608x342 d3ac9260fcb2b40c
+car-followed-in-a-bend 0 none
+car-followed-in-a-bend 1 608x342 a5890a91c86cd608
+car-followed-in-a-bend 2 608x342 b2c4f94a3b743c13
+car-followed-in-a-bend 3 608x342 b1b49462e998ecd0
+car-followed-on-a-wall 0 none
+car-followed-on-a-wall 1 608x342 a36f1bfdd9c93f78
+car-followed-on-a-wall 2 608x342 f2cf4b6ad7a16d5e
+car-followed-on-a-wall 3 608x342 3546084d4d1379fd
+corners-of-the-interface 0 none
+corners-of-the-interface 1 608x342 0c70d7e0e2278c89
+corners-of-the-interface 2 608x342 f6ee64d09a009e1e
+corners-of-the-interface 3 608x342 0d871299f54a8132
+depth-in-a-plain-texture 0 none
+depth-in-a-plain-texture 1 608x342 e2b4d7698e641bd8
+depth-in-a-plain-texture 2 608x342 49a792bd1c17efce
+depth-in-a-plain-texture 3 608x342 3bfb9be8f0fe17be
+drive-back 0 none
+drive-back 1 608x342 4c5aa29083de3841
+drive-back 2 608x342 fe53985cc2f2f043
+drive-back 3 608x342 6a111d20c6e1ea0a
+drive-fast 0 none
+drive-fast 1 608x342 25fa6c1fa023e0ab
+drive-fast 2 608x342 b28204c99a883e0f
+drive-fast 3 608x342 a99bc69974329c6e
+drive-forward 0 none
+drive-forward 1 608x342 3e221deba9f79a93
+drive-forward 2 608x342 4431e8d2851d61be
+drive-forward 3 608x342 14868c9f5a94009d
+game-drive-66-shadows-1685 0 none
+game-drive-66-shadows-1685 1 2560x1440 3a7a13aa9aebb0f0
+game-drive-66-shadows-1685 2 2560x1440 6dbd2cc9740b119b
+game-drive-66-shadows-1685 3 2560x1440 02f3d3e1b013640b
+game-drive-66-shadows-1685 4 2560x1440 fc08b1a7bb973ed1
+game-drive-66-shadows-2085 0 none
+game-drive-66-shadows-2085 1 2560x1440 b5d65ed6f64b1dc0
+game-drive-66-shadows-2085 2 2560x1440 00f634f98aec600f
+game-drive-66-shadows-2085 3 2560x1440 0c856e4d7c86a12e
+game-drive-66-shadows-2085 4 2560x1440 16e04b428feabcc5
+game-drive-66-shadows-2485 0 none
+game-drive-66-shadows-2485 1 2560x1440 cd70e18b20b10baa
+game-drive-66-shadows-2485 2 2560x1440 c248d3e76a8b60b8
+game-drive-66-shadows-2485 3 2560x1440 2aa76af00fba1127
+game-drive-66-shadows-2485 4 2560x1440 3048a51cd1d4ff19
+game-drive-67-shadows-1835 0 none
+game-drive-67-shadows-1835 1 2560x1440 5b601750e44a7cc6
+game-drive-67-shadows-1835 2 2560x1440 c64a26fa97695d8e
+game-drive-67-shadows-1835 3 2560x1440 2c58fc0d7b3d64ad
+game-drive-67-shadows-1835 4 2560x1440 155abef9ef2bec2a
+game-drive-67-shadows-2635 0 none
+game-drive-67-shadows-2635 1 2560x1440 77c2ed99ef3ac01b
+game-drive-67-shadows-2635 2 2560x1440 c74ecd755d6e78f6
+game-drive-67-shadows-2635 3 2560x1440 25f4a9ac822a2620
+game-drive-67-shadows-2635 4 2560x1440 bb355aa32e63f431
+game-drive-68-hold-3000 0 none
+game-drive-68-hold-3000 1 2560x1440 a8599acbe9170a2c
+game-drive-68-hold-3000 2 2560x1440 9add78b36e776b43
+game-drive-68-hold-3000 3 2560x1440 cf63649e0794bef9
+game-drive-68-hold-3300 0 none
+game-drive-68-hold-3300 1 2560x1440 36314993d1db0f81
+game-drive-68-hold-3300 2 2560x1440 53b2ddfd6c48073f
+game-drive-68-hold-3300 3 2560x1440 67d5c22efe99713e
+game-drive-68-hold-3600 0 none
+game-drive-68-hold-3600 1 2560x1440 66caf1053df9d5ec
+game-drive-68-hold-3600 2 2560x1440 d69028d9a0aedc6d
+game-drive-68-hold-3600 3 2560x1440 763aee41473148b5
+history-a-frame-without-an-upscale 0 none
+history-a-frame-without-an-upscale 1 608x342 00a39c1ebb0fa934
+history-a-frame-without-an-upscale 2 608x342 135c453dfd2bfae2
+history-a-frame-without-an-upscale 3 none
+history-a-frame-without-an-upscale 4 none
+history-a-frame-without-an-upscale 5 608x342 93aa5904d302cf52
+history-a-frame-without-an-upscale 6 608x342 f3c787121bdc3560
+history-dropped-by-the-game 0 none
+history-dropped-by-the-game 1 608x342 00a39c1ebb0fa934
+history-dropped-by-the-game 2 608x342 135c453dfd2bfae2
+history-dropped-by-the-game 3 none
+history-dropped-by-the-game 4 608x342 969de8bdf8dbbc07
+history-dropped-by-the-game 5 608x342 93aa5904d302cf52
+history-dropped-by-the-game 6 608x342 f3c787121bdc3560
+history-more-frames-than-the-ring 0 none
+history-more-frames-than-the-ring 1 182x103 3f05a89097ba963c
+history-more-frames-than-the-ring 2 182x103 94975fd567fe5d05
+history-more-frames-than-the-ring 3 182x103 63827cb7990ec511
+history-more-frames-than-the-ring 4 182x103 b475b3f917f18de2
+history-more-frames-than-the-ring 5 182x103 0256401264ac7fd7
+history-more-frames-than-the-ring 6 182x103 492d7ec158aa1a6c
+history-more-frames-than-the-ring 7 182x103 92bd687ff421a152
+history-more-frames-than-the-ring 8 182x103 d732baa1a0760525
+history-more-frames-than-the-ring 9 182x103 499b146b045038e0
+history-more-frames-than-the-ring 10 182x103 2421584dd86893b5
+history-more-frames-than-the-ring 11 182x103 d50d862912312ffb
+history-more-frames-than-the-ring 12 182x103 0a395ce1c83353d5
+history-more-frames-than-the-ring 13 182x103 d87368dc8b6211c3
+history-more-frames-than-the-ring 14 182x103 a6a138ff44270bee
+history-more-frames-than-the-ring 15 182x103 fb862321fa3505ed
+history-more-frames-than-the-ring 16 182x103 ab2aebe8293cf7fa
+history-more-frames-than-the-ring 17 182x103 55d086dd3b9c9dc6
+history-more-frames-than-the-ring 18 182x103 0eff48955eebf539
+history-more-frames-than-the-ring 19 182x103 c7bbb7303c373efa
+history-more-frames-than-the-ring 20 182x103 2ac0c1ebd3338f84
+history-more-frames-than-the-ring 21 182x103 77a3686dfc0f2a79
+history-more-frames-than-the-ring 22 182x103 70fdef4280b35e8b
+history-more-frames-than-the-ring 23 182x103 26816e999028bd2c
+history-more-frames-than-the-ring 24 182x103 2f00e96c051c6436
+history-more-frames-than-the-ring 25 182x103 a178fb3e63c9af71
+history-more-frames-than-the-ring 26 182x103 0581552bc5aeed1f
+history-more-frames-than-the-ring 27 182x103 c2abeec356ad007a
+history-more-frames-than-the-ring 28 182x103 5ea4883389622409
+history-more-frames-than-the-ring 29 182x103 3c694ca361076283
+history-more-frames-than-the-ring 30 182x103 ce2e18e37cc8a45c
+history-more-frames-than-the-ring 31 182x103 6739e9436dec87c9
+history-more-frames-than-the-ring 32 182x103 eab4d857300fd095
+history-more-frames-than-the-ring 33 182x103 344f584097d97f9d
+history-more-frames-than-the-ring 34 182x103 24e2ad2697428fc2
+history-more-frames-than-the-ring 35 182x103 9c29465ad319c28a
+history-more-frames-than-the-ring 36 182x103 0d34416c416cc91d
+history-more-frames-than-the-ring 37 182x103 b95718f6ecd0efa9
+history-the-resolution-changes 0 none
+history-the-resolution-changes 1 608x342 00a39c1ebb0fa934
+history-the-resolution-changes 2 none
+history-the-resolution-changes 3 480x270 2eee658803717036
+history-the-resolution-changes 4 480x270 c0800287abeaa208
+history-the-resolution-changes 5 none
+history-the-resolution-changes 6 608x342 f3c787121bdc3560
+history-the-same-back-buffer-twice 0 none
+history-the-same-back-buffer-twice 1 none
+history-the-same-back-buffer-twice 2 608x342 135c453dfd2bfae2
+history-the-same-back-buffer-twice 3 608x342 e3ac7143b41a81bd
+history-the-same-back-buffer-twice 4 608x342 969de8bdf8dbbc07
+history-the-same-back-buffer-twice 5 none
+history-the-same-back-buffer-twice 6 608x342 f3c787121bdc3560
+marks-of-255-in-the-world 0 none
+marks-of-255-in-the-world 1 608x342 f335edb0e284bde9
+marks-of-255-in-the-world 2 608x342 1d9a424667694944
+marks-of-255-in-the-world 3 608x342 e2a746b8c3cc5f4a
+motion-in-other-units 0 none
+motion-in-other-units 1 608x342 475f53d6892bcdff
+motion-in-other-units 2 608x342 e3b7acb9afc197e9
+motion-in-other-units 3 608x342 a84af8bde5df5d5b
+motion-that-is-no-number 0 none
+motion-that-is-no-number 1 608x342 c1ee754b8dd65b84
+motion-that-is-no-number 2 608x342 3e9b501ef45cdff2
+motion-that-is-no-number 3 608x342 1a1bc9e417ab2811
+pan-fast 0 none
+pan-fast 1 608x342 5ab8cd536f35e9ad
+pan-fast 2 608x342 75e32a56123afc3c
+pan-fast 3 608x342 063a4ae030298f44
+pan-fast-up 0 none
+pan-fast-up 1 608x342 aa4bb3e9af3085a3
+pan-fast-up 2 608x342 5ae746a92363cabe
+pan-fast-up 3 608x342 c16696cf8a15e855
+pan-past-half-a-screen 0 none
+pan-past-half-a-screen 1 608x342 9447e40b9ce64cc4
+pan-past-half-a-screen 2 608x342 188343b127185258
+pan-past-half-a-screen 3 608x342 fd7d15a1eeff3324
+pan-slanted 0 none
+pan-slanted 1 608x342 ec7691f608ca16af
+pan-slanted 2 608x342 aa2bcfcc2b96dfb4
+pan-slanted 3 608x342 f55a9752300e7ef5
+pan-slow 0 none
+pan-slow 1 608x342 2048beae220c9289
+pan-slow 2 608x342 bc1b9cb1d0b6c4b6
+pan-slow 3 608x342 4b814557d9689152
+pan-that-speeds-up 0 none
+pan-that-speeds-up 1 608x342 650520fdc1e99598
+pan-that-speeds-up 2 608x342 f914c64a0d05f348
+pan-that-speeds-up 3 608x342 81a2853a01fed0b7
+pan-with-a-still-sky 0 none
+pan-with-a-still-sky 1 608x342 9c84f52e0aafd7c2
+pan-with-a-still-sky 2 608x342 4e3b938525ea03b8
+pan-with-a-still-sky 3 608x342 fd69a217119f3b83
+panels-over-a-drive 0 none
+panels-over-a-drive 1 608x342 ee4a54042c968526
+panels-over-a-drive 2 608x342 734dc4d2cb04406d
+panels-over-a-drive 3 608x342 73894bb59c5d1068
+panels-over-a-pan 0 none
+panels-over-a-pan 1 608x342 4d828ebfa512f2b7
+panels-over-a-pan 2 608x342 3a0f90d8526c7aa5
+panels-over-a-pan 3 608x342 5dbd3517e7d96a70
+roll 0 none
+roll 1 608x342 d5803e014e230aa6
+roll 2 608x342 b53753664bd0cdd7
+roll 3 608x342 654a18d7dc4b634d
+roll-and-drive-on-a-wall 0 none
+roll-and-drive-on-a-wall 1 608x342 958400aeec05d8c0
+roll-and-drive-on-a-wall 2 608x342 ac517ad8db0dad06
+roll-and-drive-on-a-wall 3 608x342 942ed2001decbf91
+size-odd 0 none
+size-odd 1 641x361 53ee8ea85334b2e6
+size-odd 2 641x361 cab6e56a627008b3
+size-odd 3 641x361 2bc62546546da6da
+size-of-another-shape 0 none
+size-of-another-shape 1 608x342 58b17f84f04aca18
+size-of-another-shape 2 608x342 9f3416171674f703
+size-of-another-shape 3 608x342 ecbc3035ccea303a
+size-of-the-picture 0 none
+size-of-the-picture 1 256x144 827ce8c35aac3f12
+size-of-the-picture 2 256x144 2c4f2ed5b02d6d6e
+size-of-the-picture 3 256x144 d20500df4a90e1d4
+size-one-past-a-group 0 none
+size-one-past-a-group 1 609x337 ec6c0868e4cb3e32
+size-one-past-a-group 2 609x337 a7ff6d6e1d733bbf
+size-one-past-a-group 3 609x337 892defc561ebaed8
+size-three-times 0 none
+size-three-times 1 480x270 face930793b184fe
+size-three-times 2 480x270 cc817830022b9245
+size-three-times 3 480x270 4382b6572c7c7527
+size-tiny 0 none
+size-tiny 1 33x18 747c168eaf8b7e2d
+size-tiny 2 33x18 199bd5b5be2ae86b
+size-tiny 3 33x18 90b65b43fb9717e3
+size-upright 0 none
+size-upright 1 243x432 d09a97e5dcad9514
+size-upright 2 243x432 5d7a9999ba02fb33
+size-upright 3 243x432 2fa929c6ba8764cf
+still 0 none
+still 1 608x342 cce0d8ccdea8c98e
+still 2 608x342 cce0d8ccdea8c98e
+still 3 608x342 cce0d8ccdea8c98e
+still-flicker 0 none
+still-flicker 1 608x342 34a2aae81e2f7e34
+still-flicker 2 608x342 f2a4930ab253fbc5
+still-flicker 3 608x342 1d017131ad3e30e6
+still-wall-grain 0 none
+still-wall-grain 1 608x342 11097b177c94910b
+still-wall-grain 2 608x342 76a0b8acd2f21cd6
+still-wall-grain 3 608x342 f350855ef01cadfc
+swarm 0 none
+swarm 1 608x342 ca504c1f752eabd1
+swarm 2 608x342 4e849bc61e8d77fd
+swarm 3 608x342 643a15614dd268ea
+swarm-in-a-fast-pan 0 none
+swarm-in-a-fast-pan 1 608x342 da2000a62b8f6c9c
+swarm-in-a-fast-pan 2 608x342 5f1d669337afd47e
+swarm-in-a-fast-pan 3 608x342 52ed8bebe0a8e3d4
+thin-things 0 none
+thin-things 1 608x342 6fc4ed52d757c89e
+thin-things 2 608x342 153ec75786a03a76
+thin-things 3 608x342 371c6aa958cd4256
+thing-as-far-as-the-road 0 none
+thing-as-far-as-the-road 1 608x342 91a007d6ddd00012
+thing-as-far-as-the-road 2 608x342 861e30cd1fbf1a78
+thing-as-far-as-the-road 3 608x342 a4d10421694b0017
+things-cross-a-pan 0 none
+things-cross-a-pan 1 608x342 b6e8bbf025550ac5
+things-cross-a-pan 2 608x342 66b21a9e58f26035
+things-cross-a-pan 3 608x342 bfe468d1865352e0
+things-cross-a-still-ground 0 none
+things-cross-a-still-ground 1 608x342 0a3cc250f5b376b1
+things-cross-a-still-ground 2 608x342 816613d867fdc419
+things-cross-a-still-ground 3 608x342 406301c73eafac86
+things-leave-by-every-edge 0 none
+things-leave-by-every-edge 1 608x342 b8247144d9d2e33e
+things-leave-by-every-edge 2 608x342 6957b693fd3b636a
+things-leave-by-every-edge 3 608x342 c26ccb8044fba25a
+things-that-speed-up 0 none
+things-that-speed-up 1 608x342 7dded7ccd5f66cf4
+things-that-speed-up 2 608x342 bdf4aabfbaedddb5
+things-that-speed-up 3 608x342 606a87d192143347
+wall-of-one-depth-two-ways 0 none
+wall-of-one-depth-two-ways 1 608x342 e0d5ff9cdad14aaf
+wall-of-one-depth-two-ways 2 608x342 da971b612c3e0748
+wall-of-one-depth-two-ways 3 608x342 e1146afbec8f7074

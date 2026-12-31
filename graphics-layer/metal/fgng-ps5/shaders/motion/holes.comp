@@ -12,8 +12,22 @@
 
 layout(local_size_x = 8, local_size_y = 8) in;
 layout(set = 0, binding = 1, std430) readonly buffer NgSnap { uint data[]; } snap;
-layout(set = 0, binding = 2, std430) readonly buffer NgKeys { uint k[]; } keys;
 layout(set = 0, binding = 3, std430) buffer NgField { uint f[]; } field;
+// The Mac layer's: where a hole's new motion and depth go. The 16 cells a hole looks at can be holes of this same
+// pass: written into the field, their new values were read by some threads and their old by others, as the GPU
+// happened to run them (another picture from the same planes at each run). The field keeps what the pyramid left,
+// which is what every thread reads, and only the cell's state says it was aimed anew (REAIMED). The dilated copy is
+// free by now: the scatter of the one frame added to a game frame here was its last reader.
+layout(set = 0, binding = 4, std430) writeonly buffer NgDil { uint d[]; } dil;
+// The Mac layer's: the player's car for the resolve's hold, found here once a frame (car.glsl)
+layout(set = 0, binding = 5, std430) writeonly buffer NgUiState { uint w[]; } uist;
+
+float depth_of(uint slot, ivec2 r)
+{
+    r = clamp(r, ivec2(0), ng.render_size - 1);
+    return uintBitsToFloat(snap.data[slot + uint(r.y * ng.render_size.x + r.x) * 2u + 1u]);
+}
+#include "car.glsl"
 
 bool a_shows(ivec2 o, vec2 m, float depth)
 {
@@ -28,10 +42,17 @@ void main()
     ivec2 o = ivec2(gl_GlobalInvocationID.xy);
     if (any(greaterThanEqual(o, ng.render_size)) || (ng.flags & FLAG_PREV) == 0u)
         return;
+    if (o == ivec2(0)) {
+        float car_depth;
+        const ivec2 car = car_texel(car_depth);
+        uist.w[ST_CAR] = uint(car.x);
+        uist.w[ST_CAR + 1u] = uint(car.y);
+        uist.w[ST_CAR + 2u] = floatBitsToUint(car_depth);
+    }
     const uint i = uint(o.y * ng.render_size.x + o.x);
-    if (keys.k[i] != 0u)
-        return; // not a hole
     uint w = field.f[i * 2u + 1u];
+    if (cell_state(w) == SCATTERED)
+        return; // not a hole
     if (cell_state(w) == EMPTY || a_shows(o, unpackHalf2x16(field.f[i * 2u]), cell_depth(w)))
         return;
     uint bm = 0u;
@@ -50,7 +71,8 @@ void main()
         }
     }
     if (found) {
-        field.f[i * 2u] = bm;
-        field.f[i * 2u + 1u] = cell_word(bz, SCATTERED);
+        dil.d[i * 2u] = bm;
+        dil.d[i * 2u + 1u] = cell_word(bz, SCATTERED);
+        field.f[i * 2u + 1u] = (w & ~3u) | REAIMED;
     }
 }

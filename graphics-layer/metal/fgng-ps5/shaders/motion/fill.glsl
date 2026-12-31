@@ -13,7 +13,7 @@
 //   a still place  A and B show the same thing here, still in both, while the field moves: something only
 //                  passes over between the two frames. The place keeps its own vector.
 // And NG's own (the setting pan_fix, 64; ps5-mvfg has not): the dilation's ring, below.
-// Needs: snap / keys / field, motion_of(), depth_of(), metres(), px(), mx3(), ad3().
+// Needs: snap / field, motion_of(), depth_of(), metres(), px(), mx3(), ad3().
 
 struct Point {
     vec2 m;        // the motion used, render pixels
@@ -46,7 +46,12 @@ void fill_fix(inout Point pt, ivec2 p, ivec2 r, float t, float s, vec2 size, vec
     // band (normalize() of it always walked up-left, and the band then threw A's sample out or kept the place
     // unwarped); and a gradient from a tap that reads it is no gradient. Sky holes take the pyramid's motion then
     const bool skyFix = (NG_FLAGS & FLAG_SKY_BAND) != 0u;
+    // (ABL_*: for timing a part's cost only, as in resolve.comp: the picture is not the frame then)
+#ifdef ABL_NOBAND
+    if (false) {
+#else
     if (pt.hole && dot(mB0, mB0) > 64.0 && !(skyFix && no_motion(mB0))) {
+#endif
         const vec2 d = normalize(mB0) * 12.0;
         const vec2 qBt = c - (1.0 - t) * mB0;
         const bool offB = !on_screen(qBt, size);
@@ -57,7 +62,7 @@ void fill_fix(inout Point pt, ivec2 p, ivec2 r, float t, float s, vec2 size, vec
                 break;
             const ivec2 rq = clamp(ivec2(q / s), ivec2(0), ng.render_size - 1);
             const uint cell = uint(rq.y * ng.render_size.x + rq.x);
-            if (keys.k[cell] == 0u)
+            if (cell_state(field.f[cell * 2u + 1u]) != SCATTERED)
                 continue;
             // the nearest scattered texel inward along B's vector
             const vec2 me = unpackHalf2x16(field.f[cell * 2u]) * s;
@@ -105,7 +110,11 @@ void fill_fix(inout Point pt, ivec2 p, ivec2 r, float t, float s, vec2 size, vec
             break;
         }
     }
+#ifdef ABL_NOLAND
+    if (false) {
+#else
     if (pt.hole && !pt.band) {
+#endif
         // the A pixel that lands here: q = c + t * mA(q), three steps
         vec2 mm = mA0;
         bool inside = true;
