@@ -20,6 +20,12 @@
 !/xbox-host/
 !/xbox-host/**
 
+# Others' work we build on, as they released it: the FSR 4 port with its model.
+!/third-party/
+!/third-party/fsr4/
+!/third-party/fsr4/README.md
+!/third-party/fsr4/fsr4-mac-v4.7-crossover.zip
+
 # Beside these lie recordings and pictures at times, so only sources.
 !/prototypes/
 !/prototypes/**/
