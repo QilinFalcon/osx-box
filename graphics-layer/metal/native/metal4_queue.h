@@ -43,8 +43,12 @@ API_AVAILABLE(macos(26.0))
 - (void)giveBack:(nonnull id<MTLAllocation>)allocation;
 
 - (nullable SeamsOpenCommandBuffer *)openCommandBuffer;
-// Ends and commits it, and returns the number of the commit.
+// Commits it and returns the number of the commit. The GPU has it at the latest a millisecond later, or when
+// somebody waits for the commit.
 - (uint64_t)commit:(nonnull SeamsOpenCommandBuffer *)open;
+// A list that was committed may still stand in an open command buffer, for the next list to follow it there
+// (`listsInACommandBuffer` in the .m). This hands that buffer to the GPU now.
+- (void)handOverWhatWaits;
 // Ends it without a commit: nothing of it runs.
 - (void)discard:(nonnull SeamsOpenCommandBuffer *)open;
 

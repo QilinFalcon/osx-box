@@ -84,6 +84,8 @@ impl Rays {
         if standing.is_some_and(|standing| standing.built_of == built_of) {
             self.counts.top_levels_left += 1;
             self.counts.instances_left += instances.len() as u64;
+            // Its bytes name the structures that stand now: it is as good as built of them.
+            self.a_top_level_is_built(base, target);
             return Ok(());
         }
         let ready = piece
@@ -137,6 +139,7 @@ impl Rays {
         }
         self.counts.top_levels_built += 1;
         self.counts.instances_built += instances.len() as u64;
+        self.a_top_level_is_built(base, target);
         Ok(())
     }
 }

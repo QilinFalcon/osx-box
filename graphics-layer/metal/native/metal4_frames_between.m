@@ -1,3 +1,4 @@
+#import "metal4_memory_tally.h"
 #import "metal4_frames_between.h"
 #import "metal4_frames_between_own.h"
 #import "metal4_frames_between_flow.h"
@@ -183,6 +184,7 @@ static bool hasTheUsage(id<MTLTexture> texture, MTLTextureUsage asked) { return 
     descriptor.usage = usage;
     descriptor.storageMode = MTLStorageModePrivate;
     id<MTLTexture> texture = [_device newTextureWithDescriptor:descriptor];
+    seamsMemoryNote(SeamsMemoryFramesBetween, texture, _device, texture.allocatedSize);
     if (texture) [_queue makeResident:texture];
     return texture;
 }
@@ -604,6 +606,7 @@ static void dispatchOver(id<MTL4ComputeCommandEncoder> encoder, id<MTLComputePip
                            ^id<MTLTexture>(MTLPixelFormat format, NSUInteger w, NSUInteger h) { return [self textureOf:format width:w height:h usage:written inPlaceOf:nil]; },
                            ^id<MTLBuffer>(NSUInteger length, bool shared) {
                                id<MTLBuffer> buffer = [self->_device newBufferWithLength:length options:shared ? MTLResourceStorageModeShared : MTLResourceStorageModePrivate];
+                               seamsMemoryNote(SeamsMemoryFramesBetween, buffer, self->_device, buffer.allocatedSize);
                                if (buffer) [self->_queue makeResident:buffer];
                                return buffer;
                            },
@@ -726,6 +729,30 @@ static void dispatchOver(id<MTL4ComputeCommandEncoder> encoder, id<MTLComputePip
     return _interpolator;
 }
 
+// No frame between is made (F10's third way): the textures of our own interpolator go back, about 80 MiB at
+// 2560 x 1440. Each is made again by its first use, and the tables are written from them in every frame, so the
+// way back needs nothing. Given back through the queue: a list on its way to the GPU may still read them.
+- (void)letGoOfOurOwnTextures {
+    if (!_ownMade && !_ownDilatedMotion[0]) return;
+    id<MTLTexture> __strong *single[] = {&_ownMade, &_ownPictureBefore, &_ownWeights, &_ownMaskTexture,     &_ownDilatedMotion[0],
+                                         &_ownDilatedMotion[1], &_ownDilatedDistance[0], &_ownDilatedDistance[1]};
+    for (size_t at = 0; at < sizeof single / sizeof *single; at++) {
+        if (*single[at]) [_queue giveBack:*single[at]];
+        *single[at] = nil;
+    }
+    for (int level = 0; level < SEAMS_OWN_BETWEEN_VECTOR_LEVELS; level++) {
+        if (_ownVectors[level]) [_queue giveBack:_ownVectors[level]];
+        _ownVectors[level] = nil;
+    }
+    for (int level = 0; level < SEAMS_OWN_BETWEEN_COLOUR_LEVELS; level++) {
+        if (_ownColours[level]) [_queue giveBack:_ownColours[level]];
+        _ownColours[level] = nil;
+    }
+    _ownLastPicture = nil;
+    _ownCopyStands = false;
+    _ownHistory = false;
+}
+
 - (nullable id<MTLTexture>)encodeTheFrameBefore:(id<MTLTexture>)picture
                                              in:(id<MTL4CommandBuffer>)commandBuffer
                                         results:(_Atomic(uint64_t) *)results {
@@ -743,6 +770,7 @@ static void dispatchOver(id<MTL4ComputeCommandEncoder> encoder, id<MTLComputePip
         _somethingIsKept = false;
         _ownHistory = false;
         _aPictureWasLeftOut = true;
+        [self letGoOfOurOwnTextures];
         counted(results, GRAPHICS_LAYER_BETWEEN_NOTHING_KEPT);
         return nil;
     }

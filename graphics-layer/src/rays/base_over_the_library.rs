@@ -23,6 +23,9 @@ use graphics_layer_metal::list::{BufferHandle, Command, ListRecorder, UploadOffs
 use graphics_layer_metal::native_library::{NativeLibrary, SharedBuffer, Work};
 use graphics_layer_metal::ray_structures::{MadeStructure, StructureHandle, StructureMaker, StructureShape, StructureSizes};
 use graphics_layer_metal::fast_hash::{Set as HashSet};
+use graphics_layer_metal::library_memory::{TILE_BYTE_COUNT, TilesMapped};
+use std::ptr::NonNull;
+use std::sync::{Mutex, PoisonError};
 
 /// The game's memory as the GPU has it: of whoever keeps the layer's memory over the game's
 /// pages.
@@ -42,8 +45,31 @@ impl<M: GameMemoryOnTheGpu + ?Sized> GameMemoryOnTheGpu for Box<M> {
 }
 
 /// What makes and gives back on the device: the native library in the game.
+/// Steps of a stepped buffer whose memory is made and which the buffer does not show yet: the queue maps them
+/// before its next commit (`map_the_steps_that_wait`), where nothing is committed at the same time. A list that
+/// names a step is recorded after the step was made, so it is committed behind the mapping.
+static STEPS_TO_MAP: Mutex<Vec<(BufferHandle, BufferHandle, TilesMapped)>> = Mutex::new(Vec::new());
+
+/// Called by the queue before everything it commits.
+pub fn map_the_steps_that_wait(library: &NativeLibrary) {
+    let waiting = std::mem::take(&mut *STEPS_TO_MAP.lock().unwrap_or_else(PoisonError::into_inner));
+    for (stepped, memory, tiles) in waiting {
+        // SAFETY: both were made by this library and are never given back.
+        if !unsafe { library.map_tiles(stepped, Some(memory), &[tiles]) } {
+            eprintln!("layer: ERROR: a step of a stepped buffer was not mapped ({tiles:?})");
+        }
+    }
+}
+
 pub trait Device: StructureMaker {
     fn make_shared_buffer(&mut self, byte_count: u64) -> Option<SharedBuffer>;
+    /// As `Base::make_stepped_buffer` and `Base::make_step`. Neither is ever given back.
+    fn make_stepped_buffer(&mut self, _byte_count: u64) -> Option<(BufferHandle, GpuAddress)> {
+        None
+    }
+    fn make_step(&mut self, _stepped: BufferHandle, _first_byte: u64, _byte_count: u64) -> Option<NonNull<u8>> {
+        None
+    }
     /// # Safety
     /// `allocation` is the number of a handle this device made and has not been given back,
     /// and no list that is not committed names it.
@@ -54,6 +80,30 @@ pub trait Device: StructureMaker {
 impl Device for NativeLibrary {
     fn make_shared_buffer(&mut self, byte_count: u64) -> Option<SharedBuffer> {
         NativeLibrary::make_shared_buffer(self, byte_count)
+    }
+
+    fn make_stepped_buffer(&mut self, byte_count: u64) -> Option<(BufferHandle, GpuAddress)> {
+        if byte_count % TILE_BYTE_COUNT != 0 || byte_count > self.longest_range_of_addresses() {
+            return None;
+        }
+        let made = self.range_of_addresses(byte_count)?;
+        Some((made.buffer, made.gpu_address))
+    }
+
+    fn make_step(&mut self, stepped: BufferHandle, first_byte: u64, byte_count: u64) -> Option<NonNull<u8>> {
+        if first_byte % TILE_BYTE_COUNT != 0 || byte_count % TILE_BYTE_COUNT != 0 {
+            return None;
+        }
+        let memory = self.section(byte_count)?;
+        // SAFETY: a buffer this library just made.
+        unsafe { self.make_resident(memory.handle.0) };
+        let tiles = TilesMapped {
+            first_tile: first_byte / TILE_BYTE_COUNT,
+            tile_count: byte_count / TILE_BYTE_COUNT,
+            first_tile_in_the_section: 0,
+        };
+        STEPS_TO_MAP.lock().unwrap_or_else(PoisonError::into_inner).push((stepped, memory.handle, tiles));
+        Some(memory.bytes)
     }
 
     unsafe fn give_back(&mut self, allocation: u64) {
@@ -134,6 +184,14 @@ impl<D: Device, M: GameMemoryOnTheGpu> StructureMaker for BaseOverTheLibrary<D, 
 impl<D: Device, M: GameMemoryOnTheGpu> Base for BaseOverTheLibrary<D, M> {
     fn resident(&mut self, _: ListOfTheGame, range: GameRange, how: UseOnTheGpu) -> Option<GpuAddress> {
         self.memory_on_the_gpu.resident(range, how)
+    }
+
+    fn make_stepped_buffer(&mut self, byte_count: u64) -> Option<(BufferHandle, GpuAddress)> {
+        self.device.make_stepped_buffer(byte_count)
+    }
+
+    fn make_step(&mut self, stepped: BufferHandle, first_byte: u64, byte_count: u64) -> Option<NonNull<u8>> {
+        self.device.make_step(stepped, first_byte, byte_count)
     }
 
     fn make_buffer(&mut self, byte_count: u64) -> Option<LayerBuffer> {

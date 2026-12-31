@@ -1,3 +1,4 @@
+#import "metal4_memory_tally.h"
 #import "library.h"
 #import <QuartzCore/CABase.h>
 #import <pthread.h>
@@ -194,6 +195,7 @@ static void makeRayStructure(SeamsLibraryRayStructure *asked) {
     if (!queue || !asked->byteCount || !graphics_layer_metal4_device_builds_ray_structures(device)) return;
     id<MTLAccelerationStructure> made = [device newAccelerationStructureWithSize:asked->byteCount];
     if (!made) return;
+    seamsMemoryNote(SeamsMemoryRayStructures, made, device, made.size);
     [queue makeResident:made];
     asked->resourceId = made.gpuResourceID._impl;
     asked->structure = (uint64_t)CFBridgingRetain(made);
@@ -207,6 +209,7 @@ static void makeSharedBuffer(SeamsLibrarySharedBuffer *asked) {
     // Metal hands out a new buffer zeroed.
     id<MTLBuffer> made = [device newBufferWithLength:asked->byteCount options:MTLResourceStorageModeShared];
     if (!made) return;
+    seamsMemoryNote(SeamsMemorySharedBuffers, made, device, made.allocatedSize);
     [queue makeResident:made];
     asked->gpuAddress = made.gpuAddress;
     asked->bytes = (uint64_t)made.contents;

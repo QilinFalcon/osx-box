@@ -46,8 +46,7 @@ impl Rays {
         let structure_byte_count = compacted_byte_count.unwrap_or(standing.structure_byte_count);
         let triangles = self
             .pool
-            .ranges
-            .take(u64::from(standing.triangles.byte_count))
+            .take(base, u64::from(standing.triangles.byte_count))
             .ok_or(Refusal::PoolFull)?;
         let Some(structure) = base.make_structure(structure_byte_count) else {
             self.pool.ranges.give_back_after(triangles, Moment::BEFORE_ALL_LISTS);

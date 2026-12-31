@@ -84,9 +84,17 @@ Usable without touching streaming (all in binja, RENDER-PIPELINE section 21 and 
 
 Not usable as fact: the path between the mip request and the file read (not traced), and anything measured on the M1.
 
+## The pool of targets above sga (read in the code, 30 Dec)
+
+- A pooled texture is made through `0x140CC2520` / `0x141647940` with a first word that packs two frame stages: low 16 bits = first stage, high 16 bits = last stage (for example `0x50004F`). 0 means not pooled; a global byte (`0x14A943A03`) turns pooling off altogether.
+- `0x141DEFED0` makes the texture without memory and hangs a record on it: texture +0x30 is a chain of nodes (word 0 = next | kind in the low 3 bits). The node of kind 2 holds first stage at +8, last stage at +0xC, a "memory is set" byte at +0x10, the pool at +0x11, its index at +0x12, and after the layout a count at +0x14 with the textures it shares pages with from +0x18. A kind 2 node made for a texture outside the pool (`0x14146F230`) has stages 0 and 0xFFFFFFFF and pool 0xFF.
+- The layout is `0x142473850` -> `0x142473E20`, one run per pool (pools at `0x1475EAE98`, 0x48 bytes each). It rounds every size up to 64 KiB, reserves addresses for the SUM of all textures (each texture has addresses of its own), then walks the stages from lowest to highest: a texture whose first stage is now takes free 64 KiB physical pages from a bitmap, one by one and in no order, and each is mapped at the texture's address with `XMemMapPhysicalPages` (`0x142474660`); after that the textures whose last stage is now give their pages back. So two textures with stages [a,b] and [c,d] share pages only when b < c or d < a.
+- Then the memory is handed to sga: `0x14131A270(texture, {0, 0, address, size, 0})` -> texture create `0x14193DE10` with given memory. The size word is the texture's size rounded to 64 KiB.
+- Last, for every texture the list of textures with a common physical page is written to its kind 2 node (`0x14146F230`); this is the list the barrier code moves to "end of life" when a new owner starts.
+- What this means for the layer: the game's addresses say nothing about which bytes are shared. The layer reads the stages and lays the textures out itself by the same rule.
+
 ## Unproven
 - How many textures take each branch of `texture_create` in play: no run counts it.
-- Where the given memory of pool targets comes from above sga.
 - Whether the overlap list is complete for every pair that shares pages. The hand-over comparison says the state rules hold; it does not show that the list matches the host's page view. A counted comparison of the two would settle it.
 - Whether a GPU-only target is ever read by the CPU in place. WinMac's water case shows it happens for compute-written textures; such a texture must stay the host's until read-back is designed.
 - Whether Metal lets a texture made by us be used by the host's encoders without further bridge state (residency, its retain lists): read in neither bridge.

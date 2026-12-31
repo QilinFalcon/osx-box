@@ -4,6 +4,7 @@
 //!   function was called), `input.txt` (what the controller did and how often the game took
 //!   it), again every few seconds and once more at the end;
 //! - `used_without_pages.txt`, at the end (`memory::edge`);
+//! - `pool_use.txt`, a picture of the physical pages in use every few seconds, where `HOST_POOL_USE` is set;
 //! - `stops/`, a file for each place in the program where a fault was first seen, for the call
 //!   by which the game ended itself, and for each function that a thread did not come back from
 //!   for five seconds, with the stack of that thread (`the_stop`).
@@ -64,10 +65,25 @@ unsafe extern "system" fn see_a_fault(fault: *mut EXCEPTION_POINTERS) -> i32 {
         const A_WRITE: usize = 1;
         if (kind, address) == (A_WRITE, 0) {
             the_game_stopped_itself();
+        } else if record.ExceptionCode == EXCEPTION_ACCESS_VIOLATION {
+            where_the_other_threads_stand(&stops(folder).join(format!("{at:x} threads.txt")));
         }
         write_down_the_end();
     }
     EXCEPTION_CONTINUE_SEARCH
+}
+
+/// A fault in the game's data is often the doing of another thread, which took away what this one read: where
+/// each of the game's other threads stands at that moment, with the calls it is in.
+fn where_the_other_threads_stand(file: &Path) {
+    // SAFETY: asks for a number.
+    let this = unsafe { GetCurrentThreadId() };
+    let first = (THREAD_OF_THE_WINDOW.load(Ordering::Relaxed), "the first".to_string());
+    let others = std::iter::once(first).chain(graphics_layer::live::threads_of_the_game::known()).filter(|(number, _)| *number != 0 && *number != this);
+    let text: String = others.filter_map(|(number, name)| Some(format!("{name} {number:04x}\n{}", the_stop::short_stack(number)?))).collect();
+    if let Err(why) = std::fs::write(file, text) {
+        eprintln!("host: where the other threads stand cannot be written: {why}");
+    }
 }
 
 /// The game writes to address 0 where it gives up, also on a thread that only looks after the
@@ -133,6 +149,21 @@ pub fn write_down() {
     // One at a time; at the end of the process a thread that is gone may have held the lock.
     static WRITTEN: Mutex<()> = Mutex::new(());
     let (Ok(_one), Some(folder)) = (WRITTEN.try_lock(), FOLDER.get()) else { return };
+    if std::env::var_os("HOST_POOL_USE").is_some() {
+        use std::io::Write;
+        let lines = crate::memory::edge::pool_use();
+        if let (false, Ok(mut file)) = (lines.is_empty(), std::fs::File::options().create(true).append(true).open(folder.join("pool_use.txt"))) {
+            let _ = writeln!(file, "{}\n{lines}", super::pool_size::the_pager_says());
+        }
+        // Reads the whole pool: every twentieth time only. The game is closed from outside, so nothing is written at its end.
+        static TIMES: AtomicU32 = AtomicU32::new(0);
+        if TIMES.fetch_add(1, Ordering::Relaxed) % 20 == 19 {
+            let _ = std::fs::write(folder.join("pool_written.txt"), crate::memory::edge::pool_written());
+            if std::env::var_os("HOST_COMMITS_WRITTEN").is_some() {
+                let _ = std::fs::write(folder.join("commits_written.txt"), crate::memory::edge::commits_written());
+            }
+        }
+    }
     let calls = format!("{}\n{}", calls::edge::counted(), calls::edge::told(calls::CALL_COUNT, None));
     for (name, report) in [
         ("refusals", refusals::report()),

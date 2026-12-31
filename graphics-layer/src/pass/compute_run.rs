@@ -36,6 +36,12 @@ use graphics_layer_metal::list::{Barrier, BarrierScope, Command, ListRecorder, P
 use graphics_layer_metal::render_pass::TextureHandle;
 use graphics_layer_metal::stages::{Stages, Visibility};
 
+/// Set once textures of the layer lie at places they share (`live::target_textures_of_the_layer`, `takes_turns`):
+/// a texture the layer made has then no longer one owner of its memory, and the plain wait between dispatches does
+/// not show a dispatch what another wrote through the texture it shares with (run memory-x-9: squares of 128
+/// texels with what was there before).
+pub static TEXTURES_SHARE_MEMORY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NotRecorded {
     /// The list's upload bytes cannot take these argument bytes as well: the run is full.
@@ -396,7 +402,7 @@ impl ComputeRun {
     fn wait(&mut self, after_stages: Stages, before_stages: Stages) {
         self.record_what_runs_side_by_side();
         let between_dispatches = after_stages == Stages::DISPATCH && before_stages == Stages::DISPATCH;
-        let visibility = match between_dispatches && !self.written_at_other_addresses {
+        let visibility = match between_dispatches && !self.written_at_other_addresses && !TEXTURES_SHARE_MEMORY.load(std::sync::atomic::Ordering::Relaxed) {
             true => Visibility::Device,
             false => Visibility::DeviceAndResourceAlias,
         };

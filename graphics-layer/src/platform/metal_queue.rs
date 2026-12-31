@@ -141,6 +141,7 @@ impl OneQueue {
     /// Commits `works`, which the frame book has heard of; `timed`: the place of the first
     /// among the pieces of a frame it writes down whole.
     pub(super) fn commit_pieces(&self, works: &[Work], timed: Option<usize>, handed_in_at: Instant) -> Option<CommitNumber> {
+        crate::rays::base_over_the_library::map_the_steps_that_wait(&self.library);
         if let Some(told) = self.before_a_commit.get() {
             told();
         }

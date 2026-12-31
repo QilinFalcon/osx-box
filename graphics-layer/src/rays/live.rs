@@ -30,6 +30,18 @@ use std::sync::{Mutex, MutexGuard, PoisonError, RwLock};
 /// at 276 MiB in the city and about 360 MiB with the largest profile, in the same form
 /// (its notes; not measured here). A bottom level that finds no room is refused and counted.
 pub const POOL_BYTE_COUNT: u32 = 512 << 20;
+/// The pool is the GPU's whole from its first use, so it is no larger than the game needs. As the smaller console
+/// (`HOST_CONSOLE=s`) the game reached 109 MiB of it in the city (run memory-17, 30 Dec, the row "MiB of the pool of
+/// triangles ever reached" of the layer's report): half is kept for it. `GRAPHICS_LAYER_RAY_POOL_MIB` says another size.
+fn pool_byte_count() -> u32 {
+    let asked = std::env::var("GRAPHICS_LAYER_RAY_POOL_MIB").ok().and_then(|value| value.parse::<u32>().ok());
+    let as_the_smaller_console = std::env::var("HOST_CONSOLE").is_ok_and(|value| value == "s");
+    match asked {
+        Some(mib @ 16..=2048) => mib << 20,
+        _ if as_the_smaller_console => POOL_BYTE_COUNT / 2,
+        _ => POOL_BYTE_COUNT,
+    }
+}
 /// What the builds of one call share. A build that needs more than all of it is refused and
 /// counted; not measured in the running game.
 pub const SCRATCH_BYTE_COUNT: u64 = 64 << 20;
@@ -100,7 +112,7 @@ impl Live {
 pub fn turn_on(mut base: Box<dyn Base + Send>, memory: Box<dyn GameMemory + Send>, structure_named_by: StructureNamedBy) -> bool {
     let mut live = live();
     if live.is_none() {
-        *live = Rays::new(&mut *base, POOL_BYTE_COUNT, SCRATCH_BYTE_COUNT).map(|rays| Live {
+        *live = Rays::new(&mut *base, pool_byte_count(), SCRATCH_BYTE_COUNT).map(|rays| Live {
             rays,
             base,
             memory,
@@ -281,7 +293,20 @@ pub fn report() -> Option<StageReport> {
     let Live { rays, .. } = live.as_ref()?;
     Some(StageReport {
         name: "ray structures of the layer".to_string(),
-        counts: counts_in_words(&rays.counts(), rays.structures().count()),
+        counts: {
+            let (reached, free) = rays.pool_reached_and_free();
+            let mut rows = counts_in_words(&rays.counts(), rays.structures().count());
+            rows.push(("MiB of the pool of triangles ever reached", reached >> 20));
+            rows.push(("MiB of the pool of triangles free now", free >> 20));
+            rows.push(("MiB of the pool of triangles with memory behind them", rays.pool_bytes_with_memory() >> 20));
+            let (compacted, saved) = rays.compacted_unasked();
+            rows.push(("bottom levels compacted without the game's asking", compacted));
+            rows.push(("MiB that freed", saved));
+            let (refitted, others) = rays.structures().mib_of_bottom_levels();
+            rows.push(("MiB of bottom levels standing that may be refitted", refitted));
+            rows.push(("MiB of bottom levels standing that are never refitted", others));
+            rows
+        },
         first_difference: updates_of_nothing_in_words(rays.first_updates_of_nothing()),
     })
 }

@@ -1,3 +1,4 @@
+#import "metal4_memory_tally.h"
 #import "metal4_heap_textures.h"
 
 // Four numbers of 32 bits a texel, in each kind.
@@ -38,6 +39,7 @@ id<MTLTexture> seamsMakeTextureOfNothing(id<MTLDevice> device, SeamsHeapTextureS
     descriptor.storageMode = ofSamples ? MTLStorageModePrivate : MTLStorageModeShared;
     descriptor.hazardTrackingMode = MTLHazardTrackingModeUntracked;
     id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
+    seamsMemoryNote(SeamsMemoryHeapTextures, texture, device, texture.allocatedSize);
     if (!texture) {
         *status = SeamsHeapTextureRefusedByTheDevice;
         return nil;

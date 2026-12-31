@@ -31,6 +31,7 @@ pub mod bottom_levels;
 pub mod builder;
 pub mod builder_formats;
 pub mod calls_that_belong_together;
+pub mod compacted_unasked;
 pub mod copies;
 pub mod instances;
 pub mod live;

@@ -1,7 +1,7 @@
 //! The functions of `xmem` as the game calls them, and the process's memory behind them.
 use super::kinds::{Asked, Attributes, PAGE_64K, asked_of_windows};
 use super::physical_pages::{NO_PAGE, NoPages, PhysicalPages, Run};
-use super::{Bytes, Listener};
+use super::{Bytes, Listener, history};
 use crate::native;
 use crate::refusals::{give_up, refuse};
 use host_native::{CountUsed, Entry, ShowNothing, ShowPages};
@@ -146,7 +146,10 @@ pub unsafe extern "system" fn FreeVirtualMemory(address: *mut c_void, byte_count
     if let Some((bytes, views)) = goes {
         told(|listener| (listener.taken_away)(bytes));
         // The pages leave these addresses before Windows frees them.
-        views.into_iter().for_each(|view| _ = show_nothing(view));
+        views.into_iter().for_each(|view| {
+            history::note(view, history::Done::Hidden);
+            _ = show_nothing(view);
+        });
         with_memory(let_go);
     }
     // SAFETY: as the caller says.
@@ -197,6 +200,125 @@ pub fn used_without_pages() -> String {
     format!("{all:#x} bytes were used and show no pages\n{}", found.iter().map(line).collect::<String>())
 }
 
+/// How much of each section of physical pages the game shows somewhere, in stretches of 64 MiB: one line a
+/// section, a digit a stretch (0 for none of it, 9 for nearly all, `#` for all). Empty while the game is in a call.
+pub fn pool_use() -> String {
+    const STRETCH: u32 = 1024;
+    let Ok(memory) = MEMORY.try_lock() else { return String::new() };
+    let Some(memory) = memory.as_ref() else { return String::new() };
+    let line = |(page_count, by_stretch): (u32, Vec<u32>)| {
+        let shown: u32 = by_stretch.iter().sum();
+        let empty = by_stretch.iter().filter(|shown| **shown == 0).count();
+        let digit = |shown: &u32| if *shown >= STRETCH { '#' } else { char::from(b'0' + (*shown * 10 / STRETCH) as u8) };
+        let picture: String = by_stretch.iter().map(digit).collect();
+        format!("{} MiB, shown {} MiB, {} of {} stretches of 64 MiB empty: {picture}\n", page_count / 16, shown / 16, empty, by_stretch.len())
+    };
+    memory.pages.shown_by_stretch(STRETCH).into_iter().map(line).collect()
+}
+
+/// How much of each section of physical pages was ever written, in stretches of 64 MiB, as `pool_use`: a page of
+/// 64 KiB that is all zeros was most likely never used by anybody (the game's targets lie in such pages, and the
+/// layer draws into textures of its own). Reads every byte of the sections, a second or two: for the end of a run.
+pub fn pool_written() -> String {
+    const STRETCH: usize = 1024;
+    let sections = match MEMORY.try_lock() {
+        Ok(memory) => memory.as_ref().map(|memory| memory.pages.sections()).unwrap_or_default(),
+        Err(_) => return String::new(),
+    };
+    let line = |(at, page_count): (u64, u32)| {
+        // SAFETY: a section the game was given; the game frees none in a run, and this is read at its end.
+        let bytes = unsafe { std::slice::from_raw_parts(at as *const u64, page_count as usize * (PAGE_64K as usize / 8)) };
+        let written: Vec<bool> = bytes.chunks(PAGE_64K as usize / 8).map(|page| page.iter().any(|word| *word != 0)).collect();
+        let by_stretch: Vec<usize> = written.chunks(STRETCH).map(|pages| pages.iter().filter(|page| **page).count()).collect();
+        let all: usize = by_stretch.iter().sum();
+        let empty = by_stretch.iter().filter(|written| **written == 0).count();
+        let digit = |written: &usize| if *written >= STRETCH { '#' } else { char::from(b'0' + (*written * 10 / STRETCH) as u8) };
+        let picture: String = by_stretch.iter().map(digit).collect();
+        format!("{} MiB, written {} MiB, {} of {} stretches of 64 MiB never: {picture}\n", page_count / 16, all / 16, empty, by_stretch.len())
+    };
+    sections.into_iter().map(line).collect()
+}
+
+/// How much of each private allocation of 64 MiB or more in the process was ever written, as `pool_written`,
+/// a digit for 16 MiB: the game's allocators take a budget whole and the GPU has a commit whole from the first
+/// byte it reads of it, so what no one ever wrote is what a smaller budget would save. Reads only what is
+/// committed and readable. For the end of a run.
+pub fn commits_written() -> String {
+    use windows_sys::Win32::System::Memory::{MEM_FREE, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery};
+    const STRETCH: u64 = 16 << 20;
+    const LEAST: u64 = 64 << 20;
+    // Every private allocation of the process, by where it starts: whoever gave it.
+    let mut given: Vec<(u64, u64)> = Vec::new();
+    let mut at = 0x10000u64;
+    let (mut regions, mut allocations) = (0u64, 0u64);
+    while at < 0x7fff_ffff_0000 {
+        // SAFETY: zeros are a region not asked yet.
+        let mut region: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: the system writes the region it is given room for.
+        if unsafe { VirtualQuery(at as *const c_void, &mut region, size_of::<MEMORY_BASIC_INFORMATION>()) } == 0 || region.RegionSize == 0 {
+            break;
+        }
+        let end = region.BaseAddress as u64 + region.RegionSize as u64;
+        if region.Type == MEM_PRIVATE && region.State != MEM_FREE {
+            let start = region.AllocationBase as u64;
+            match given.last_mut() {
+                Some(last) if last.0 == start => last.1 = end,
+                _ => {
+                    // The one before is whole now: it stays only if it is large.
+                    if given.last().is_some_and(|last| last.1 - last.0 < LEAST) {
+                        given.pop();
+                    }
+                    allocations += 1;
+                    given.push((start, end));
+                }
+            }
+        }
+        regions += 1;
+        at = end.max(at + 1);
+    }
+    let head = format!("{regions} regions, {allocations} private allocations, walked to {at:#x}\n");
+    let line = |(start, end): (u64, u64)| {
+        let stretches = (end - start).div_ceil(STRETCH) as usize;
+        let (mut committed, mut written) = (vec![0u64; stretches], vec![0u64; stretches]);
+        let mut at = start;
+        while at < end {
+            // SAFETY: zeros are a region not asked yet.
+            let mut region: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+            // SAFETY: the system writes the region it is given room for.
+            if unsafe { VirtualQuery(at as *const c_void, &mut region, size_of::<MEMORY_BASIC_INFORMATION>()) } == 0 || region.RegionSize == 0 {
+                break;
+            }
+            let region_end = (region.BaseAddress as u64 + region.RegionSize as u64).min(end);
+            let readable = region.State == MEM_COMMIT && region.Protect & (PAGE_NOACCESS | PAGE_GUARD) == 0 && region.Protect != 0;
+            if readable {
+                let mut page = at;
+                while page < region_end {
+                    let byte_count = PAGE_64K.min(region_end - page);
+                    // SAFETY: committed and readable, as the system just said; the game frees none of it at the end of a run.
+                    let words = unsafe { std::slice::from_raw_parts(page as *const u64, byte_count as usize / 8) };
+                    let stretch = ((page - start) / STRETCH) as usize;
+                    committed[stretch] += byte_count;
+                    if words.iter().any(|word| *word != 0) {
+                        written[stretch] += byte_count;
+                    }
+                    page += byte_count;
+                }
+            }
+            at = region_end.max(at + 1);
+        }
+        let digit = |(written, committed): (&u64, &u64)| match (*written, *committed) {
+            (_, 0) => '.',
+            (written, _) if written >= STRETCH => '#',
+            (written, _) => char::from(b'0' + (written * 10 / STRETCH) as u8),
+        };
+        let picture: String = written.iter().zip(&committed).map(digit).collect();
+        let mib = |bytes: &[u64]| bytes.iter().sum::<u64>() >> 20;
+        format!("{start:#x}: {} MiB given, {} committed, {} written: {picture}\n", (end - start) >> 20, mib(&committed), mib(&written))
+    };
+    // Nothing above 2 GiB: reading pages nobody wrote makes them real, and the game reserves 16 GiB at a time.
+    head + &given.into_iter().filter(|(start, end)| (LEAST..=2 << 30).contains(&(end - start))).map(line).collect::<String>()
+}
+
 /// The new pages come over the old ones and the listener hears of them alone, so that at no
 /// moment nothing is there: what the GPU has once lost of an address does not come back.
 fn show(memory: &mut Memory, run: Run) -> bool {
@@ -206,6 +328,7 @@ fn show(memory: &mut Memory, run: Run) -> bool {
         return false;
     }
     memory.pages.is_shown(run);
+    history::note(run.view, history::Done::Shown { section: run.section.at, offset: run.offset });
     told(|listener| (listener.view_mapped)(run.view, run.section.handle, run.offset));
     let_go(memory);
     true
@@ -213,6 +336,7 @@ fn show(memory: &mut Memory, run: Run) -> bool {
 
 fn hide(memory: &mut Memory, bytes: Bytes) -> bool {
     let are_hidden = memory.pages.hide(bytes).into_iter().all(|view| {
+        history::note(view, history::Done::Hidden);
         told(|listener| (listener.taken_away)(view));
         show_nothing(view)
     });

@@ -67,6 +67,16 @@ pub trait Base: StructureMaker {
     /// caller then records nothing that names it.
     fn resident(&mut self, list: ListOfTheGame, range: GameRange, how: UseOnTheGpu) -> Option<GpuAddress>;
     fn make_buffer(&mut self, byte_count: u64) -> Option<LayerBuffer>;
+    /// Addresses of `byte_count` bytes at one place for the GPU, with no memory behind them yet: a read gives 0
+    /// and a write is dropped until `make_step` put memory there. Nothing where the base has no such buffer.
+    fn make_stepped_buffer(&mut self, _byte_count: u64) -> Option<(BufferHandle, GpuAddress)> {
+        None
+    }
+    /// Zeroed memory behind `byte_count` bytes of `stepped` from `first_byte` on, both whole tiles, for every
+    /// list committed from now on. The same bytes for the CPU, as long as the process.
+    fn make_step(&mut self, _stepped: BufferHandle, _first_byte: u64, _byte_count: u64) -> Option<NonNull<u8>> {
+        None
+    }
     /// Called only when every commit that may name it has run.
     fn give_back_buffer(&mut self, buffer: BufferHandle);
     fn give_back_structure(&mut self, structure: StructureHandle);

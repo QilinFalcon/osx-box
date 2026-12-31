@@ -30,6 +30,8 @@ pass through; `SEAMS_READY_MADE` takes a path as Wine has it, `Z:/...`.
     upscaler = true         # false: two thirds of the shown size a side, by the game's own
     people = 0.5            # how many of the people the game wants are there
     cars = 0.5              # the same for cars, driving and parked
+    console = "x"           # "x": the Series X; "s": the Series S, the game's own smaller pools, about 3 GB less memory.
+                            # Left out: "x" on a Mac with 24 GB or more, else "s"
     least_anisotropy = 1    # 1 to 16: road and pavement stay sharp further away, for some GPU time; 1: the game's own
     rays = true             # false, and always before the M3: without ray tracing, so with less light from all around
     frames_between = true   # a frame made up between each two of the game's

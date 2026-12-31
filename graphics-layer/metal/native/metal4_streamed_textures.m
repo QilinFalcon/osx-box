@@ -1,3 +1,4 @@
+#import "metal4_memory_tally.h"
 #import "metal4_streamed_textures.h"
 #import "metal4_stalls.h"
 #import "metal4_tile_heaps.h"
@@ -55,6 +56,7 @@ id<MTLTexture> seamsMakeStreamedTexture(id<MTLDevice> device, const uint64_t wor
     }
     if (isSparse) descriptor.placementSparsePageSize = pageSize;
     id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
+    seamsMemoryNote(SeamsMemoryStreamedTextures, texture, device, texture.allocatedSize);
     if (!texture || (isSparse && !texture.isSparse)) {
         madeAs->status = SeamsStreamedTextureRefusedByTheDevice;
         return nil;

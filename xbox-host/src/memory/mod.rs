@@ -2,6 +2,7 @@
 //!
 //! The rules are in `kinds` (what the numbers of a call mean) and `physical_pages` (which page
 //! of the console is where). `edge` is what touches Windows and the process.
+pub mod history;
 pub mod kinds;
 pub mod physical_pages;
 

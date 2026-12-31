@@ -1,3 +1,4 @@
+#import "metal4_memory_tally.h"
 #import "metal4_memory.h"
 #import "metal4_stalls.h"
 #import <unistd.h>
@@ -16,6 +17,7 @@ id<MTLBuffer> seamsMakeBufferOverPages(id<MTLDevice> device, uint64_t address, u
                                                      length:(NSUInteger)byteCount
                                                     options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked
                                                 deallocator:nil];
+    seamsMemoryNote(SeamsMemoryOverTheGamesPages, buffer, device, byteCount);
     *status = buffer ? SeamsBufferOverPagesMade : SeamsBufferOverPagesRefusedByTheDevice;
     return buffer;
 }
@@ -28,16 +30,20 @@ id<MTLBuffer> seamsMakeASection(id<MTLDevice> device, uint64_t byteCount) {
     descriptor.hazardTrackingMode = MTLHazardTrackingModeUntracked;
     descriptor.maxCompatiblePlacementSparsePageSize = MTLSparsePageSize64;
     descriptor.size = byteCount;
-    return [[device newHeapWithDescriptor:descriptor] newBufferWithLength:byteCount
-                                                                 options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked
-                                                                  offset:0];
+    id<MTLBuffer> section = [[device newHeapWithDescriptor:descriptor] newBufferWithLength:byteCount
+                                                                                  options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked
+                                                                                   offset:0];
+    seamsMemoryNote(SeamsMemorySections, section, device, byteCount);
+    return section;
 }
 
 id<MTLBuffer> seamsMakeARangeOfAddresses(id<MTLDevice> device, uint64_t byteCount) {
     if (byteCount == 0 || byteCount > device.maxBufferLength) return nil;
-    return [device newBufferWithLength:byteCount
-                               options:MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeUntracked
-               placementSparsePageSize:MTLSparsePageSize64];
+    id<MTLBuffer> range = [device newBufferWithLength:byteCount
+                                              options:MTLResourceStorageModePrivate | MTLResourceHazardTrackingModeUntracked
+                              placementSparsePageSize:MTLSparsePageSize64];
+    seamsMemoryNote(SeamsMemoryRanges, range, device, range.allocatedSize);
+    return range;
 }
 
 static bool areTilesOf(id<MTLBuffer> buffer, uint64_t first, uint64_t count) {

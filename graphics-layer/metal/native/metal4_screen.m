@@ -1,3 +1,4 @@
+#import "metal4_memory_tally.h"
 #import "metal4_screen.h"
 #import "metal4_picture_program.h"
 #import "metal4_stalls.h"
@@ -88,6 +89,7 @@ static double inStepsOfTheDisplay(double seconds) {
     descriptor.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
     descriptor.storageMode = MTLStorageModePrivate;
     id<MTLTexture> texture = [_device newTextureWithDescriptor:descriptor];
+    seamsMemoryNote(SeamsMemoryScreen, texture, _device, texture.allocatedSize);
     if (texture) {
         [_gamesQueue makeResident:texture];
         [_queue makeResident:texture];

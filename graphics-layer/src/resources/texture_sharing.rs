@@ -77,6 +77,58 @@ pub unsafe fn read_sharers(places: &SharersPlaces, texture: ResourceObject) -> S
     }
 }
 
+/// When in a frame the game uses a texture of its pool of targets: which pool, and the first and the last stage,
+/// both counted in. The pool gives two textures the same memory only where these do not meet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct StagesInAPool {
+    pub pool: u8,
+    pub first: u32,
+    pub last: u32,
+}
+
+/// Where a node of the tag of sharers keeps the stages and the pool. Read in the code of the one build: the
+/// function that puts a texture into the pool (0x141DEFED0) writes the first stage at +8 and the last at +0xC of
+/// the node it hangs on the texture, and the pool's layout (0x142473E20) reads them there; a node made for a
+/// texture outside the pool (0x14146F230) has the stages 0 and 0xFFFFFFFF and the pool 0xFF.
+const FIRST_STAGE_IN_NODE: usize = 8;
+const LAST_STAGE_IN_NODE: usize = 12;
+const POOL_IN_NODE: usize = 0x11;
+const NO_POOL: u8 = 0xFF;
+/// More nodes than a texture has: the walk ends there whatever the links say.
+const MOST_NODES: usize = 16;
+
+/// The stages of `texture` in the game's pool of targets, or `None` for a texture outside it. The nodes of a
+/// texture are a chain, each word 0 the address of the next with a tag in the low bits; the game walks it to
+/// the first node of the tag of sharers (as in 0x14131A270), and so does this.
+///
+/// # Safety
+/// As `read_sharers`; every node of the chain is the game's and alive as long as the texture.
+pub unsafe fn read_stages_in_a_pool(places: &SharersPlaces, texture: ResourceObject) -> Option<StagesInAPool> {
+    // SAFETY: a byte of the caller's live texture.
+    if unsafe { read_at::<u8>(texture.0, places.not_asked_byte_in_texture) } & places.not_asked_bit != 0 {
+        // A texture that owns its memory: what stands at the place of the node is not known.
+        return None;
+    }
+    // SAFETY: a word of the caller's live texture.
+    let mut node = unsafe { read_at::<usize>(texture.0, places.node_in_texture) };
+    for _ in 0..MOST_NODES {
+        if node == 0 {
+            return None;
+        }
+        // SAFETY: a node the live texture names, which lives as long as it.
+        let word = unsafe { read_at::<u64>(node, places.tag_word_in_node) };
+        if word & places.tag_bits == places.tag_of_sharers {
+            // SAFETY: as above; a node of this tag is at least this long.
+            let (first, last, pool) = unsafe {
+                (read_at::<u32>(node, FIRST_STAGE_IN_NODE), read_at::<u32>(node, LAST_STAGE_IN_NODE), read_at::<u8>(node, POOL_IN_NODE))
+            };
+            return (pool != NO_POOL && first <= last).then_some(StagesInAPool { pool, first, last });
+        }
+        node = (word & !places.tag_bits) as usize;
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::places::synthetic::{Object, value_of};
@@ -108,6 +160,20 @@ mod tests {
         assert_eq!(sharers_of(Some(&empty)), Sharers::None);
         let other = Object::new(16).put(0, 0x7000_0005u64).put(12, 3u32);
         assert_eq!(sharers_of(Some(&other)), Sharers::NodeOfAnotherTag(5));
+    }
+
+    #[test]
+    fn the_stages_are_read_from_the_first_node_of_the_tag_of_sharers_in_the_chain() {
+        let places = SharersPlaces::from_fields(value_of(FIELDS)).unwrap();
+        let pooled = Object::new(24).put(0, 2u64).put(8, 0x4fu32).put(12, 0x50u32).put(0x11, 0u8);
+        let before = Object::new(24).put(0, pooled.address() as u64 | 1);
+        let texture = Object::new(16).put(8, before.address());
+        // SAFETY: the objects live here and are as long as the places need.
+        let read = |texture: &Object| unsafe { read_stages_in_a_pool(&places, ResourceObject(texture.address())) };
+        assert_eq!(read(&texture), Some(StagesInAPool { pool: 0, first: 0x4f, last: 0x50 }));
+        let outside = Object::new(24).put(0, 2u64).put(8, 0u32).put(12, u32::MAX).put(0x11, 0xffu8);
+        assert_eq!(read(&Object::new(16).put(8, outside.address())), None);
+        assert_eq!(read(&Object::new(16)), None);
     }
 
     #[test]

@@ -61,7 +61,30 @@ pub struct PlaceOfOne {
     byte_count: u64,
 }
 
+/// What the game is told a texture takes that only the GPU writes and reads. The layer makes such a texture in
+/// memory of the GPU's own (Metal's arrangement of the texels is not the console's), so the room the game would
+/// set aside for it in its own memory would lie unused and still be paid for. The game sizes that room by this
+/// answer (its function at 0x140ABFAE0 asks the device), so it is told the least: one step of 64 KiB. A texture
+/// the game's own code reads or writes is asked for in rows and keeps its true size, and so does everything that
+/// is no target. `GRAPHICS_LAYER_TARGETS_TOKEN_MEMORY=0` gives every texture its true size again.
+const TOKEN_OF_A_TARGET: MemoryOfAResource = MemoryOfAResource { byte_count: 1 << 16, alignment: 1 << 16 };
+
+fn is_told_a_token(description: &ResourceDescription) -> bool {
+    use super::resource_description::{Dimension, FLAG_COLOUR_TARGET, FLAG_DEPTH_TARGET, FLAG_WRITTEN_BY_PROGRAMS};
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let is_a_target = description.flags() & (FLAG_COLOUR_TARGET | FLAG_DEPTH_TARGET | FLAG_WRITTEN_BY_PROGRAMS) != 0;
+    let is_a_texture = description.dimension().is_some_and(|dimension| dimension != Dimension::Buffer);
+    is_a_target
+        && is_a_texture
+        && !super::resource_memory::asks_for_rows(description)
+        && description.alignment() <= TOKEN_OF_A_TARGET.alignment
+        && *ON.get_or_init(|| std::env::var("GRAPHICS_LAYER_TARGETS_TOKEN_MEMORY").map_or(true, |value| value != "0"))
+}
+
 fn memory_or_the_end_of_the_run(description: &ResourceDescription) -> MemoryOfAResource {
+    if is_told_a_token(description) && memory_of(description).is_ok() {
+        return TOKEN_OF_A_TARGET;
+    }
     memory_of(description).unwrap_or_else(|reason: NoMemoryKnown| {
         end_the_run(&format!(
             "the game asked the device for a resource the layer knows no memory of ({reason:?}): {:x?}",

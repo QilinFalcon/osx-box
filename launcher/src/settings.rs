@@ -49,6 +49,22 @@ pub enum Interpolator {
     Metal,
 }
 
+/// The console the game takes itself to be on: in the file as `"x"` or `"s"`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Console {
+    /// The Series X, 16 GB: the game then takes about 18 GB of the Mac's memory.
+    X,
+    /// The Series S, 10 GB: the game's own smaller pools and nearer distances, about 3 GB less.
+    S,
+}
+
+/// The Series X where the Mac has the memory for it: 24 GB or more.
+fn console_of_this_mac() -> Console {
+    let bytes = of_the_system("hw.memsize").and_then(|bytes| bytes.parse::<u64>().ok());
+    if bytes.is_some_and(|bytes| bytes < 24 << 30) { Console::S } else { Console::X }
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -61,6 +77,11 @@ pub struct Settings {
     pub drawn: Size,
     /// Off: the game draws two thirds of the shown size a side, for its own upscaler.
     pub upscaler: bool,
+    /// Which console the game is told it runs on. Left out: by the Mac's memory.
+    pub console: Console,
+    /// With the Series X: the game keeps the Series S sizes of memory (its pool of pages 3,977 MiB in place of
+    /// 6,236) and is the Series X in all else, about 3 GB less. Nothing with the Series S, which has them.
+    pub small_memory: bool,
     /// How many of the people and of the cars the game wants are there, 0 to 1.
     pub people: f32,
     pub cars: f32,
@@ -96,6 +117,8 @@ impl Default for Settings {
             shown: of(2560, 1440),
             drawn: of(1344, 756),
             upscaler: true,
+            console: console_of_this_mac(),
+            small_memory: false,
             people: 0.5,
             cars: 0.5,
             least_anisotropy: 1,
@@ -182,6 +205,8 @@ mod tests {
         for (model, is_one) in [("8cfeeb080b4bd49e", true), ("8cfeeb08", false), ("the woman of the ", false)] {
             assert_eq!(Settings { lucia_as: Some(model.into()), ..Settings::default() }.checked().is_ok(), is_one, "{model}");
         }
+        let read: Settings = toml::from_str("console = \"s\"").unwrap();
+        assert_eq!(read, Settings { console: Console::S, ..Settings::default() });
         let read: Settings = toml::from_str("interpolator = \"metal\"").unwrap();
         assert_eq!(read, Settings { interpolator: Interpolator::Metal, ..Settings::default() });
         assert_eq!(Settings::default().interpolator, Interpolator::Ours);

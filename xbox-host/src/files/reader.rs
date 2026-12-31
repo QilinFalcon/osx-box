@@ -2,7 +2,7 @@
 //! oldest first over all queues, since the game marks none as urgent.
 use super::game_file::GameFile;
 use super::unpacking::{NotUnpacked, Packing, unpack};
-use crate::memory::Bytes;
+use crate::memory::{Bytes, history};
 use light_packs::Lies;
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use std::cell::RefCell;
@@ -131,8 +131,13 @@ impl Piece {
     /// there; both on a thread of the reader's.
     pub fn bring_later(self, begins: fn(Bytes), ended: impl FnOnce(Result<Brought, NotBrought>) + Send + 'static) {
         READERS.spawn_fifo(move || {
-            self.targets.iter().for_each(|target| begins(*target));
-            ended(self.bring().map(|lies| Brought { targets: self.targets, lies }));
+            for target in &self.targets {
+                begins(*target);
+                history::note(*target, history::Done::ReadBegins(self.source.to_string()));
+            }
+            let brought = self.bring();
+            self.targets.iter().for_each(|target| history::note(*target, history::Done::ReadEnded));
+            ended(brought.map(|lies| Brought { targets: self.targets, lies }));
         });
     }
 }

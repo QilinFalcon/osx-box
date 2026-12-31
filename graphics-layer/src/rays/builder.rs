@@ -21,7 +21,9 @@
 //! **Compacted sizes.** The GPU writes the size where the game asked for it, and beside it
 //! into eight bytes of the layer's that the copy reads when the game later compacts.
 
-use super::base::{Base, LayerBuffer, ListOfTheGame};
+use super::base::{Base, LayerBuffer, ListOfTheGame, Moment};
+use graphics_layer_metal::list::BufferHandle;
+use std::ptr::NonNull;
 use super::builder_formats::{Build, Inputs, Level, builds, rehydrations};
 use super::instances::{ShownToPrograms, TopLevelLayout};
 use super::memory::{GameMemory, GameRange};
@@ -83,14 +85,120 @@ pub struct UpdateOfNothing {
     pub source_in_a_block_set_aside: bool,
 }
 
+/// A step of the pool's memory. A buffer is the GPU's whole from its first use, and the game reaches 143 to
+/// 360 MiB of the 512: so the pool is addresses alone, and memory comes behind them a step at a time, when a
+/// range is first taken there. Steps stay: ranges are given out lowest first.
+/// `GRAPHICS_LAYER_RAY_POOL_WHOLE=1` is one buffer as before.
+pub(super) const STEP_OF_THE_POOL: u64 = 32 << 20;
+
+pub(super) struct PoolMemory {
+    pub(super) handle: BufferHandle,
+    pub(super) address: GpuAddress,
+    byte_count: u64,
+    /// One buffer for all of it, or else the steps reached so far, in order.
+    whole: Option<LayerBuffer>,
+    steps: Vec<NonNull<u8>>,
+}
+
+// SAFETY: as `LayerBuffer`: memory of the base's that stays where it is, owned by no thread.
+unsafe impl Send for PoolMemory {}
+
+impl PoolMemory {
+    fn new(base: &mut (impl Base + ?Sized), byte_count: u64) -> Option<Self> {
+        let whole_asked = std::env::var_os("GRAPHICS_LAYER_RAY_POOL_WHOLE").is_some();
+        let stepped = if whole_asked { None } else { base.make_stepped_buffer(byte_count.next_multiple_of(STEP_OF_THE_POOL)) };
+        if let Some((handle, address)) = stepped {
+            return Some(Self { handle, address, byte_count, whole: None, steps: Vec::new() });
+        }
+        let whole = base.make_buffer(byte_count)?;
+        Some(Self { handle: whole.handle, address: whole.address, byte_count, whole: Some(whole), steps: Vec::new() })
+    }
+
+    /// Memory stands behind every byte before `end`. False where the base gives none.
+    fn reach(&mut self, base: &mut (impl Base + ?Sized), end: u64) -> bool {
+        if self.whole.is_some() {
+            return end <= self.byte_count;
+        }
+        while (self.steps.len() as u64) * STEP_OF_THE_POOL < end {
+            let Some(bytes) = base.make_step(self.handle, self.steps.len() as u64 * STEP_OF_THE_POOL, STEP_OF_THE_POOL) else {
+                return false;
+            };
+            self.steps.push(bytes);
+        }
+        true
+    }
+
+    pub(super) fn bytes_with_memory(&self) -> u64 {
+        if self.whole.is_some() { self.byte_count } else { self.steps.len() as u64 * STEP_OF_THE_POOL }
+    }
+
+    /// Runs `with` over the memory of `byte_count` bytes from `offset` on, piece by piece, with where each piece
+    /// begins among them. False, and nothing done, where not all of them have memory.
+    fn pieces(&self, offset: u64, byte_count: u64, mut with: impl FnMut(*mut u8, usize, usize)) -> bool {
+        let Some(end) = offset.checked_add(byte_count).filter(|end| *end <= self.bytes_with_memory()) else {
+            return false;
+        };
+        if let Some(whole) = &self.whole {
+            // SAFETY: inside the buffer, held against its count just now.
+            with(unsafe { whole.bytes.as_ptr().add(offset as usize) }, 0, byte_count as usize);
+            return true;
+        }
+        let mut at = offset;
+        while at < end {
+            let step = (at / STEP_OF_THE_POOL) as usize;
+            let inside = at % STEP_OF_THE_POOL;
+            let count = (STEP_OF_THE_POOL - inside).min(end - at);
+            // SAFETY: the step has `STEP_OF_THE_POOL` bytes that stay, and `inside + count` is within them.
+            with(unsafe { self.steps[step].as_ptr().add(inside as usize) }, (at - offset) as usize, count as usize);
+            at += count;
+        }
+        true
+    }
+
+    /// Copies `bytes` to `offset`. False, and nothing written, if they would not lie in memory. The callers
+    /// write only ranges nothing recorded names yet.
+    pub(super) fn write(&self, offset: u64, bytes: &[u8]) -> bool {
+        // SAFETY: `pieces` hands out memory of the pool's of that many bytes; `bytes` is not of the pool.
+        self.pieces(offset, bytes.len() as u64, |to, from, count| unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr().add(from), to, count);
+        })
+    }
+
+    /// The bytes as the CPU finds them: the GPU may be writing them, and whoever asks holds them against its
+    /// own bounds.
+    pub(super) fn read(&self, offset: u64, bytes: &mut [u8]) -> bool {
+        let to = bytes.as_mut_ptr();
+        // SAFETY: as in `write`, the other way.
+        self.pieces(offset, bytes.len() as u64, |from, at, count| unsafe {
+            std::ptr::copy_nonoverlapping(from, to.add(at), count);
+        })
+    }
+
+    pub(super) fn u64_at(&self, offset: u64) -> Option<u64> {
+        let mut bytes = [0; 8];
+        self.read(offset, &mut bytes).then(|| u64::from_le_bytes(bytes))
+    }
+}
+
 pub(super) struct Pool {
-    pub(super) buffer: LayerBuffer,
+    pub(super) buffer: PoolMemory,
     pub(super) ranges: PoolRanges,
 }
 
 impl Pool {
     pub(super) fn address_of(&self, range: PoolRange) -> GpuAddress {
         self.buffer.address.offset_by(u64::from(range.offset))
+    }
+
+    /// A free range of that many bytes with memory behind it. Nothing where the pool is full or the base has
+    /// no memory for its step.
+    pub(super) fn take(&mut self, base: &mut (impl Base + ?Sized), byte_count: u64) -> Option<PoolRange> {
+        let range = self.ranges.take(byte_count)?;
+        if self.buffer.reach(base, u64::from(range.offset) + u64::from(range.byte_count)) {
+            return Some(range);
+        }
+        self.ranges.give_back_after(range, Moment::BEFORE_ALL_LISTS);
+        None
     }
 }
 
@@ -109,6 +217,7 @@ pub struct Rays {
     pub(super) sizes: HashMap<StructureShape, StructureSizes>,
     pub(super) counts: RayCounts,
     pub(super) first_updates_of_nothing: Vec<UpdateOfNothing>,
+    pub(super) unasked: super::compacted_unasked::CompactedUnasked,
 }
 
 pub(super) fn barrier(scope: BarrierScope, after_stages: Stages, before_stages: Stages) -> Command {
@@ -129,12 +238,12 @@ impl Rays {
     /// structure.
     pub fn new(base: &mut (impl Base + ?Sized), pool_byte_count: u32, scratch_byte_count: u64) -> Option<Self> {
         let mut pool = Pool {
-            buffer: base.make_buffer(u64::from(pool_byte_count))?,
+            buffer: PoolMemory::new(base, u64::from(pool_byte_count))?,
             ranges: PoolRanges::new(pool_byte_count),
         };
         let scratch = base.make_buffer(scratch_byte_count)?;
         // One triangle at the origin, which the zeroed pool holds already.
-        let stand_in_triangle = pool.ranges.take(TRIANGLE_BYTE_COUNT)?;
+        let stand_in_triangle = pool.take(base, TRIANGLE_BYTE_COUNT)?;
         let bottom_sizes = base.sizes_of(&StructureShape::Bottom {
             usage: StructureUsage::NONE,
             triangle_counts: vec![1],
@@ -173,6 +282,7 @@ impl Rays {
                 built_of: 0,
             },
             first_updates_of_nothing: Vec::new(),
+            unasked: Default::default(),
             stand_ins_are_built: false,
             piece: None,
             sizes: HashMap::default(),
@@ -210,6 +320,20 @@ impl Rays {
     #[cfg(test)]
     pub(super) fn shown_at(&self, game_address: Option<u64>) -> Option<super::instances::Shown> {
         Some(self.shown_to_programs()?.at(game_address))
+    }
+
+    /// The bytes of the pool of triangles ever reached, and those free now.
+    pub fn pool_reached_and_free(&self) -> (u64, u64) {
+        (u64::from(self.pool.ranges.highest_end()), self.pool.ranges.free_byte_count())
+    }
+
+    pub fn pool_bytes_with_memory(&self) -> u64 {
+        self.pool.buffer.bytes_with_memory()
+    }
+
+    /// How many bottom levels were compacted without the game's asking, and the MiB that freed.
+    pub fn compacted_unasked(&self) -> (u64, u64) {
+        (self.unasked.compacted, self.unasked.bytes_saved >> 20)
     }
 
     /// The pool of triangles, for the slot a program reads the corners of its hit through.
@@ -403,6 +527,9 @@ impl Rays {
         let Some(mut piece) = self.take_the_piece(base, list) else {
             return;
         };
+        if super::compacted_unasked::is_on() {
+            self.compact_what_is_ready(base, &mut piece);
+        }
         for build in builds {
             let built = Inputs::read(memory, build.inputs_address).and_then(|mut inputs| {
                 inputs.options.is_update &= !from_inputs_alone;

@@ -75,8 +75,10 @@ use trace::{Brought, Trace};
 
 pub const NAME: &str = "streamed_textures_of_the_layer";
 
-/// The size of every heap of tiles, by the census (`docs/textures/texture-loading.md` 7.8).
-const HEAP_BYTE_COUNT: u64 = 256 << 20;
+/// The size of every heap of tiles. It was 256 MiB by the census (`docs/textures/texture-loading.md` 7.8), when
+/// every streamed texture was a copy in these heaps. Since most are the game's own pages, about 100 MiB of copies
+/// stand at once (run memory-s-5: 106 MiB in two heaps of 256), and the largest of them is 48 MiB.
+const HEAP_BYTE_COUNT: u64 = 64 << 20;
 /// The most bringings one list holds.
 const MOST_BRINGINGS_IN_A_ROUND: usize = 64;
 /// How many threads untile the levels of a round. The user's choice, to be measured on a drive

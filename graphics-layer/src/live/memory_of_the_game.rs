@@ -382,6 +382,11 @@ pub(super) fn parts_to_copy(bytes: BytesOfTheGame) -> Option<Vec<Piece>> {
 }
 
 /// The piece of the game's memory that holds the byte at `address`, resident.
+/// The buffer of the book the byte at `address` lies in, where in it, and the bytes of the whole buffer.
+pub(super) fn where_a_byte_lies(address: u64) -> Option<(u64, u64, u64)> {
+    asked_of_the_shared_book(|book| book.buffer_holding(address)).map(|(buffer, at, byte_count)| (buffer.0, at, byte_count))
+}
+
 pub fn piece_for_the_gpu(address: u64) -> Option<PieceForTheGpu> {
     asked_of_the_shared_book(|book| book.piece_resident_already(address)).or_else(|| memory().as_mut()?.piece_for_the_gpu(address))
 }

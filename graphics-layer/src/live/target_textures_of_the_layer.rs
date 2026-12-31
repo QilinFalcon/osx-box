@@ -46,7 +46,7 @@ use graphics_layer_metal::library_memory::MadeTexture;
 use graphics_layer_metal::library_target_textures::NoTargetTexture;
 use graphics_layer_metal::native_library::NativeLibrary;
 use graphics_layer_metal::pixel_format::TargetPixelFormat;
-use graphics_layer_metal::target_texture::StorageMode;
+use graphics_layer_metal::target_texture::{PlaceTheGameShares, StorageMode};
 use std::collections::BTreeMap;
 use graphics_layer_metal::fast_hash::{Map as HashMap, Set as HashSet};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
@@ -265,6 +265,40 @@ fn has_memory_of_its_own_where_the_games_shares(how: HowATextureWasMade, sharers
     how == HowATextureWasMade::PlacedInMemoryGivenOrTaken && !shares_with_none(sharers)
 }
 
+/// Whether a texture of the game's pool of targets takes turns with the others in heaps of the layer, as it does
+/// on the console, where the pool gives 511 textures of 1,434 MiB together 346 MiB (Series X mode). The pool
+/// (the game's function at 0x142473E20) maps scattered pages of 64 KiB into each texture and gives a page to two
+/// textures only where the stages of one end before those of the other begin, so the layer lays them out itself
+/// by those stages (`read_stages_in_a_pool`). All kinds do, unless `GRAPHICS_LAYER_TARGETS_TAKE_TURNS` names
+/// fewer: a bit for each, 1 colour targets, 2 colour targets programs write too, 4 written by programs alone,
+/// 8 depth targets; 0 gives every texture memory of its own again.
+fn takes_turns(kind: TargetKind) -> bool {
+    static KINDS: OnceLock<u32> = OnceLock::new();
+    let kinds = *KINDS.get_or_init(|| {
+        std::env::var("GRAPHICS_LAYER_TARGETS_TAKE_TURNS").ok().and_then(|value| value.parse().ok()).unwrap_or(15)
+    });
+    let bit = match kind {
+        TargetKind::Colour => 1,
+        TargetKind::ColourThatProgramsWriteToo => 2,
+        TargetKind::WrittenByProgramsAlone => 4,
+        TargetKind::Depth => 8,
+    };
+    let takes = kinds & bit != 0;
+    // The heavier wait between dispatches, unless `GRAPHICS_LAYER_TURNS_HEAVY_WAIT=0`: to measure what it costs.
+    static HEAVY_WAIT: OnceLock<bool> = OnceLock::new();
+    if takes && *HEAVY_WAIT.get_or_init(|| std::env::var("GRAPHICS_LAYER_TURNS_HEAVY_WAIT").map_or(true, |value| value != "0")) {
+        crate::pass::compute_run::TEXTURES_SHARE_MEMORY.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    takes
+}
+
+/// The file named by `GRAPHICS_LAYER_TARGETS_LIST`: a line for each texture of the kind the layer makes, with where
+/// the game placed it, to see which of them share memory on the console.
+fn list_of_the_targets() -> Option<&'static Mutex<std::fs::File>> {
+    static LIST: OnceLock<Option<Mutex<std::fs::File>>> = OnceLock::new();
+    LIST.get_or_init(|| std::fs::File::create(std::env::var_os("GRAPHICS_LAYER_TARGETS_LIST")?).ok().map(Mutex::new)).as_ref()
+}
+
 /// The game has just made `texture` with `given` handed in; `textures_of_the_game` has heard
 /// of it. Nothing while the layer's are off.
 ///
@@ -302,6 +336,17 @@ pub unsafe fn a_texture_was_made(texture: ResourceObject, given: usize) {
         (Ok((_, description)), Some(said)) => storage_for(description, said),
         _ => None,
     };
+    let lies = said.and_then(|said| super::memory_of_the_game::where_a_byte_lies(said.address));
+    // SAFETY: the game's live texture, as the caller says; its nodes are the game's and live as long as it.
+    let stages = unsafe { crate::resources::texture_sharing::read_stages_in_a_pool(&places.sharers, texture) };
+    // SAFETY: what the game handed the function, alive as the caller says.
+    let memory_was_given = unsafe { crate::resources::texture_origin::read_memory_given(&places.origin, GivenWithATexture(given)) }.is_some();
+    let kept_by_the_game = said.and_then(|said| crate::platform::resource_memory::memory_of(&said.description).ok());
+    if let (Some(list), Ok((kind, description))) = (list_of_the_targets(), &described) {
+        use std::io::Write;
+        let line = format!("{kind:?} {how:?} {sharers:?} stages {stages:?} given {memory_was_given} kept {:?} at {:#x} lies {lies:?} said {:?} made {:?}\n", kept_by_the_game.map(|kept| kept.byte_count), said.map_or(0, |said| said.address), said.map(|said| said.description), description.making);
+        let _ = list.lock().unwrap_or_else(PoisonError::into_inner).write_all(line.as_bytes());
+    }
     let mut kept = layer.kept();
     kept.count(Counted::TexturesTheGameMade);
     let (kind, mut description) = match described {
@@ -312,7 +357,16 @@ pub unsafe fn a_texture_was_made(texture: ResourceObject, given: usize) {
         kept.count(Counted::InRows(storage.map(|_| ())));
         description.making.storage_mode = storage.unwrap_or(StorageMode::Private);
     }
-    let lies_on_its_memory = description.making.storage_mode != StorageMode::Private;
+    let lies_on_its_memory = !description.making.storage_mode.is_the_gpus_alone();
+    if let (false, true, Some(stages)) = (lies_on_its_memory, memory_was_given, stages) {
+        if takes_turns(kind) {
+            description.making.storage_mode = StorageMode::AtAPlaceTheGameShares(PlaceTheGameShares {
+                pool: u64::from(stages.pool) + 1,
+                first_stage: u64::from(stages.first),
+                last_stage: u64::from(stages.last),
+            });
+        }
+    }
     let refused = if let Some(refused) = refused_for_its_memory(how) {
         Some(refused)
     } else {

@@ -223,6 +223,33 @@ fn what_registers_point_to(context: &CONTEXT) -> String {
     text
 }
 
+/// What the host last did to the memory a register points to, and to what the first words there point to: a
+/// fault in the game's data is often two steps from a register (a table's entry, then the thing itself).
+fn what_was_done_to_the_memory(context: &CONTEXT) -> String {
+    const WORDS_FOLLOWED: u64 = 6;
+    let done_at = |at: u64| crate::memory::history::of(crate::memory::Bytes { at, count: 8 });
+    let mut text = String::new();
+    for (name, value) in registers(context) {
+        if module_of(value).is_some() || word_at(value).is_none() {
+            continue;
+        }
+        let here = done_at(value);
+        if !here.is_empty() {
+            let _ = write!(text, "  {name} {value:x}\n{here}");
+        }
+        for offset in (0..WORDS_FOLLOWED).map(|word| word * 8) {
+            let Some(pointed) = word_at(value + offset).filter(|pointed| module_of(*pointed).is_none() && word_at(*pointed).is_some()) else {
+                continue;
+            };
+            let there = done_at(pointed);
+            if !there.is_empty() {
+                let _ = write!(text, "  {name}+{offset:x} -> {pointed:x}\n{there}");
+            }
+        }
+    }
+    text
+}
+
 /// Also what lies in front: a function that has just returned took its way back from there.
 fn the_stack(stack: u64) -> String {
     const IN_FRONT: u64 = 0x80;
@@ -327,6 +354,7 @@ fn write_of(file: &Path, what: &str, context: &CONTEXT, thread: HANDLE, number: 
             &|| format!("\ntext on the stack\n{}", texts(context.Rsp)),
             &|| calls_before(number),
             &|| format!("\ncallers\n{}", callers(context)),
+            &|| format!("\nwhat was last done to the memory the registers lead to\n{}", what_was_done_to_the_memory(context)),
         ],
     )
 }

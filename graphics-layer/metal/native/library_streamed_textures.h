@@ -74,7 +74,7 @@ typedef struct SeamsLibraryDeviceMemory {
 
 typedef struct SeamsLibraryTextureProgramsWrite {
     // As `metal4_target_textures.h` orders them.
-    uint64_t description[13];
+    uint64_t description[17];
     // 0: not made, and `status` (SeamsTargetTextureStatus) says why. The id an entry of a heap
     // of views names the texture by.
     uint64_t texture, resourceId, status;

@@ -24,6 +24,16 @@ pub fn the_host_gives_up(why: &str) -> ! {
     end(4)
 }
 
+/// The game's name and the console it takes itself to be on, so the window says which one runs.
+fn name_of_the_window() -> *const u16 {
+    let small_sizes = std::env::var("HOST_BUDGETS").is_ok_and(|said| said == "s");
+    match (crate::settings::smaller_console(), small_sizes) {
+        (true, _) => w!("Grand Theft Auto VI (Series S)"),
+        (false, true) => w!("Grand Theft Auto VI (Series X, small memory)"),
+        (false, false) => w!("Grand Theft Auto VI (Series X)"),
+    }
+}
+
 /// # Safety
 /// A window procedure, which Windows calls.
 unsafe extern "system" fn answer(window: HWND, message: u32, first: WPARAM, second: LPARAM) -> LRESULT {
@@ -35,7 +45,7 @@ unsafe extern "system" fn answer(window: HWND, message: u32, first: WPARAM, seco
     if message == WM_SHOWWINDOW {
         // The game gives it a name of its developers, which nobody sees on the console.
         // SAFETY: the window this message is for, and a name that ends.
-        unsafe { SetWindowTextW(window, w!("Grand Theft Auto VI")) };
+        unsafe { SetWindowTextW(window, name_of_the_window()) };
         // SAFETY: the entry reads no words.
         if !unsafe { crate::native::enter(host_native::Entry::GiveName, &mut ()) } {
             eprintln!("host: the Dock had no name for the game before its window");

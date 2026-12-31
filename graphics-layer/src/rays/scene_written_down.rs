@@ -5,7 +5,8 @@
 //! making the triangles of a bottom level built in the same list. The triangles themselves go
 //! to `<book>.pool`, up to the last one named.
 
-use super::base::{LayerBuffer, ListOfTheGame};
+use super::base::ListOfTheGame;
+use super::builder::PoolMemory;
 use super::builder_formats::{Geometry, Instance};
 use super::structures::{BottomLevel, Structures};
 use super::triangle_copy::TriangleCopy;
@@ -81,7 +82,7 @@ impl Bounds {
     }
 }
 
-fn bounds_of(bottom: &BottomLevel, pool: &LayerBuffer) -> Bounds {
+fn bounds_of(bottom: &BottomLevel, pool: &PoolMemory) -> Bounds {
     let copy = TriangleCopy {
         geometries: bottom.geometries.clone(),
     };
@@ -98,7 +99,7 @@ pub(super) fn a_top_level_is_built(
     target: u64,
     instances: &[Instance],
     structures: &Structures,
-    pool: &LayerBuffer,
+    pool: &PoolMemory,
 ) {
     let Ok(left) = WANTED.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |wanted| wanted.checked_sub(1)) else {
         return;
@@ -140,9 +141,10 @@ pub(super) fn a_top_level_is_built(
         && left == TOP_LEVELS_OF_A_REQUEST
         && let Some(file) = crate::frame_book::file_beside_the_book("pool")
     {
-        // SAFETY: `last_byte` ends a range of the pool, which stays; bytes the GPU writes meanwhile come as they are.
-        let _ = std::fs::write(file, unsafe {
-            std::slice::from_raw_parts(pool.bytes.as_ptr(), last_byte.min(pool.byte_count) as usize)
-        });
+        // Bytes the GPU writes meanwhile come as they are.
+        let mut bytes = vec![0; last_byte.min(pool.bytes_with_memory()) as usize];
+        if pool.read(0, &mut bytes) {
+            let _ = std::fs::write(file, bytes);
+        }
     }
 }

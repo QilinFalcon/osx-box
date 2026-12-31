@@ -1,3 +1,4 @@
+#import "metal4_memory_tally.h"
 #import "metal4_tile_heaps.h"
 
 bool seamsSparsePageSizeOf(uint32_t pageKibibyteCount, MTLSparsePageSize *pageSize) {
@@ -32,5 +33,7 @@ id<MTLHeap> seamsMakeTileHeap(id<MTLDevice> device, uint32_t tileCount, uint32_t
     descriptor.storageMode = MTLStorageModePrivate;
     descriptor.maxCompatiblePlacementSparsePageSize = pageSize;
     descriptor.size = (NSUInteger)tileCount * measures.tileByteCount;
-    return [device newHeapWithDescriptor:descriptor];
+    id<MTLHeap> heap = [device newHeapWithDescriptor:descriptor];
+    seamsMemoryNote(SeamsMemoryTileHeaps, heap, device, heap.size);
+    return heap;
 }

@@ -23,6 +23,8 @@ pub struct PoolRanges {
     /// Free ranges by offset, none touching the next.
     free: BTreeMap<u32, u32>,
     waiting: VecDeque<(Moment, PoolRange)>,
+    /// The end of the range taken that lay highest, ever: how much of the pool was needed.
+    highest_end: u32,
 }
 
 impl PoolRanges {
@@ -32,6 +34,7 @@ impl PoolRanges {
         Self {
             free: BTreeMap::from([(0, whole)]),
             waiting: VecDeque::new(),
+            highest_end: 0,
         }
     }
 
@@ -47,7 +50,13 @@ impl PoolRanges {
         if free_byte_count > byte_count {
             self.free.insert(offset + byte_count, free_byte_count - byte_count);
         }
+        self.highest_end = self.highest_end.max(offset + byte_count);
         Some(PoolRange { offset, byte_count })
+    }
+
+    /// How far into the pool a taken range ever reached.
+    pub fn highest_end(&self) -> u32 {
+        self.highest_end
     }
 
     /// The range is free again once the commit `after` has run.

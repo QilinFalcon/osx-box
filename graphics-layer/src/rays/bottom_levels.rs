@@ -224,10 +224,15 @@ impl Rays {
         let scratch = piece.scratch(base, list, self.whole_scratch(), sizes.build_scratch_byte_count)?;
         let parameters = Self::uploaded_parameters(base, list, &sources)?;
         let no_commit = Moment::BEFORE_ALL_LISTS;
-        let triangles = self.pool.ranges.take(sources.copy.byte_count()).ok_or(Refusal::PoolFull)?;
+        let triangles = self.pool.take(base, sources.copy.byte_count()).ok_or(Refusal::PoolFull)?;
         let wants_compacted_size = inputs.options.may_be_compacted && !build.compacted_size_wanted_at.is_empty();
-        let compacted_size = if wants_compacted_size {
-            self.pool.ranges.take(COMPACTED_SIZE_BYTE_COUNT)
+        // Never refitted and not asked for by the game: the layer compacts it by itself (`compacted_unasked`).
+        let unasked = !wants_compacted_size
+            && super::compacted_unasked::is_on()
+            && update_of.is_none()
+            && usage.bits() & StructureUsage::REFIT.bits() == 0;
+        let compacted_size = if wants_compacted_size || unasked {
+            self.pool.take(base, COMPACTED_SIZE_BYTE_COUNT)
         } else {
             None
         };
@@ -265,6 +270,7 @@ impl Rays {
             refits: false,
         };
         self.build_from_triangles(piece, &sources, &parameters, triangles, built);
+        let revision = self.structures.next_revision();
         let bottom = BottomLevel {
             structure,
             structure_byte_count: sizes.structure_byte_count,
@@ -272,11 +278,15 @@ impl Rays {
             geometries: sources.copy.geometries,
             triangles,
             compacted_size,
-            revision: self.structures.next_revision(),
+            revision,
         };
         if let Some(stood) = self.structures.name(build.target, Structure::Bottom(bottom)) {
             let after = base.moment();
             self.structures.let_go_of(&mut self.pool.ranges, stood, after);
+        }
+        if unasked && compacted_size.is_some() {
+            let after = base.moment();
+            self.may_be_compacted_unasked(build.target, revision, after);
         }
         self.counts.bottom_levels_built += 1;
         self.counts.triangles_built += triangle_count;

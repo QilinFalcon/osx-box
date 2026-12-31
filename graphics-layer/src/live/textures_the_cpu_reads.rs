@@ -126,7 +126,7 @@ pub(super) fn a_texture_is_locked(texture: ResourceObject, said: impl FnOnce() -
         return super::rows_read_back::write_those_whose_lists_have_run();
     }
     let made = super::target_textures_of_the_layer::made_for(texture);
-    if made.is_none_or(|(_, made)| made.making.storage_mode == StorageMode::Private) {
+    if made.is_none_or(|(_, made)| made.making.storage_mode.is_the_gpus_alone()) {
         let row = format!("LOCKED FOR THE CPU, WHICH FINDS NOTHING OF THE GPU'S: {}", shape_of(&said().description));
         with_the_book(|book| *book.counts.entry(row).or_default() += 1);
     }

@@ -20,7 +20,12 @@ enum {
     GRAPHICS_LAYER_TARGET_TEXTURE_BUFFER = 10,
     GRAPHICS_LAYER_TARGET_TEXTURE_FIRST_BYTE = 11,
     GRAPHICS_LAYER_TARGET_TEXTURE_ROW_BYTE_COUNT = 12,
-    GRAPHICS_LAYER_TARGET_TEXTURE_WORD_COUNT = 13,
+    // A texture of the game's pool of targets, which takes turns with others: the pool counted from 1 (0 for
+    // none), the first and the last stage of the frame it is used in. The last word is not used.
+    GRAPHICS_LAYER_TARGET_TEXTURE_POOL = 13,
+    GRAPHICS_LAYER_TARGET_TEXTURE_FIRST_STAGE = 14,
+    GRAPHICS_LAYER_TARGET_TEXTURE_LAST_STAGE = 15,
+    GRAPHICS_LAYER_TARGET_TEXTURE_WORD_COUNT = 17,
 };
 
 typedef enum SeamsTargetTextureStatus {

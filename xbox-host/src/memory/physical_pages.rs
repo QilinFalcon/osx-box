@@ -174,6 +174,28 @@ impl PhysicalPages {
         self.shown.iter().any(|(_, shown)| shown.section == section)
     }
 
+    /// For each section, how many pages it has and how many of each stretch of `stretch` pages are shown at
+    /// some address: a page shown nowhere holds nothing the game can reach.
+    pub fn shown_by_stretch(&self, stretch: u32) -> Vec<(u32, Vec<u32>)> {
+        let sections = self.taken.values().map(|taken| {
+            let mut is_shown = vec![false; taken.page_count as usize];
+            for (addresses, shown) in self.shown.iter().filter(|(_, shown)| shown.section == taken.section) {
+                let first = addresses.start.wrapping_sub(shown.address_less_offset) / PAGE_64K;
+                let count = (addresses.end - addresses.start) / PAGE_64K;
+                let last = (first + count).min(is_shown.len() as u64);
+                is_shown[first.min(last) as usize..last as usize].fill(true);
+            }
+            let by_stretch = is_shown.chunks(stretch as usize).map(|pages| pages.iter().filter(|page| **page).count() as u32);
+            (taken.page_count, by_stretch.collect())
+        });
+        sections.collect()
+    }
+
+    /// Where each section stands and how many pages it has.
+    pub fn sections(&self) -> Vec<(u64, u32)> {
+        self.taken.values().map(|taken| (taken.section.at, taken.page_count)).collect()
+    }
+
     /// The sections nobody can see any more, whose pages are all freed. Each is told once.
     pub fn let_go(&mut self) -> Vec<Section> {
         let (still_shown, gone) = std::mem::take(&mut self.ended).into_iter().partition(|section| self.is_shown_somewhere(*section));

@@ -2,6 +2,8 @@
 //! first instruction of the game's entry point leads here, once; the entry then has its bytes
 //! back and the game runs.
 mod building;
+mod console;
+mod pool_size;
 mod controls;
 mod detours;
 mod drawn_things;
@@ -200,7 +202,7 @@ pub extern "system" fn StartTheGame() -> u32 {
         cannot_start(&why);
     }
     // Behind the layer: it knows the game's functions by their instructions, as they were built.
-    let changed = picture::change();
+    let changed = picture::change().and_then(|()| console::change()).and_then(|()| pool_size::change());
     #[cfg(not(feature = "without-the-layer"))]
     let changed = changed.and_then(|()| menus::change());
     let changed = changed.and_then(|()| drawn_things::change()).and_then(|()| controls::change());

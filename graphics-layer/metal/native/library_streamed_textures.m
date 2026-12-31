@@ -1,3 +1,4 @@
+#import "metal4_memory_tally.h"
 #import "library_streamed_textures.h"
 #import "metal4_streamed_textures.h"
 #import "metal4_target_textures.h"
@@ -93,6 +94,7 @@ static void streamedView(SeamsLibraryStreamedView *asked) {
 
 static void staging(SeamsLibraryStaging *asked) {
     id<MTLBuffer> buffer = [device newBufferWithLength:asked->byteCount options:MTLResourceStorageModeShared];
+    seamsMemoryNote(SeamsMemoryStaging, buffer, device, buffer.allocatedSize);
     asked->bytes = (uint64_t)buffer.contents;
     asked->buffer = buffer ? handedOut(buffer) : 0;
 }

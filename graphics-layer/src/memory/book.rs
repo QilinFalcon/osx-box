@@ -49,6 +49,16 @@ use std::ptr::NonNull;
 /// A page of the Mac. A device with other pages makes no buffer over a run, and says so.
 const PAGE_BYTE_COUNT: u64 = 0x4000;
 
+/// A commit gets a buffer for every stretch of this many bytes of it, cut at multiples of it. Metal wires a
+/// buffer whole the first time the GPU reads any byte of it, and the game commits far more than it writes
+/// (of 1,278 MiB of one commit 362 were ever written), so one buffer over a whole commit made all of it real
+/// memory. Bytes that cross from one stretch into the next are a run, as bytes from one commit into the next.
+/// Nothing with `GRAPHICS_LAYER_COMMITS_WHOLE=1`: one buffer over the whole commit, as it was.
+fn step_of_a_commit() -> Option<u64> {
+    static STEP: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *STEP.get_or_init(|| (!std::env::var("GRAPHICS_LAYER_COMMITS_WHOLE").is_ok_and(|said| said == "1")).then_some(32 << 20))
+}
+
 /// Whoever makes and gives back on the GPU's side: the layer's native library in the game.
 /// It does as it is told; the book holds what it made.
 pub trait Device {
@@ -373,9 +383,16 @@ impl<D: Device> GamesMemory<D> {
     /// # Safety
     /// The bytes are committed memory of the game that stays so during the call.
     pub unsafe fn a_commit_stands(&mut self, bytes: BytesOfTheGame) {
+        let step = step_of_a_commit();
         for part in self.pieces.not_standing_in(bytes) {
-            // SAFETY: a part of what the caller promised.
-            unsafe { self.a_buffer_over(part) };
+            let end = part.address + part.byte_count;
+            let mut address = part.address;
+            while address < end {
+                let next = step.map_or(end, |step| end.min((address / step + 1) * step));
+                // SAFETY: a part of what the caller promised.
+                unsafe { self.a_buffer_over(BytesOfTheGame { address, byte_count: next - address }) };
+                address = next;
+            }
         }
     }
 
@@ -871,6 +888,13 @@ impl<D: Device> GamesMemory<D> {
         let found = self.in_one_buffer(bytes)?;
         let buffer = self.buffers.get_mut(&found.buffer).ok_or(NotForTheGpu::InNoMemoryOfTheBook)?;
         Ok(Self::resident(&self.device, &mut self.counts, found.buffer, buffer).offset_by(found.offset))
+    }
+
+    /// The buffer the byte at `address` lies in, where in it, and the bytes of the whole buffer.
+    pub fn buffer_holding(&self, address: u64) -> Option<(BufferHandle, u64, u64)> {
+        let piece = self.pieces.holding(address)?;
+        let buffer = self.buffers.get(&piece.buffer)?;
+        Some((piece.buffer, piece.offset + (address - piece.bytes.address), buffer.byte_count))
     }
 
     /// The parts of `bytes` that stand in buffers, each with its place there.

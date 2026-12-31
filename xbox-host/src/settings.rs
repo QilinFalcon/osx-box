@@ -98,6 +98,11 @@ pub fn rays() -> bool {
     std::env::var("HOST_RAYS").map_or(true, |value| value != "0")
 }
 
+/// The game is to take itself for the Series S, with that console's sizes of memory.
+pub fn smaller_console() -> bool {
+    std::env::var("HOST_CONSOLE").is_ok_and(|value| value == "s")
+}
+
 /// Also the pipelines no run has drawn with are built before the player plays.
 pub fn everything_ahead() -> bool {
     std::env::var("HOST_EVERYTHING_AHEAD").map_or(true, |value| value != "0")

@@ -12,7 +12,7 @@ mod trainer;
 use guard::Guard;
 use lexopt::prelude::*;
 use progress_window::Progress;
-use settings::{Interpolator, Settings};
+use settings::{Console, Interpolator, Settings};
 
 /// What the graphics layer reads to make the frames between itself, as they were confirmed in play on 30 Dec 2026:
 /// the mask that asks whether the two ends move alike, the engine's cameras, the kernels, both fields, the other
@@ -156,6 +156,13 @@ impl Start {
             .env("HOST_PEOPLE", settings.people.to_string())
             .env("HOST_CARS", settings.cars.to_string())
             .env("HOST_LEAST_ANISOTROPY", settings.least_anisotropy.to_string())
+            .env("HOST_CONSOLE", if settings.console == Console::S { "s" } else { "x" })
+            .env(
+                "HOST_BUDGETS",
+                std::env::var("HOST_BUDGETS").unwrap_or_else(|_| {
+                    if settings.small_memory && settings.console == Console::X { "s" } else { "x" }.into()
+                }),
+            )
             .env("HOST_RAYS", u8::from(settings.rays).to_string())
             .env("HOST_EVERYTHING_AHEAD", u8::from(settings.everything_ahead).to_string())
             .env("HOST_FRAMES_BETWEEN", u8::from(settings.frames_between).to_string())

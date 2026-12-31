@@ -1,3 +1,4 @@
+#import "metal4_memory_tally.h"
 #import "metal4_work.h"
 #import "metal4_capture.h"
 #import "metal4_ray_structures.h"
@@ -36,6 +37,9 @@ API_AVAILABLE(macos(26.0))
 @implementation SeamsTimedCommit
 @end
 
+// How many upscales keep their stamps until they are read: a commit has run long before that many frames.
+enum { kUpscalesTimed = 64 };
+
 @implementation SeamsWorkQueue {
     NSMutableArray<SeamsTimedCommit *> *_timedCommits;
     id<MTL4CounterHeap> _timestamps;
@@ -51,6 +55,14 @@ API_AVAILABLE(macos(26.0))
     // The same for the commands inside pieces. One heap for all commits: a process gets no more than 32.
     id<MTL4CounterHeap> _timestampsInside;
     NSUInteger _timestampsInsideTaken;
+    // `GRAPHICS_LAYER_UPSCALE_TIMES=<file>`: the GPU's clock before and after every upscale, a row a frame
+    // (`timeTheUpscale`). The stamps of the last kUpscalesTimed upscales, by turns, and the commit of each.
+    FILE *_upscaleTimesFile;
+    id<MTL4CounterHeap> _upscaleTimes;
+    uint64_t _upscaleCommits[kUpscalesTimed];
+    uint64_t _upscalesTimed;
+    // The turn of the upscale encoded into the commit in hand, or -1.
+    int _upscaleTurn;
     id<MTLDevice> _device;
     SeamsObjects _objects;
     id<MTL4ArgumentTable> _computeTable;
@@ -64,6 +76,8 @@ API_AVAILABLE(macos(26.0))
     // Oldest use first.
     NSMutableArray<SeamsUploadBlock *> *_usedBlocks;
     NSMutableArray<SeamsUploadBlock *> *_blocksOfThisCommit;
+    // The last block of the commit before, which the next goes on filling.
+    SeamsUploadBlock *_carried;
     // What keeping depth and motion counts; a present counts the rest in its own words.
     _Atomic(uint64_t) _resultsOfTheFramesBetween[GRAPHICS_LAYER_BETWEEN_RESULT_WORD_COUNT];
 }
@@ -105,6 +119,17 @@ static id<MTL4ArgumentTable> newTable(id<MTLDevice> device, NSUInteger bufferCou
 - (nullable SeamsUploadBlock *)blockWithRoomFor:(size_t)byteCount {
     SeamsUploadBlock *current = _blocksOfThisCommit.lastObject;
     if (current && current->buffer.length - current->usedByteCount >= byteCount) return current;
+    // The block the commit before left room in. The game sends about 90 lists a frame and most upload little: a
+    // block for each were 172 blocks, 688 MiB (run memory-s-2).
+    if (!current && _carried) {
+        SeamsUploadBlock *carried = _carried;
+        _carried = nil;
+        if (carried->buffer.length - carried->usedByteCount >= byteCount) {
+            [_blocksOfThisCommit addObject:carried];
+            return carried;
+        }
+        [_usedBlocks addObject:carried];
+    }
     SeamsUploadBlock *oldest = _usedBlocks.firstObject;
     SeamsUploadBlock *block = nil;
     if (oldest && oldest->lastCommit <= _queue.finishedCommit && oldest->buffer.length >= byteCount) {
@@ -116,6 +141,7 @@ static id<MTL4ArgumentTable> newTable(id<MTLDevice> device, NSUInteger bufferCou
         block->buffer = [_device newBufferWithLength:MAX(byteCount, (size_t)UPLOAD_BLOCK_BYTE_COUNT)
                                              options:MTLResourceStorageModeShared | MTLResourceCPUCacheModeWriteCombined];
         if (!block->buffer) return nil;
+        seamsMemoryNote(SeamsMemoryUploadBlocks, block->buffer, _device, block->buffer.allocatedSize);
         [_queue makeResident:block->buffer];
     }
     [_blocksOfThisCommit addObject:block];
@@ -149,8 +175,10 @@ static id<MTL4ArgumentTable> newTable(id<MTLDevice> device, NSUInteger bufferCou
 // A block larger than the usual was made for one list and goes with it.
 - (void)closeBlocksUsedBy:(uint64_t)commit {
     for (SeamsUploadBlock *block in _blocksOfThisCommit) {
-        block->lastCommit = commit;
+        // A block carried on has bytes of earlier commits too; a list that was not committed has the number 0.
+        block->lastCommit = MAX(block->lastCommit, commit);
         if (block->buffer.length > UPLOAD_BLOCK_BYTE_COUNT) [_queue giveBack:block->buffer];
+        else if (block == _blocksOfThisCommit.lastObject) _carried = block;
         else [_usedBlocks addObject:block];
     }
     [_blocksOfThisCommit removeAllObjects];
@@ -160,6 +188,7 @@ static id<MTLBuffer> scratchBuffer(void *context, size_t byteCount) {
     SeamsWorkQueue *works = (__bridge SeamsWorkQueue *)context;
     id<MTLBuffer> scratch = [works->_device newBufferWithLength:byteCount options:MTLResourceStorageModePrivate];
     if (!scratch) return nil;
+    seamsMemoryNote(SeamsMemoryScratch, scratch, works->_device, scratch.allocatedSize);
     [works->_queue makeResident:scratch];
     [works->_queue giveBack:scratch];
     return scratch;
@@ -326,7 +355,47 @@ static id<MTL4ComputeCommandEncoder> encodedInside(void *context, id<MTL4Compute
     }
     SeamsUpscaleHost host = {(__bridge void *)self, texture};
     SeamsFramesBetweenOfAnUpscale between = {_framesBetween, _framesBetween ? _resultsOfTheFramesBetween : NULL};
+    const int turn = [self turnToTimeAnUpscale];
+    if (turn >= 0) [commandBuffer writeTimestampIntoHeap:_upscaleTimes atIndex:2 * turn];
     graphics_layer_metal4_encode_upscale(_upscaler, commandBuffer, work->words, work->wordCount, &host, between, work->results);
+    if (turn >= 0) [commandBuffer writeTimestampIntoHeap:_upscaleTimes atIndex:2 * turn + 1];
+    _upscaleTurn = turn;
+}
+
+// The turn whose two stamps the next upscale writes, or -1 where none is asked for. The upscale that had the
+// turn before is written down first: its number and the milliseconds between its stamps. That is the time the
+// GPU's clock moved from before the upscale to after it: other work of the frame that the GPU runs beside it
+// counts too, so it is the most the upscale can have cost.
+- (int)turnToTimeAnUpscale {
+    static int isAsked = -1;
+    if (isAsked < 0) {
+        const char *path = getenv("GRAPHICS_LAYER_UPSCALE_TIMES");
+        isAsked = path && [_device sizeOfCounterHeapEntry:MTL4CounterHeapTypeTimestamp] == sizeof(uint64_t);
+        if (isAsked) {
+            MTL4CounterHeapDescriptor *described = [MTL4CounterHeapDescriptor new];
+            described.type = MTL4CounterHeapTypeTimestamp;
+            described.count = 2 * kUpscalesTimed;
+            _upscaleTimes = [_device newCounterHeapWithDescriptor:described error:NULL];
+            _upscaleTimesFile = _upscaleTimes ? fopen(path, "w") : NULL;
+            isAsked = _upscaleTimesFile != NULL;
+            if (isAsked) fprintf(_upscaleTimesFile, "upscale,gpu ms\n");
+        }
+    }
+    if (!isAsked) return -1;
+    const int turn = (int)(_upscalesTimed % kUpscalesTimed);
+    const uint64_t before = _upscaleCommits[turn];
+    if (_upscalesTimed >= kUpscalesTimed && before && _queue.finishedCommit >= before) {
+        NSData *resolved = [_upscaleTimes resolveCounterRange:NSMakeRange(2 * turn, 2)];
+        if (resolved.length == 2 * sizeof(uint64_t)) {
+            const uint64_t *stamps = resolved.bytes;
+            const double milliseconds = 1000.0 * (double)(stamps[1] - stamps[0]) / (double)[_device queryTimestampFrequency];
+            fprintf(_upscaleTimesFile, "%llu,%.3f\n", (unsigned long long)(_upscalesTimed - kUpscalesTimed), milliseconds);
+            if (_upscalesTimed % kUpscalesTimed == 0) fflush(_upscaleTimesFile);
+        }
+    }
+    _upscaleCommits[turn] = 0;
+    _upscalesTimed += 1;
+    return turn;
 }
 
 // Metal makes none of more than GRAPHICS_LAYER_MOST_TIMESTAMPS. Where the driver of macOS 27.3 makes none it writes the
@@ -391,6 +460,7 @@ static id<MTL4ComputeCommandEncoder> encodedInside(void *context, id<MTL4Compute
     SeamsOpenCommandBuffer *open = [_queue openCommandBuffer];
     if (!open) return (SeamsCommitResult){.status = GRAPHICS_LAYER_LIST_PASS_NOT_OPENED};
     if (_handedInAt > 0) open.handedInAt = _handedInAt;
+    _upscaleTurn = -1;
     seamsStepsRunIn(_steps, open.commandBuffer);
     for (size_t index = 0; index < count && result.status == GRAPHICS_LAYER_LIST_OK; index++) {
         const SeamsWork *work = &works[index];
@@ -415,7 +485,10 @@ static id<MTL4ComputeCommandEncoder> encodedInside(void *context, id<MTL4Compute
     if (result.status == GRAPHICS_LAYER_LIST_OK) {
         seamsNoteAPiece(count + 1);
         result.commit = [_queue commit:open];
+        if (_upscaleTurn >= 0) _upscaleCommits[_upscaleTurn] = result.commit;
         if (timed) {
+            // Its times are read when its own number has run.
+            [_queue handOverWhatWaits];
             timed->commit = result.commit;
             [_timedCommits addObject:timed];
         }

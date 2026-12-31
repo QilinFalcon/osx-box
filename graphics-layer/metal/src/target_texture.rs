@@ -50,6 +50,21 @@ pub enum StorageMode {
     Private,
     /// `MTLStorageModeShared`, as the buffer: for a flat texture of one mip and one sample.
     InRowsOfABuffer(RowsOfABuffer),
+    /// The GPU's alone, at a place it shares with others as the game shares it.
+    AtAPlaceTheGameShares(PlaceTheGameShares),
+}
+
+/// When in a frame the game uses a texture of its pool of targets. The game's pool (the function at 0x142473E20)
+/// gives two textures the same pages of 64 KiB only where the stages of one end before those of the other begin;
+/// the pages of one texture lie scattered, so the layer cannot take the game's places. It lays the textures out
+/// itself, in heaps of its own, by the same rule: two share bytes only where their stages do not meet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct PlaceTheGameShares {
+    /// Which pool of the game, counted from 1: stages of two pools are not compared.
+    pub pool: u64,
+    /// The first and the last stage of the frame in which the texture is used, both counted in.
+    pub first_stage: u64,
+    pub last_stage: u64,
 }
 
 impl StorageMode {
@@ -57,7 +72,20 @@ impl StorageMode {
     pub const fn metal_number(self) -> u64 {
         match self {
             Self::InRowsOfABuffer(_) => 0,
-            Self::Private => 2,
+            Self::Private | Self::AtAPlaceTheGameShares(_) => 2,
+        }
+    }
+
+    /// Whether the texels are the GPU's alone, not bytes of the game.
+    pub const fn is_the_gpus_alone(self) -> bool {
+        !matches!(self, Self::InRowsOfABuffer(_))
+    }
+
+    /// The pool, the first stage and the last; zeros for none. The fourth word is not used.
+    const fn place(self) -> [u64; 4] {
+        match self {
+            Self::AtAPlaceTheGameShares(PlaceTheGameShares { pool, first_stage, last_stage }) => [pool, first_stage, last_stage, 0],
+            _ => [0; 4],
         }
     }
 
@@ -65,7 +93,7 @@ impl StorageMode {
     const fn rows(self) -> [u64; 3] {
         match self {
             Self::InRowsOfABuffer(RowsOfABuffer { bytes, row_byte_count }) => [bytes.buffer.0, bytes.first_byte, row_byte_count],
-            Self::Private => [0; 3],
+            _ => [0; 3],
         }
     }
 }
@@ -97,7 +125,7 @@ pub struct TargetTextureDescription {
 }
 
 /// How many words a description crosses to the native side in (`SeamsTargetTextureWords`).
-pub const TARGET_TEXTURE_WORD_COUNT: usize = 13;
+pub const TARGET_TEXTURE_WORD_COUNT: usize = 17;
 
 impl TargetTextureDescription {
     /// The description as the native side reads it: pixel format, type, width, height,
@@ -105,6 +133,7 @@ impl TargetTextureDescription {
     /// the depth, and of rows in a buffer the buffer, their first byte and the bytes of a row.
     pub fn words(&self) -> [u64; TARGET_TEXTURE_WORD_COUNT] {
         let [buffer, first_byte, row_byte_count] = self.making.storage_mode.rows();
+        let [pool, first_stage, last_stage, not_used] = self.making.storage_mode.place();
         [
             self.pixel_format.metal_number(),
             self.texture_type.metal_number(),
@@ -119,6 +148,10 @@ impl TargetTextureDescription {
             buffer,
             first_byte,
             row_byte_count,
+            pool,
+            first_stage,
+            last_stage,
+            not_used,
         ]
     }
 

@@ -102,6 +102,14 @@ impl Structures {
         }
     }
 
+    /// The bottom level at `game_address` is another structure of the same triangles: the name stays the one
+    /// it is. Nothing where no bottom level stands there.
+    pub fn stands_in_place_of(&mut self, game_address: u64, bottom: BottomLevel) {
+        if let Some(Structure::Bottom(standing)) = self.named.get_mut(&game_address) {
+            *standing = bottom;
+        }
+    }
+
     /// The top level at `game_address` stays the same structure, built of something else.
     pub fn is_built_of(&mut self, game_address: u64, built_of: u64) {
         if let Some(Structure::Top(top)) = self.named.get_mut(&game_address) {
@@ -122,6 +130,18 @@ impl Structures {
 
     pub fn count(&self) -> usize {
         self.named.len()
+    }
+
+    /// The MiB of the bottom levels standing now: those that may be refitted, and the others.
+    pub fn mib_of_bottom_levels(&self) -> (u64, u64) {
+        let (mut refitted, mut others) = (0, 0);
+        for structure in self.named.values() {
+            if let Structure::Bottom(bottom) = structure {
+                let which = if bottom.usage.bits() & StructureUsage::REFIT.bits() != 0 { &mut refitted } else { &mut others };
+                *which += bottom.structure_byte_count;
+            }
+        }
+        (refitted >> 20, others >> 20)
     }
 
     pub fn waiting_count(&self) -> usize {
