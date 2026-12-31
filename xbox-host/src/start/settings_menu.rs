@@ -58,8 +58,8 @@ const ROWS_OF_NOW: usize = 2;
 /// only in a run that was started with frames between.
 fn ways_of_frames_between() -> &'static [(u64, &'static str)] {
     match settings::frames_between() {
-        true => &[(0, "ps5-fgng (fast)"), (1, "MetalFX"), (2, "Off")],
-        false => &[(0, "Off"), (1, "MetalFX")],
+        true => &[(0, "HyperFX (Fast, osx-box custom impl)"), (1, "MetalFX (slow, artifacts)"), (2, "Off")],
+        false => &[(0, "Off"), (1, "MetalFX (slow, artifacts)")],
     }
 }
 
