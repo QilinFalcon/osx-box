@@ -29,7 +29,7 @@ enum { FRAMES = 7, SLOTS = 512 };
 // The sizes of depth and picture, and what the interpolators are told: of the made scene, or of a dump of the game.
 static int IW = 1344, IH = 756, OW = 2304, OH = 1296;
 // The engine's cameras of the picture and of the one before, where the dump has them (`memory_when_kept`).
-static SeamsCameraOfTheEngine cameraNow, cameraBefore;
+static SeamsCameraOfTheEngine cameraNow, cameraBefore, cameraBeforeThat;
 static SeamsCameraOfTheEngine cameraOfTheDump(NSDictionary *frame) {
     SeamsCameraOfTheEngine none = {.known = false};
     NSString *memory = frame[@"memory_when_kept"];
@@ -66,6 +66,7 @@ static NSString *const sceneSource =
     @"#include <metal_stdlib>\n"
      "using namespace metal;\n"
      "struct Scene { float4 eye, eyeBefore; float2 size, jitter; float time, dt, tanHalf, aspect, near, far; uint samples, flags; };\n"
+     "#define TO_THE_SUN float3(-0.15f, 0.60f, -0.79f)\n"
      "struct V { float4 p [[position]]; };\n"
      "vertex V corner(uint i [[vertex_id]]) { V o; o.p = float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0.5, 1); return o; }\n"
      "constexpr sampler tex(filter::linear, mip_filter::linear, address::mirrored_repeat);\n"
@@ -97,7 +98,11 @@ static NSString *const sceneSource =
      "            for (int i = 0; i < 3; i++) {\n"
      "                float3 cc = carCentre(i, time);\n"
      "                float2 q = (p.xz - cc.xz - float2(0.5f, 0.3f)) / (i == 2 ? float2(2.6f, 1.3f) : float2(1.3f, 2.6f));\n"
-     "                c *= 1.0f - 0.55f * smoothstep(1.0f, 0.6f, length(q));\n"
+     "                // Flag 256: the shadow the car's box throws under a sun (TO_THE_SUN), not a painted one.\n"
+     "                float ts; float3 ns;\n"
+     "                float3 reachOf = i == 2 ? float3(2.1f, 0.7f, 0.9f) : float3(0.9f, 0.7f, 2.1f);\n"
+     "                if (flags & 256) c *= box(p, TO_THE_SUN, cc - reachOf, cc + reachOf, 1e9f, ts, ns) ? 0.45f : 1.0f;\n"
+     "                else c *= 1.0f - 0.55f * smoothstep(1.0f, 0.6f, length(q));\n"
      "            }\n"
      "            // Shade that moves over the ground about the figure (flag 128), 2.5 m a second: the ground's motion says nothing of it.\n"
      "            if (flags & 128) {\n"
@@ -366,6 +371,10 @@ static const Way ways[] = {
     {"walk-camera-only", {-0.5f, 1.5f, -9.0f}, {0, 0, 0}, 0.2f, 1.57f, 0, 8 | 16 | 32},
     {"walk-no-vectors", {-0.5f, 1.5f, -9.0f}, {0, 0, 0}, 0.2f, 1.57f, 0, 8 | 16 | 64},
     {"shade", {-0.5f, 1.5f, -9.0f}, {0, 0, 0}, 0.2f, 1.57f, 0, 8 | 16 | 128},
+    // Flag 256, shadows thrown by a sun the interpolator is told of: the camera behind a car at the car's speed (the
+    // shadow stands in the picture, the road runs under it), and the drive past the cars.
+    {"follow", {1.6f, 2.4f, -4.0f}, {0, 0, -8}, 0, 0, 0, 256},
+    {"drive-sun", {0.3f, 1.6f, 0}, {0, 0, -15}, 0, 0.05f, 0.1f, 256},
     {"shade-slow", {-0.5f, 1.5f, -9.0f}, {0, 0, 0}, 0.2f, 0.3f, 0, 8 | 128},
 };
 enum { WAY_COUNT = sizeof ways / sizeof ways[0] };
@@ -398,6 +407,30 @@ typedef struct Drawing {
     id<MTLTexture> picture;
 } Drawing;
 
+static bool sunIsTold;
+// Toward the sun as a dump of the game has it (`memory_when_kept`, 12 bytes at 1484dcec0: the way the light goes), and 1 where it has.
+static float sunOfTheDump[4];
+static void readTheSunOfTheDump(NSDictionary *frame) {
+    sunOfTheDump[3] = 0;
+    NSString *memory = frame[@"memory_when_kept"];
+    if (![memory isKindOfClass:[NSString class]]) return;
+    for (NSString *region in [memory componentsSeparatedByString:@","]) {
+        NSArray<NSString *> *parts = [region componentsSeparatedByString:@":"];
+        if (parts.count != 2 || strtoull(parts[0].UTF8String, NULL, 16) != 0x1484dcec0 || parts[1].length < 24) continue;
+        uint8_t bytes[12];
+        float goes[3];
+        for (int i = 0; i < 12; i++) bytes[i] = (uint8_t)strtoul([parts[1] substringWithRange:NSMakeRange(2 * i, 2)].UTF8String, NULL, 16);
+        memcpy(goes, bytes, 12);
+        if (!(goes[2] < -0.03f)) return;
+        for (int i = 0; i < 3; i++) sunOfTheDump[i] = -goes[i];
+        sunOfTheDump[3] = 1;
+    }
+}
+static SeamsCameraOfTheEngine cameraOfTheEye(simd_float4 eye) {
+    SeamsCameraOfTheEngine camera = {.place = {eye.x, eye.y, eye.z}, .right = {cosf(eye.w), 0, sinf(eye.w)}, .forward = {sinf(eye.w), 0, -cosf(eye.w)},
+                                     .up = {0, 1, 0}, .angle = 50.0f, .known = true};
+    return camera;
+}
 static Scene sceneOf(const Way *way, float time, float dt, int width, int height, int frame, bool jittered) {
     Scene scene = {
         .eye = eyeAt(way, time),
@@ -557,8 +590,8 @@ static Own ownMade(void) {
     own.fieldBuffer = bufferOf(seamsOwnBetweenPlacesOf(IW, IH) * 4 * SEAMS_OWN_BETWEEN_WORDS_OF_A_PLACE, false);
     own.views = bufferOf(64 * sizeof(SeamsOwnBetweenView), true);
     const MTLTextureUsage written = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
-    own.dilatedMotion[0] = textureOf(MTLPixelFormatRG16Float, IW, IH, written, false);
-    own.dilatedMotion[1] = textureOf(MTLPixelFormatRG16Float, IW, IH, written, false);
+    own.dilatedMotion[0] = textureOf(MTLPixelFormatRGBA16Float, IW, IH, written, false);
+    own.dilatedMotion[1] = textureOf(MTLPixelFormatRGBA16Float, IW, IH, written, false);
     own.dilatedDistance[0] = textureOf(MTLPixelFormatRG32Float, IW, IH, written, false);
     own.dilatedDistance[1] = textureOf(MTLPixelFormatRG32Float, IW, IH, written, false);
     own.maskTexture = textureOf(MTLPixelFormatRG8Unorm, IW, IH, written, false);
@@ -575,7 +608,7 @@ static Own ownMade(void) {
         if (!sized) stop("the flow has no textures");
         own.flowIsOn = true;
     }
-    own.tableBefore = tableOf(6, 1);
+    own.tableBefore = tableOf(7, 1);
     for (int level = 0; level < SEAMS_OWN_BETWEEN_VECTOR_LEVELS; level++) {
         own.vectors[level] = textureOf(MTLPixelFormatRGBA16Float, IW >> (level + 1), IH >> (level + 1), written, false);
         own.tablesOfVectors[level] = tableOf(3, 2);
@@ -618,6 +651,8 @@ static void encodeOwn(Own *own, id<MTL4CommandBuffer> commandBuffer, id<MTLTextu
         .variant = getenv("OWN_VARIANT") ? (uint32_t)atoi(getenv("OWN_VARIANT")) : 0,
     };
     seamsCamerasInto(view, cameraNow, cameraBefore, aspect);
+    if (sunOfTheDump[3] != 0 && !sunIsTold) memcpy(view->toTheSun, sunOfTheDump, sizeof sunOfTheDump);
+    if (sunIsTold) { view->toTheSun[0] = -0.15f; view->toTheSun[1] = 0.60f; view->toTheSun[2] = -0.79f; view->toTheSun[3] = 1.0f; }
     uint64_t viewAddress = own->views.gpuAddress + own->viewNumber * sizeof(SeamsOwnBetweenView);
     id<MTL4ArgumentTable> table = own->table;
     [table setTexture:picture.gpuResourceID atIndex:0];
@@ -650,7 +685,14 @@ static void encodeOwn(Own *own, id<MTL4CommandBuffer> commandBuffer, id<MTLTextu
     [own->tableBefore setTexture:depthBefore.gpuResourceID atIndex:3];
     [own->tableBefore setTexture:own->dilatedMotion[1].gpuResourceID atIndex:4];
     [own->tableBefore setTexture:own->dilatedDistance[1].gpuResourceID atIndex:5];
-    [own->tableBefore setAddress:viewAddress atIndex:0];
+    // The picture before under its own two cameras; its distance before is not kept here, so the way of a shadow in
+    // it is the thing's own (the layer has the real one: it made the planes a frame ago).
+    own->viewNumber = (own->viewNumber + 1) % 64;
+    SeamsOwnBetweenView *viewBefore = (SeamsOwnBetweenView *)own->views.contents + own->viewNumber;
+    *viewBefore = *view;
+    seamsCamerasInto(viewBefore, cameraBefore, cameraBeforeThat, aspect);
+    [own->tableBefore setTexture:own->dilatedDistance[0].gpuResourceID atIndex:6];
+    [own->tableBefore setAddress:own->views.gpuAddress + own->viewNumber * sizeof(SeamsOwnBetweenView) atIndex:0];
     if (parts & 2) dispatchOver(earlier, own->dilated, own->tableBefore, IW, IH);
     [earlier endEncoding];
     id<MTL4ComputeCommandEncoder> kernels = behindABarrier(commandBuffer);
@@ -1096,8 +1138,10 @@ static int real(NSString *folder, NSString *out, Drawing *drawing) {
         given.seconds = [frame[@"seconds"] floatValue], given.motionX = [frame[@"motion_scale_x"] floatValue], given.motionY = [frame[@"motion_scale_y"] floatValue];
         given.reversed = [frame[@"depth_is_reversed"] intValue];
         if (!(given.angle > 0.01f && given.angle < 3.0f)) given.angle = 0.87f;
+        cameraBeforeThat = cameraBefore;
         cameraBefore = cameraNow;
         cameraNow = cameraOfTheDump(frame);
+        readTheSunOfTheDump(frame);
         id<MTLTexture> colour = textureFromFile(file(@"colour"), given.colour, OW, OH, ofColour, read | MTLTextureUsageRenderTarget);
         id<MTLTexture> depth = textureFromFile(file(@"depth"), given.depth, IW, IH, 4, read | MTLTextureUsageRenderTarget);
         id<MTLTexture> motion = textureFromFile(file(@"motion"), given.motion, IW, IH, ofMotion, read);
@@ -1333,6 +1377,10 @@ int main(int argc, char **argv) {
                     drawColour(draws, commandBuffer, sceneOf(way, start + dt * i - dt * (getenv("PHASE") ? (float)atof(getenv("PHASE")) : 0.5f), dt, OW, OH, i, false), truth);
                 });
                 readBack(truth, shared, ofTruth);
+                cameraNow = cameraOfTheEye(eyeAt(way, start + dt * i));
+                cameraBefore = cameraOfTheEye(eyeAt(way, start + dt * (i - 1)));
+                cameraBeforeThat = cameraOfTheEye(eyeAt(way, start + dt * (i - 2)));
+                sunIsTold = (way->flags & 256) != 0;
                 commit(^(id<MTL4CommandBuffer> commandBuffer) {
                     encodeOwn(owns, commandBuffer, colours[i], colours[i - 1], motions[i], depths[i], depths[i - 1], motions[i - 1], made, 3);
                 });

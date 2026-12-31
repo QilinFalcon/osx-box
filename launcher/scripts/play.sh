@@ -36,6 +36,7 @@ if grep -qs '^lucia_as' $RUN_FOLDER/settings.toml && [[ -f $look ]]; then
     cp $look $RUN_FOLDER/trainer/her_look.dll; print 'run her_look.dll' > $RUN_FOLDER/trainer/commands.txt
 fi
 export GRAPHICS_LAYER_READY_MADE=Z:$repository/local/live-game/ready-made
+export GRAPHICS_LAYER_FGNG_ROOT=${GRAPHICS_LAYER_FGNG_ROOT:-$repository/graphics-layer/metal/fgng-ps5/metal}
 nohup cargo run --release -p host-launcher -- --wine $WINE --host $build --run $RUN_FOLDER \
     --converter $SHADER_CONVERTER --light-packs $LIGHT_PACKS \
     ${SAVES_FROM:+--saves-from} ${SAVES_FROM:+$SAVES_FROM} $GAME > $record/out.txt 2>&1 < /dev/null &

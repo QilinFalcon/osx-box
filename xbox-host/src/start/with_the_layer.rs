@@ -69,12 +69,13 @@ pub fn panel_is_shown() -> bool {
 /// The frames between as the run was started (0), by Metal's interpolator (1), none (2). The layer takes the way
 /// with the next frame.
 pub fn way_of_frames_between() -> u64 {
-    graphics_layer::frame_book::trial::held() % 3
+    graphics_layer::frame_book::trial::held() % 4
 }
 
+/// Way 3: by ps5-fgng's passes, where their source was given to the layer (else the layer goes on as with way 0).
 pub fn hold_the_way_of_frames_between(way: u64) {
-    graphics_layer::frame_book::trial::hold(way % 3);
-    eprintln!("host: frames between: {}", ["as the run was started", "by Metal", "none"][way as usize % 3]);
+    graphics_layer::frame_book::trial::hold(way % 4);
+    eprintln!("host: frames between: {}", ["as the run was started", "by Metal", "none", "by ps5-fgng's passes"][way as usize % 4]);
 }
 
 /// The menu of settings over the frames, or none (`NativeLibrary::show_menu`).

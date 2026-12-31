@@ -91,6 +91,96 @@ static SeamsCameraOfTheEngine cameraOfTheSideThatDraws(void) {
     return seamsCameraFrom(frame);
 }
 
+// Toward the sun, from the engine's frame of the light that throws its shadows: the third row, the way the light
+// goes, at 0x1484DCEC0 in the game of 31 Dec 2026 (found by setting the clock: `local/trainer/menu/scripts/find_sun.cpp`).
+// Not known where the cameras are not asked for, the read fails, or the words are no direction from above.
+static bool sunOfTheEngine(float toTheSun[3]) {
+    if (getenv("GRAPHICS_LAYER_ENGINE_CAMERAS") == NULL) return false;
+    float goes[3];
+    mach_vm_size_t got = 0;
+    if (mach_vm_read_overwrite(mach_task_self(), 0x1484DCEC0ull, sizeof goes, (mach_vm_address_t)goes, &got) != KERN_SUCCESS || got != sizeof goes) return false;
+    const float length = goes[0] * goes[0] + goes[1] * goes[1] + goes[2] * goes[2];
+    if (!(length > 0.98f && length < 1.02f) || !(goes[2] < -0.03f)) return false;
+    for (int i = 0; i < 3; i++) toTheSun[i] = -goes[i];
+    return true;
+}
+
+// ps5-fgng's MOTION (encodeFgngBefore): its pyramid's levels and the block every pass reads, as its core/motion.c and
+// shaders/common/ng_motion.glsl have them; a table for each pass and each pair of levels; frames whose blocks are kept apart.
+enum { FGNG_LEVELS = 10, FGNG_PAIRS = FGNG_LEVELS - 1, FGNG_REACH_LEVEL = 6, FGNG_RING = 16, FGNG_TIMED = 64, FGNG_BLOCK_STEP = 64, FGNG_SNAP_BLOCK = FGNG_PAIRS };
+enum { FGNG_TABLE_SNAP, FGNG_TABLE_PREP, FGNG_TABLE_KEYS, FGNG_TABLE_WRITE, FGNG_TABLE_PAIR, FGNG_TABLE_HOLES = FGNG_TABLE_PAIR + FGNG_PAIRS, FGNG_TABLE_RESOLVE, FGNG_TABLES };
+typedef struct FgngBlock {
+    int32_t renderWidth, renderHeight, displayWidth, displayHeight;
+    float t;
+    uint32_t cur, prev, flags;
+    int32_t fineWidth, fineHeight;
+    uint32_t fine, reach;
+    int32_t coarseWidth, coarseHeight;
+    uint32_t coarse, pad;
+} FgngBlock;
+_Static_assert(sizeof(FgngBlock) == FGNG_BLOCK_STEP, "the block is 64 bytes in the passes");
+// What its UI rules read: all off but the sizes (shaders/common/ng_ui.glsl).
+typedef struct FgngUiBlock {
+    uint32_t flags, frame, maskB, maskA, list, ntimes;
+    float t0, t1;
+    int32_t renderWidth, renderHeight;
+    float toRender;
+    uint32_t snapB;
+    int32_t displayWidth, displayHeight;
+    uint32_t sampB, result;
+} FgngUiBlock;
+_Static_assert(sizeof(FgngUiBlock) == FGNG_BLOCK_STEP, "the UI block is 64 bytes in the passes");
+// The layer's own first pass for it (its snap.comp reads the PS5's images): the motion in render texels from this
+// picture back to the one before as two half floats in a word, then the depth as it is.
+static NSString *const fgngSnapSource = @"#include <metal_stdlib>\n"
+                                         "using namespace metal;\n"
+                                         "struct Told { int2 size; float2 scale; uint cur; };\n"
+                                         "#ifdef DEPTH_IS_PLAIN\n"
+                                         "#define DEPTH texture2d<float>\n"
+                                         "#define READ(texture, at) texture.read(at).x\n"
+                                         "#else\n"
+                                         "#define DEPTH depth2d<float>\n"
+                                         "#define READ(texture, at) texture.read(at)\n"
+                                         "#endif\n"
+                                         "static inline uint packed(texture2d<float> motion, uint2 at, float2 scale) {\n"
+                                         "    float2 m = motion.read(at).xy * scale;\n"
+                                         "    if (any(isnan(m)) || any(isinf(m))) m = float2(-10000.0f);\n"
+                                         "    return as_type<uint>(half2(m));\n"
+                                         "}\n"
+                                         // The snapshot and, in the same pass, what ps5-fgng's `prep` pass (clear.comp with PREP) made from
+                                         // it: per texel the motion of the nearest of its 3 x 3 (the first of equals, rows then columns, as
+                                         // theirs), and the keys and the field's finest level cleared. One pass over the frame in place of
+                                         // two, and the nine depths come from the texture, not from the snapshot just written.
+                                         "kernel void snapOfTheFrame(constant Told &told [[buffer(0)]], device uint *snap [[buffer(1)]], device uint *dil [[buffer(2)]],\n"
+                                         "                           device uint *keys [[buffer(3)]], device uint *field [[buffer(4)]], texture2d<float> motion [[texture(0)]],\n"
+                                         "                           DEPTH depth [[texture(1)]], uint3 at [[thread_position_in_grid]]) {\n"
+                                         "    if (int(at.x) >= told.size.x || int(at.y) >= told.size.y) return;\n"
+                                         "    const int2 p = int2(at.xy), last = told.size - 1;\n"
+                                         "    float nearest = -1.0f, own = 0.0f;\n"
+                                         "    int2 from = p;\n"
+                                         "    for (int dy = -1; dy <= 1; dy++)\n"
+                                         "        for (int dx = -1; dx <= 1; dx++) {\n"
+                                         "            const int2 q = clamp(p + int2(dx, dy), int2(0), last);\n"
+                                         "            const float d = float(READ(depth, uint2(q)));\n"
+                                         "            if (dx == 0 && dy == 0) own = d;\n"
+                                         "            if (d > nearest) { nearest = d; from = q; }\n"
+                                         "        }\n"
+                                         "    const uint mine = packed(motion, at.xy, told.scale);\n"
+                                         "    const uint i = at.y * uint(told.size.x) + at.x;\n"
+                                         "    snap[told.cur + i * 2u] = mine;\n"
+                                         "    snap[told.cur + i * 2u + 1u] = as_type<uint>(own);\n"
+                                         "    dil[i * 2u] = all(from == p) ? mine : packed(motion, uint2(from), told.scale);\n"
+                                         "    dil[i * 2u + 1u] = as_type<uint>(max(nearest, 0.0f));\n"
+                                         "    keys[i] = 0u;\n"
+                                         "    field[i * 2u] = 0u;\n"
+                                         "    field[i * 2u + 1u] = 0u;\n"
+                                         "}\n";
+typedef struct FgngSnapTold {
+    int32_t width, height;
+    float scaleX, scaleY;
+    uint32_t cur, pad[3];
+} FgngSnapTold;
+
 @implementation SeamsFramesBetween {
     id<MTLDevice> _device;
     SeamsQueue *_queue;
@@ -141,6 +231,24 @@ static SeamsCameraOfTheEngine cameraOfTheSideThatDraws(void) {
     SeamsFlow _flow;
     bool _flowIsBuilt, _flowHasTheLuminanceBefore;
     uint32_t _ownFramesInARow;
+    // ps5-fgng's MOTION passes (GPL-3.0, not in this tree: read at run time from `GRAPHICS_LAYER_FGNG_ROOT`, Metal
+    // source made from its GLSL by local/tools/work/fgng/convert.sh), see encodeFgngBefore.
+    int _fgngState; // 0 not looked at, 1 built, 2 not usable
+    MTLPixelFormat _fgngDepthFormat;
+    id<MTLComputePipelineState> _fgngSnap, _fgngPrep, _fgngKeys, _fgngWrite, _fgngDown, _fgngUp, _fgngHoles, _fgngResolve;
+    id<MTLSamplerState> _fgngSampler;
+    id<MTLBuffer> _fgngSnapBuffer, _fgngKeysBuffer, _fgngFieldBuffer, _fgngDilBuffer, _fgngUiBuffer, _fgngUiState, _fgngBlocks;
+    id<MTLTexture> _fgngMade, _fgngPictureBefore, _fgngLastPicture;
+    bool _fgngCopyStands;
+    // `GRAPHICS_LAYER_FGNG_TIMES=<file>`: the GPU's clock before and after its passes, a row a made frame. The stamps
+    // of the last FGNG_TIMED frames by turns, each written down when its turn comes again and its commit is done.
+    // Other work the GPU runs beside the passes counts too: it is the most they can have cost.
+    FILE *_fgngTimesFile;
+    id<MTL4CounterHeap> _fgngTimes;
+    uint64_t _fgngTimedCommits[FGNG_TIMED], _fgngTimed;
+    id<MTL4ArgumentTable> _fgngTables[2][FGNG_TABLES];
+    NSUInteger _fgngTurn, _fgngFrame, _fgngWidth, _fgngHeight;
+    bool _fgngHistory;
     // The dump of what an interpolator is given (`GRAPHICS_LAYER_BETWEEN_DUMP`, below).
     NSString *_dumpFolder;
     bool _dumpIsAskedFor;
@@ -512,9 +620,9 @@ static void dispatchOver(id<MTL4ComputeCommandEncoder> encoder, id<MTLComputePip
         }
         _ownHistory = false;
     }
-    if (!isOf(_ownDilatedMotion[0], MTLPixelFormatRG16Float, width, height)) {
-        _ownDilatedMotion[0] = [self textureOf:MTLPixelFormatRG16Float width:width height:height usage:written inPlaceOf:_ownDilatedMotion[0]];
-        _ownDilatedMotion[1] = [self textureOf:MTLPixelFormatRG16Float width:width height:height usage:written inPlaceOf:_ownDilatedMotion[1]];
+    if (!isOf(_ownDilatedMotion[0], MTLPixelFormatRGBA16Float, width, height)) {
+        _ownDilatedMotion[0] = [self textureOf:MTLPixelFormatRGBA16Float width:width height:height usage:written inPlaceOf:_ownDilatedMotion[0]];
+        _ownDilatedMotion[1] = [self textureOf:MTLPixelFormatRGBA16Float width:width height:height usage:written inPlaceOf:_ownDilatedMotion[1]];
         _ownDilatedDistance[0] = [self textureOf:MTLPixelFormatRG32Float width:width height:height usage:written inPlaceOf:_ownDilatedDistance[0]];
         _ownDilatedDistance[1] = [self textureOf:MTLPixelFormatRG32Float width:width height:height usage:written inPlaceOf:_ownDilatedDistance[1]];
         _ownMaskTexture = [self textureOf:MTLPixelFormatRG8Unorm width:width height:height usage:written inPlaceOf:_ownMaskTexture];
@@ -563,6 +671,7 @@ static void dispatchOver(id<MTL4ComputeCommandEncoder> encoder, id<MTLComputePip
     if (_cameraKept.known && fabsf(_cameraKept.angle * (float)(M_PI / 180) - _view.verticalAngle) > 0.01f) _cameraKept.known = false;
     seamsCamerasInto(view, _cameraKept, _ownHistory ? _cameraOfThePictureBefore : (SeamsCameraOfTheEngine){.known = false}, aspect);
     _cameraOfThePictureBefore = _cameraKept;
+    view->toTheSun[3] = sunOfTheEngine(view->toTheSun) ? 1.0f : 0.0f;
     const uint64_t viewAddress = _ownViews.gpuAddress + _ownViewNumber * sizeof(SeamsOwnBetweenView);
     id<MTL4ArgumentTable> table = _ownTable[turn];
     [table setTexture:picture.gpuResourceID atIndex:0];
@@ -700,6 +809,245 @@ static void dispatchOver(id<MTL4ComputeCommandEncoder> encoder, id<MTLComputePip
     return _ownMade;
 }
 
+// ps5-fgng's passes built from the Metal source in `root`, and the layer's own snapshot pass for this kind of depth.
+- (void)buildFgngFrom:(NSString *)root depthIsADepth:(bool)depthIsADepth {
+    _fgngState = 2;
+    id<MTLComputePipelineState> (^pass)(NSString *, NSString *, NSDictionary *) = ^id<MTLComputePipelineState>(NSString *source, NSString *name, NSDictionary *macros) {
+        if (!source) return nil;
+        MTLCompileOptions *options = [MTLCompileOptions new];
+        options.preprocessorMacros = macros;
+        NSError *reason = nil;
+        id<MTLLibrary> library = [self->_device newLibraryWithSource:source options:options error:&reason];
+        id<MTLFunction> function = [library newFunctionWithName:name];
+        id<MTLComputePipelineState> state = function ? [self->_device newComputePipelineStateWithFunction:function error:&reason] : nil;
+        if (!state) fprintf(stderr, "layer: fgng: a pass is not built: %s\n", reason.localizedDescription.UTF8String);
+        return state;
+    };
+    id<MTLComputePipelineState> (^theirs)(NSString *) = ^id<MTLComputePipelineState>(NSString *name) {
+        NSString *source = [NSString stringWithContentsOfFile:[root stringByAppendingFormat:@"/%@.metal", name] encoding:NSUTF8StringEncoding error:nil];
+        if (!source) fprintf(stderr, "layer: fgng: no %s.metal in %s\n", name.UTF8String, root.UTF8String);
+        return pass(source, @"main0", nil);
+    };
+    _fgngSnap = pass(fgngSnapSource, @"snapOfTheFrame", depthIsADepth ? nil : @{@"DEPTH_IS_PLAIN" : @"1"});
+    _fgngPrep = theirs(@"prep");
+    _fgngKeys = theirs(@"keys");
+    _fgngWrite = theirs(@"write");
+    _fgngDown = theirs(@"down");
+    _fgngUp = theirs(@"up");
+    _fgngHoles = theirs(@"holes");
+    _fgngResolve = theirs(@"resolve");
+    MTLSamplerDescriptor *sampler = [MTLSamplerDescriptor new];
+    sampler.minFilter = sampler.magFilter = MTLSamplerMinMagFilterLinear;
+    sampler.sAddressMode = sampler.tAddressMode = MTLSamplerAddressModeClampToEdge;
+    sampler.supportArgumentBuffers = YES;
+    _fgngSampler = [_device newSamplerStateWithDescriptor:sampler];
+    MTL4ArgumentTableDescriptor *descriptor = [MTL4ArgumentTableDescriptor new];
+    descriptor.maxBufferBindCount = 10;
+    descriptor.maxTextureBindCount = 7;
+    descriptor.maxSamplerStateBindCount = 3;
+    bool made = _fgngSnap && _fgngPrep && _fgngKeys && _fgngWrite && _fgngDown && _fgngUp && _fgngHoles && _fgngResolve && _fgngSampler;
+    for (int turn = 0; turn < 2; turn++) {
+        for (int table = 0; table < FGNG_TABLES; table++) {
+            _fgngTables[turn][table] = [_device newArgumentTableWithDescriptor:descriptor error:nil];
+            made = made && _fgngTables[turn][table];
+        }
+    }
+    _fgngBlocks = [_device newBufferWithLength:FGNG_RING * (FGNG_PAIRS + 2) * FGNG_BLOCK_STEP options:MTLResourceStorageModeShared];
+    _fgngUiBuffer = [_device newBufferWithLength:1 << 16 options:MTLResourceStorageModeShared];
+    _fgngUiState = [_device newBufferWithLength:1 << 16 options:MTLResourceStorageModeShared];
+    if (!made || !_fgngBlocks || !_fgngUiBuffer || !_fgngUiState) return;
+    [_queue makeResident:_fgngBlocks];
+    [_queue makeResident:_fgngUiBuffer];
+    [_queue makeResident:_fgngUiState];
+    _fgngState = 1;
+    fprintf(stderr, "layer: fgng: its passes are built from %s\n", root.UTF8String);
+}
+
+// The frame between by ps5-fgng's MOTION passes (by Sword's method; GPL-3.0), in place of the layer's own and of
+// Metal's: the game's vectors scattered to the frame's time, holes filled from a pyramid, and its resolve with the
+// hold for what keeps its place on the screen (the shadow of the car one follows). Its numbers are for 8-bit
+// pictures with the game's alpha marks, which the picture has here without HDR; nil for any other picture, and the
+// caller goes on with the layer's own. Buffers and blocks as its core/motion.c lays them out.
+- (nullable id<MTLTexture>)encodeFgngBefore:(id<MTLTexture>)picture in:(id<MTL4CommandBuffer>)commandBuffer results:(_Atomic(uint64_t) *)results {
+    _aPictureWasLeftOut = true;
+    _ownHistory = false;
+    if (!_somethingIsKept) {
+        _fgngHistory = false;
+        counted(results, GRAPHICS_LAYER_BETWEEN_NOTHING_KEPT);
+        return nil;
+    }
+    _somethingIsKept = false;
+    id<MTLTexture> depth = _keptDepth, motion = _keptMotion;
+    const NSUInteger width = depth.width, height = depth.height, texels = width * height;
+    if (_fgngState == 0 || _fgngDepthFormat != depth.pixelFormat) {
+        [self buildFgngFrom:@(getenv("GRAPHICS_LAYER_FGNG_ROOT")) depthIsADepth:isADepthFormat(depth.pixelFormat)];
+        _fgngDepthFormat = depth.pixelFormat;
+        _fgngHistory = false;
+    }
+    if (_fgngState != 1) {
+        counted(results, GRAPHICS_LAYER_BETWEEN_NO_INTERPOLATOR);
+        return nil;
+    }
+    uint32_t levelWidth[FGNG_LEVELS], levelHeight[FGNG_LEVELS], levelAt[FGNG_LEVELS];
+    NSUInteger cells = 0;
+    for (uint32_t level = 0, w = (uint32_t)width, h = (uint32_t)height, at = 0; level < FGNG_LEVELS; level++, w = (w + 1) / 2, h = (h + 1) / 2) {
+        levelWidth[level] = w, levelHeight[level] = h, levelAt[level] = at;
+        at += w * h * 2, cells += (NSUInteger)w * h;
+    }
+    if (_fgngWidth != width || _fgngHeight != height) {
+        id<MTLBuffer> __strong *buffers[] = {&_fgngSnapBuffer, &_fgngKeysBuffer, &_fgngFieldBuffer, &_fgngDilBuffer};
+        const NSUInteger lengths[] = {texels * 8 * 2, texels * 4, cells * 8, texels * 8};
+        for (int at = 0; at < 4; at++) {
+            if (*buffers[at]) [_queue giveBack:*buffers[at]];
+            *buffers[at] = [_device newBufferWithLength:lengths[at] options:MTLResourceStorageModePrivate];
+            seamsMemoryNote(SeamsMemoryFramesBetween, *buffers[at], _device, (*buffers[at]).allocatedSize);
+            if (*buffers[at]) [_queue makeResident:*buffers[at]];
+        }
+        _fgngWidth = width, _fgngHeight = height;
+        _fgngHistory = false;
+    }
+    if (!isOf(_fgngMade, MTLPixelFormatRGBA8Unorm, picture.width, picture.height)) {
+        _fgngMade = [self textureOf:MTLPixelFormatRGBA8Unorm width:picture.width height:picture.height usage:MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite inPlaceOf:_fgngMade];
+        _fgngPictureBefore = [self textureOf:MTLPixelFormatRGBA8Unorm width:picture.width height:picture.height usage:MTLTextureUsageShaderRead inPlaceOf:_fgngPictureBefore];
+        _fgngHistory = false;
+    }
+    if (!_fgngSnapBuffer || !_fgngKeysBuffer || !_fgngFieldBuffer || !_fgngDilBuffer || !_fgngMade || !_fgngPictureBefore) {
+        _fgngHistory = false;
+        counted(results, GRAPHICS_LAYER_BETWEEN_NO_TEXTURE);
+        return nil;
+    }
+    const NSUInteger turn = _fgngTurn;
+    _fgngTurn ^= 1;
+    _fgngFrame = (_fgngFrame + 1) % FGNG_RING;
+    // The game has two back buffers and uses them in turn (see _ownLastPicture): the picture before is read where it
+    // stands, and copied only when the same picture comes twice.
+    const bool otherStands = _fgngHistory && _fgngLastPicture && _fgngLastPicture != picture && _fgngLastPicture.pixelFormat == picture.pixelFormat &&
+                             _fgngLastPicture.width == picture.width && _fgngLastPicture.height == picture.height;
+    id<MTLTexture> before = otherStands ? _fgngLastPicture : _fgngPictureBefore;
+    const bool shows = _fgngHistory && (otherStands || _fgngCopyStands) && !_view.historyIsDropped;
+    // `GRAPHICS_LAYER_FGNG_FLAGS=<hex>`: its rule flags. Without it: pan_fix 10 as its release has it, the hold without
+    // its travel cue (which its HUD check gives and nothing gives here), and hold_fix 1, 8, 2 and 32. The last two are
+    // its own settings, off in its release: a hold only where one side is clearly darker. With hold_fix 9 alone the
+    // hold took wide patches of plain road under trees (a captured drive, its view 21): road shown at the game's own
+    // rate, which the user felt as less smooth, and road paint beside the car smeared.
+    static uint32_t rules = 1;
+    if (rules == 1) {
+        rules = getenv("GRAPHICS_LAYER_FGNG_FLAGS") ? (uint32_t)strtoul(getenv("GRAPHICS_LAYER_FGNG_FLAGS"), NULL, 16) & ~31u
+                                                    : 0x400000u | 0x4000000u | 0x1000000u | 0x800000u | 0x10000000u | (10u << 16);
+    }
+    const uint32_t cur = (uint32_t)(turn * texels * 2), prev = (uint32_t)((turn ^ 1) * texels * 2);
+    uint8_t *blocks = (uint8_t *)_fgngBlocks.contents + _fgngFrame * (FGNG_PAIRS + 2) * FGNG_BLOCK_STEP;
+    const uint64_t blocksAddress = _fgngBlocks.gpuAddress + _fgngFrame * (FGNG_PAIRS + 2) * FGNG_BLOCK_STEP;
+    for (uint32_t pair = 0; pair < FGNG_PAIRS; pair++) {
+        const FgngBlock block = {
+            .renderWidth = (int32_t)width, .renderHeight = (int32_t)height, .displayWidth = (int32_t)picture.width, .displayHeight = (int32_t)picture.height,
+            .t = 0.5f, .cur = cur, .prev = prev, .flags = rules | (shows ? 1u : 0u) | (pair == 0 ? 4u : 0u),
+            .fineWidth = (int32_t)levelWidth[pair], .fineHeight = (int32_t)levelHeight[pair], .fine = levelAt[pair], .reach = levelAt[FGNG_REACH_LEVEL],
+            .coarseWidth = (int32_t)levelWidth[pair + 1], .coarseHeight = (int32_t)levelHeight[pair + 1], .coarse = levelAt[pair + 1],
+        };
+        memcpy(blocks + pair * FGNG_BLOCK_STEP, &block, sizeof block);
+    }
+    const FgngSnapTold told = {.width = (int32_t)width, .height = (int32_t)height, .scaleX = _view.motionScaleX, .scaleY = _view.motionScaleY, .cur = cur};
+    memcpy(blocks + FGNG_SNAP_BLOCK * FGNG_BLOCK_STEP, &told, sizeof told);
+    const FgngUiBlock ui = {.ntimes = 1, .t0 = 0.5f, .renderWidth = (int32_t)width, .renderHeight = (int32_t)height, .toRender = 1,
+                            .displayWidth = (int32_t)picture.width, .displayHeight = (int32_t)picture.height};
+    memcpy(blocks + (FGNG_PAIRS + 1) * FGNG_BLOCK_STEP, &ui, sizeof ui);
+    const uint64_t snap = _fgngSnapBuffer.gpuAddress, keys = _fgngKeysBuffer.gpuAddress, field = _fgngFieldBuffer.gpuAddress, dil = _fgngDilBuffer.gpuAddress;
+    id<MTL4ArgumentTable> __strong *tables = _fgngTables[turn];
+    [tables[FGNG_TABLE_SNAP] setAddress:blocksAddress + FGNG_SNAP_BLOCK * FGNG_BLOCK_STEP atIndex:0];
+    [tables[FGNG_TABLE_SNAP] setAddress:snap atIndex:1];
+    [tables[FGNG_TABLE_SNAP] setAddress:dil atIndex:2];
+    [tables[FGNG_TABLE_SNAP] setAddress:keys atIndex:3];
+    [tables[FGNG_TABLE_SNAP] setAddress:field atIndex:4];
+    [tables[FGNG_TABLE_SNAP] setTexture:motion.gpuResourceID atIndex:0];
+    [tables[FGNG_TABLE_SNAP] setTexture:depth.gpuResourceID atIndex:1];
+    const uint64_t ofPrep[] = {blocksAddress, keys, field, snap, dil}, ofKeys[] = {blocksAddress, dil, keys, field}, ofHoles[] = {blocksAddress, snap, keys, field};
+    for (int at = 0; at < 5; at++) [tables[FGNG_TABLE_PREP] setAddress:ofPrep[at] atIndex:at];
+    for (int at = 0; at < 3; at++) [tables[FGNG_TABLE_KEYS] setAddress:ofKeys[at] atIndex:at];
+    for (int at = 0; at < 4; at++) [tables[FGNG_TABLE_WRITE] setAddress:ofKeys[at] atIndex:at];
+    for (int at = 0; at < 4; at++) [tables[FGNG_TABLE_HOLES] setAddress:ofHoles[at] atIndex:at];
+    for (uint32_t pair = 0; pair < FGNG_PAIRS; pair++) {
+        [tables[FGNG_TABLE_PAIR + pair] setAddress:blocksAddress + pair * FGNG_BLOCK_STEP atIndex:0];
+        [tables[FGNG_TABLE_PAIR + pair] setAddress:field atIndex:1];
+    }
+    id<MTL4ArgumentTable> resolve = tables[FGNG_TABLE_RESOLVE];
+    [resolve setAddress:blocksAddress atIndex:0];
+    [resolve setAddress:snap atIndex:3];
+    [resolve setAddress:keys atIndex:4];
+    [resolve setAddress:field atIndex:5];
+    [resolve setAddress:_fgngUiBuffer.gpuAddress atIndex:7];
+    [resolve setAddress:blocksAddress + (FGNG_PAIRS + 1) * FGNG_BLOCK_STEP atIndex:8];
+    [resolve setAddress:_fgngUiState.gpuAddress atIndex:9];
+    [resolve setTexture:before.gpuResourceID atIndex:1];
+    [resolve setTexture:picture.gpuResourceID atIndex:2];
+    [resolve setTexture:_fgngMade.gpuResourceID atIndex:6];
+    [resolve setSamplerState:_fgngSampler.gpuResourceID atIndex:1];
+    [resolve setSamplerState:_fgngSampler.gpuResourceID atIndex:2];
+    static int timesAsked = -1;
+    if (timesAsked < 0) {
+        const char *path = getenv("GRAPHICS_LAYER_FGNG_TIMES");
+        timesAsked = path && [_device sizeOfCounterHeapEntry:MTL4CounterHeapTypeTimestamp] == sizeof(uint64_t);
+        if (timesAsked) {
+            MTL4CounterHeapDescriptor *described = [MTL4CounterHeapDescriptor new];
+            described.type = MTL4CounterHeapTypeTimestamp;
+            described.count = 2 * FGNG_TIMED;
+            _fgngTimes = [_device newCounterHeapWithDescriptor:described error:NULL];
+            _fgngTimesFile = _fgngTimes ? fopen(path, "w") : NULL;
+            timesAsked = _fgngTimesFile != NULL;
+            if (timesAsked) fprintf(_fgngTimesFile, "frame,gpu ms\n");
+        }
+    }
+    const int timed = timesAsked && shows ? (int)(_fgngTimed % FGNG_TIMED) : -1;
+    if (timed >= 0) {
+        const uint64_t before = _fgngTimedCommits[timed];
+        if (before && _queue.finishedCommit >= before) {
+            NSData *resolved = [_fgngTimes resolveCounterRange:NSMakeRange(2 * timed, 2)];
+            if (resolved.length == 2 * sizeof(uint64_t)) {
+                const uint64_t *stamps = resolved.bytes;
+                fprintf(_fgngTimesFile, "%llu,%.3f\n", (unsigned long long)(_fgngTimed - FGNG_TIMED),
+                        1000.0 * (double)(stamps[1] - stamps[0]) / (double)[_device queryTimestampFrequency]);
+                if (timed == 0) fflush(_fgngTimesFile);
+            }
+        }
+        // (the commit of this command buffer has a number after the last one handed in; two on is surely not before it)
+        _fgngTimedCommits[timed] = _queue.lastCommit + 2;
+        _fgngTimed += 1;
+        [commandBuffer writeTimestampIntoHeap:_fgngTimes atIndex:2 * timed];
+    }
+    id<MTL4ComputeCommandEncoder> encoder = seamsEncoderBehindAQueueBarrier(commandBuffer);
+    dispatchOver(encoder, _fgngSnap, tables[FGNG_TABLE_SNAP], width, height);
+    if (shows) {
+        dispatchOver(encoder, _fgngKeys, tables[FGNG_TABLE_KEYS], width, height);
+        dispatchOver(encoder, _fgngWrite, tables[FGNG_TABLE_WRITE], width, height);
+        for (uint32_t pair = 0; pair < FGNG_PAIRS; pair++) dispatchOver(encoder, _fgngDown, tables[FGNG_TABLE_PAIR + pair], levelWidth[pair + 1], levelHeight[pair + 1]);
+        for (uint32_t pair = FGNG_PAIRS; pair-- > 0;) dispatchOver(encoder, _fgngUp, tables[FGNG_TABLE_PAIR + pair], levelWidth[pair], levelHeight[pair]);
+        dispatchOver(encoder, _fgngHoles, tables[FGNG_TABLE_HOLES], width, height);
+        // The resolve in groups of 16 x 16: 1.37 ms against 1.58 in groups of 8 x 8 (local/tools/work/fgng/run, TG=).
+        [encoder barrierAfterEncoderStages:MTLStageDispatch | MTLStageBlit beforeEncoderStages:MTLStageDispatch visibilityOptions:MTL4VisibilityOptionDevice];
+        [encoder setComputePipelineState:_fgngResolve];
+        [encoder setArgumentTable:resolve];
+        [encoder dispatchThreads:MTLSizeMake(picture.width, picture.height, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+    }
+    [encoder endEncoding];
+    if (timed >= 0) [commandBuffer writeTimestampIntoHeap:_fgngTimes atIndex:2 * timed + 1];
+    const bool copies = _fgngLastPicture == picture;
+    if (copies) {
+        id<MTL4ComputeCommandEncoder> keeps = seamsEncoderBehindAQueueBarrier(commandBuffer);
+        copyWhole(keeps, picture, _fgngPictureBefore);
+        [keeps endEncoding];
+    }
+    _fgngCopyStands = copies;
+    _fgngLastPicture = picture;
+    [seamsEncoderBehindAQueueBarrier(commandBuffer) endEncoding];
+    _fgngHistory = true;
+    if (!shows) {
+        counted(results, GRAPHICS_LAYER_BETWEEN_HISTORY_BEGUN);
+        return nil;
+    }
+    counted(results, GRAPHICS_LAYER_BETWEEN_MADE);
+    return _fgngMade;
+}
+
 // The interpolator for `key`: the one kept, or a new one with a texture for its frames.
 - (nullable id<MTL4FXFrameInterpolator>)interpolatorFor:(InterpolatorKey)key isNew:(bool *)isNew {
     *isNew = !_interpolator || memcmp(&_key, &key, sizeof key) != 0;
@@ -774,6 +1122,17 @@ static void dispatchOver(id<MTL4ComputeCommandEncoder> encoder, id<MTLComputePip
         counted(results, GRAPHICS_LAYER_BETWEEN_NOTHING_KEPT);
         return nil;
     }
+    // Way 3 (F10's "PS5 mod"), or way 0 with `GRAPHICS_LAYER_FGNG_FIRST`: ps5-fgng's passes, where their source is
+    // given and the picture is the 8-bit one they are made for; else the layer's own as before.
+    static int fgngIsGiven = -1, fgngIsFirst = 0;
+    if (fgngIsGiven < 0) {
+        fgngIsGiven = getenv("GRAPHICS_LAYER_FGNG_ROOT") != NULL;
+        fgngIsFirst = getenv("GRAPHICS_LAYER_FGNG_FIRST") != NULL;
+    }
+    if (fgngIsGiven && _fgngState != 2 && picture.pixelFormat == MTLPixelFormatRGBA8Unorm && (seamsWayOfTheTrial == 3 || (seamsWayOfTheTrial == 0 && fgngIsFirst))) {
+        return [self encodeFgngBefore:picture in:commandBuffer results:results];
+    }
+    _fgngHistory = false;
     if (ownIsAsked && seamsWayOfTheTrial != 1) return [self encodeOurOwnBefore:picture in:commandBuffer results:results];
     _ownHistory = false;
     if (!_somethingIsKept) {

@@ -58,6 +58,8 @@ const ROWS_OF_NOW: usize = 2;
 /// way 0 only in a run that was started with frames between.
 fn ways_of_frames_between() -> &'static [(u64, &'static str)] {
     match settings::frames_between() {
+        // Way 3: ps5-fgng's passes, only where their source was given to the layer (`GRAPHICS_LAYER_FGNG_ROOT`).
+        true if std::env::var_os("GRAPHICS_LAYER_FGNG_ROOT").is_some() => &[(0, "Custom (fast)"), (1, "MetalFX"), (3, "PS5 mod (ps5-fgng)"), (2, "Off")],
         true => &[(0, "Custom (fast)"), (1, "MetalFX"), (2, "Off")],
         false => &[(0, "Off"), (1, "MetalFX")],
     }
