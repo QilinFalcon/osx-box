@@ -2,7 +2,7 @@
 //! for 3840x2160 and never scales them, so on a smaller picture they are too large. The layout
 //! goes on in that size, and where it meets the picture it is brought to the picture's.
 //! The places and what becomes of them are WinMac's (`virtual_ui.rs`), found here by pattern.
-use super::detours::{code_near_the_game, distance};
+use super::detours::{code_near_the_game, distance, named_at};
 use super::{code_of_the_game, write};
 use crate::patterns::Pattern;
 use crate::settings::{self, Size};
@@ -38,6 +38,12 @@ const HAND_A_PLACE_ON: [&str; 2] = [
     "48 83 EC 28 C5 FB 10 02 48 8D 54 24 20 48 83 C1 10 C5 FB 11 02 E8 06 00 00 00 90 48 83 C4 28 C3",
     "48 83 EC 38 C5 F8 28 02 48 8D 54 24 20 48 83 C1 10 C5 F8 29 02 E8 06 00 00 00 90 48 83 C4 38 C3",
 ];
+/// `vmaxss xmm0, xmm0, [least] ; vmulss xmm1, xmm0, xmm2`: the scale of a map's icons, by the height of the map's
+/// window over the zoom, is never under `least`, 0.8. The map is at `rcx`.
+const LEAST_SCALE_OF_ICONS: &str = "C5 FA 5F 05 69 3C 8D 00 C5 FA 59 CA";
+/// Where a map keeps the hash of its name, and that of the pause menu's.
+const NAME_OF_A_MAP: u32 = 0x1_ae10;
+const THE_PAUSE_MAP: u32 = 0x0d90_a8d1;
 
 const CALL: u8 = 0xe8;
 const NOTHING: u8 = 0x90;
@@ -88,6 +94,25 @@ fn film_to_the_picture(shown: Size) -> Vec<u8> {
 fn pointer_to_the_picture(smaller: f32) -> Vec<u8> {
     [&factor_in_xmm1(smaller)[..], &[0xc5, 0xf8, 0x59, 0xc1, 0xc5, 0xfb, 0x11, 0x46, 0x0c, 0xc3]].concat()
 }
+
+/// The pause map's window has the picture's size, so its icons' least scale goes with it: else they stay up to
+/// twice their share of a 1920x1080 picture. The other maps' windows do not follow the picture. `least` is the
+/// distance to the game's own, from the word at `LEAST_IS_NAMED_AT`. The game writes `xmm1` right after.
+fn least_scale_of_icons(smaller: f32, least: [u8; 4]) -> Vec<u8> {
+    [
+        &[0xc5, 0xfa, 0x10, 0x0d][..], // vmovss xmm1, [least]
+        &least,
+        &[0x81, 0xb9], // cmp dword [rcx+name], the pause map
+        &NAME_OF_A_MAP.to_le_bytes(),
+        &THE_PAUSE_MAP.to_le_bytes(),
+        &[0x75, 0x08],                         // jne past the next
+        &[0xc5, 0xf2, 0x59, 0x0d, 5, 0, 0, 0], // vmulss xmm1, xmm1, [smaller]
+        &[0xc5, 0xfa, 0x5f, 0xc1, 0xc3],       // vmaxss xmm0, xmm0, xmm1 ; ret
+        &smaller.to_le_bytes(),
+    ]
+    .concat()
+}
+const LEAST_IS_NAMED_AT: usize = 4;
 
 /// The place at `r8` divided by the picture's size, to `rdx`.
 fn share_of_the_picture(shown: Size) -> Vec<u8> {
@@ -154,6 +179,14 @@ pub fn change() -> Result<(), String> {
     const CALLS: usize = 27;
     changes.push((in_the_world + READ, u32::from(POINTERS_SHARE).to_le_bytes().to_vec()));
     changes.push((in_the_world + CALLS, call_to(in_the_world + CALLS, code_at as usize + find(WORLD_BY_SHARE)?)?));
+    let icons = find(LEAST_SCALE_OF_ICONS)?;
+    // SAFETY: the distance in the instruction found.
+    let least = unsafe { named_at(code_at.add(icons + LEAST_IS_NAMED_AT)) };
+    let byte_count = least_scale_of_icons(smaller, [0; 4]).len();
+    let of_icons = code_near_the_game(byte_count, |at| Some(least_scale_of_icons(smaller, distance(at + LEAST_IS_NAMED_AT, least)?)))
+        .ok_or("the menus: there is no memory near the game's code")?;
+    // Eight bytes: the call, and `nop dword [rax]`.
+    changes.push((icons, [call_to(icons, of_icons as usize)?, vec![0x0f, 0x1f, 0x00]].concat()));
 
     for (place, bytes) in changes {
         // SAFETY: a place found in the game's code, with the instructions its pattern says.
