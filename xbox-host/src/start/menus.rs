@@ -45,6 +45,14 @@ const LEAST_SCALE_OF_ICONS: &str = "C5 FA 5F 05 69 3C 8D 00 C5 FA 59 CA";
 const NAME_OF_A_MAP: u32 = 0x1_ae10;
 const THE_PAUSE_MAP: u32 = 0x0d90_a8d1;
 
+/// The names of places on a map, one text each. What a style says of a text's size: the letters' (a whole number,
+/// after `cmp byte [r12+25h], 0`, whose answer is used later), the space between letters and between lines
+/// (`vmovss xmm2, [r12+..]`), and the outline (`vcvtss2sd xmm2, xmm3, [rax+10h]`). The text is measured afterwards.
+const SIZE_OF_A_NAME: &str = "41 80 7C 24 25 00 45 0F B7 44 24 1E 48 8D 15 37 0C D2 03";
+const SPACES_IN_A_NAME: [(&str, u8); 2] =
+    [("C4 C1 7A 10 54 24 14 48 8D 15 2F 07 D2 03", 0x14), ("C4 C1 7A 10 54 24 10 48 8D 15 24 07 D2 03", 0x10)];
+const OUTLINE_OF_A_NAME: &str = "C5 E2 5A 50 10 48 8D 15 E8 1A D2 03";
+
 const CALL: u8 = 0xe8;
 const NOTHING: u8 = 0x90;
 
@@ -113,6 +121,54 @@ fn least_scale_of_icons(smaller: f32, least: [u8; 4]) -> Vec<u8> {
     .concat()
 }
 const LEAST_IS_NAMED_AT: usize = 4;
+
+/// `made` only for the pause map's names. What draws a map's names keeps itself in `rsi`,
+/// which the function that calls the changed one has saved 180h bytes above its stack; the map's name is at +930h.
+fn on_the_pause_map(made: &[u8]) -> Vec<u8> {
+    [
+        &[0x48, 0x8b, 0x8c, 0x24, 0x88, 0x01, 0, 0][..], // mov rcx, [rsp+188h]
+        &[0x81, 0xb9, 0x30, 0x09, 0, 0],                 // cmp dword [rcx+930h], the pause map
+        &THE_PAUSE_MAP.to_le_bytes(),
+        &[0x75, made.len() as u8], // jne past it
+        made,
+    ]
+    .concat()
+}
+
+/// `vmulss xmm2, xmm2, [smaller]`, with `smaller` that many bytes behind it.
+fn xmm2_smaller(behind: u8) -> [u8; 8] {
+    [0xc5, 0xea, 0x59, 0x15, behind, 0, 0, 0]
+}
+
+/// The height of a name's letters, to `r8d`.
+fn size_of_a_name(smaller: f32) -> Vec<u8> {
+    let made = [
+        &[0xc4, 0xc1, 0x6a, 0x2a, 0xd0][..], // vcvtsi2ss xmm2, xmm2, r8d
+        &xmm2_smaller(4 + 7),
+        &[0xc5, 0x7a, 0x2d, 0xc2], // vcvtss2si r8d, xmm2
+    ]
+    .concat();
+    [
+        &[0x45, 0x0f, 0xb7, 0x44, 0x24, 0x1e][..], // movzx r8d, word [r12+1Eh]
+        &on_the_pause_map(&made),
+        &[0x41, 0x80, 0x7c, 0x24, 0x25, 0x00, 0xc3], // cmp byte [r12+25h], 0 ; ret
+        &smaller.to_le_bytes(),
+    ]
+    .concat()
+}
+
+/// The space between a name's letters or lines, at `r12 + named`, to `xmm2`.
+fn space_in_a_name(smaller: f32, named: u8) -> Vec<u8> {
+    let read = [0xc4, 0xc1, 0x7a, 0x10, 0x54, 0x24, named];
+    [&read[..], &on_the_pause_map(&xmm2_smaller(1)), &[0xc3], &smaller.to_le_bytes()].concat()
+}
+
+/// The width of a name's outline, to `xmm2` as a double.
+fn outline_of_a_name(smaller: f32) -> Vec<u8> {
+    let read = [0xc5, 0xfa, 0x10, 0x50, 0x10]; // vmovss xmm2, [rax+10h]
+    let answer = [0xc5, 0xea, 0x5a, 0xd2, 0xc3]; // vcvtss2sd xmm2, xmm2, xmm2 ; ret
+    [&read[..], &on_the_pause_map(&xmm2_smaller(5)), &answer, &smaller.to_le_bytes()].concat()
+}
 
 /// The place at `r8` divided by the picture's size, to `rdx`.
 fn share_of_the_picture(shown: Size) -> Vec<u8> {
@@ -187,6 +243,14 @@ pub fn change() -> Result<(), String> {
         .ok_or("the menus: there is no memory near the game's code")?;
     // Eight bytes: the call, and `nop dword [rax]`.
     changes.push((icons, [call_to(icons, of_icons as usize)?, vec![0x0f, 0x1f, 0x00]].concat()));
+    let name = find(SIZE_OF_A_NAME)?;
+    changes.push((name, [call_to(name, near(size_of_a_name(smaller))?)?, vec![NOTHING; 7]].concat()));
+    for (space, named) in SPACES_IN_A_NAME {
+        let space = find(space)?;
+        changes.push((space, [call_to(space, near(space_in_a_name(smaller, named))?)?, vec![NOTHING; 2]].concat()));
+    }
+    let outline = find(OUTLINE_OF_A_NAME)?;
+    changes.push((outline, call_to(outline, near(outline_of_a_name(smaller))?)?));
 
     for (place, bytes) in changes {
         // SAFETY: a place found in the game's code, with the instructions its pattern says.
