@@ -28,6 +28,7 @@ use crate::rays::base_over_the_library::BaseOverTheLibrary;
 use crate::rays::live::BUILDER_CALLS;
 use crate::rays::memory_calls;
 use crate::rays::memory_of_the_process::MemoryOfTheProcess;
+use crate::rays::without_rays::WithoutRays;
 use crate::resources::places::PlacesError;
 use crate::takeover::Takeover;
 use crate::takeover::memory::WindowsMemory;
@@ -93,11 +94,12 @@ pub unsafe fn start(given: GivenForTheStart, game: &LocatedGame<'_>, takeover: &
     memory_of_the_game::turn_on(given.memory).map_err(NotStarted::NoBookOfTheGamesMemory)?;
 
     let queues = started.queues;
-    let base = BaseOverTheLibrary::new(library, Box::new(RayInputsOfTheBook), &queues.lists, &queues.lists_run);
-    if !given.rays {
-        eprintln!("layer: without ray tracing, as the settings say");
-    } else if !crate::rays::live::turn_on(Box::new(base), Box::new(MemoryOfTheProcess), structure_named_by) {
-        eprintln!("layer: without ray tracing: this GPU builds none of the structures it needs");
+    let base = || Box::new(BaseOverTheLibrary::new(library, Box::new(RayInputsOfTheBook), &queues.lists, &queues.lists_run));
+    let has_rays = given.rays && crate::rays::live::turn_on(base(), Box::new(MemoryOfTheProcess), structure_named_by);
+    if !has_rays {
+        let why = if given.rays { ": this GPU builds none of the structures it needs" } else { ", as the settings say" };
+        eprintln!("layer: without ray tracing{why}");
+        crate::rays::live::leave_out(WithoutRays::new(base(), Box::new(MemoryOfTheProcess)));
     }
     streamed_textures_of_the_layer::turn_on(game, Some(started.queue.library()), Some(started.queue))
         .map_err(NotStarted::NoStreamedTextures)?;

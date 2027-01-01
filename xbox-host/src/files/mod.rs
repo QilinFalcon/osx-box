@@ -4,7 +4,7 @@
 #[cfg(windows)]
 pub mod direct;
 #[cfg(windows)]
-mod edge;
+pub mod edge;
 pub mod game_file;
 pub mod order;
 pub mod reader;

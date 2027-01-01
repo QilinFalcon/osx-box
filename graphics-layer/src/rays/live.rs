@@ -19,12 +19,13 @@ use super::instances::ShownToPrograms;
 use super::memory::{GameMemory, GameRange};
 use super::refusal::Refusal;
 use super::sizes::{SCRATCH_STEP_BYTE_COUNT, STRUCTURE_STEP_BYTE_COUNT};
+use super::without_rays::WithoutRays;
 use crate::pass::argument_bytes::{RayAddressAsked, RaysForLists, ViewInATable};
 use crate::pass::host::ListObject;
 use crate::report::{StageReport, count_name_kept_once};
 use graphics_layer_metal::GpuAddress;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
 
 /// All triangles of all bottom levels, 36 bytes each. The host's own runs of this game peaked
 /// at 276 MiB in the city and about 360 MiB with the largest profile, in the same form
@@ -74,6 +75,12 @@ static SHOWN: RwLock<Option<AddressesShown>> = RwLock::new(None);
 /// Whether `LIVE` holds something, which is for good: every draw asks, and a build holds the
 /// lock for long.
 static THERE_ARE_STRUCTURES: AtomicBool = AtomicBool::new(false);
+/// Who answers the calls while there are no structures, once the start has said so.
+static WITHOUT_RAYS: OnceLock<Mutex<WithoutRays>> = OnceLock::new();
+
+fn without_rays() -> Option<MutexGuard<'static, WithoutRays>> {
+    WITHOUT_RAYS.get().map(|without| without.lock().unwrap_or_else(PoisonError::into_inner))
+}
 
 fn live() -> MutexGuard<'static, Option<Live>> {
     // A panic under the lock leaves the tables as they were between two calls of the base:
@@ -127,6 +134,12 @@ pub fn turn_on(mut base: Box<dyn Base + Send>, memory: Box<dyn GameMemory + Send
     live.is_some()
 }
 
+/// The layer makes no ray structures in this run: `without` answers the calls.
+pub fn leave_out(without: WithoutRays) {
+    // Said once, by the start; a second word would change nothing.
+    let _ = WITHOUT_RAYS.set(Mutex::new(without));
+}
+
 /// The builder's calls, by what the game handed each. The host stands at the imports and
 /// hands them on; nothing of the console's builder runs.
 pub struct BuilderCalls {
@@ -156,12 +169,15 @@ pub const BUILDER_CALLS: BuilderCalls = BuilderCalls {
     record_ends,
 };
 
-/// What the game is told while the layer has no ray structures: the least memory there is. It
+/// What the game is told before the start has said who answers: the least memory there is. It
 /// takes memory for some structures without asking whether there is one, and stops the program
 /// when it gets none (the unit cube of its start, +0x56abfa5).
 const SIZES_WITHOUT_RAYS: [u64; 3] = [STRUCTURE_STEP_BYTE_COUNT, SCRATCH_STEP_BYTE_COUNT, SCRATCH_STEP_BYTE_COUNT];
 
 fn sizes(inputs: u64) -> [u64; 3] {
+    if let Some(mut without) = without_rays() {
+        return without.sizes_asked(inputs);
+    }
     let mut live = live();
     let Some(Live { rays, base, memory, .. }) = live.as_mut() else {
         return SIZES_WITHOUT_RAYS;
@@ -187,16 +203,25 @@ fn called(call: impl FnOnce(&mut Live)) {
 }
 
 fn build(list: u64, count: u32, descriptions: u64) {
+    if let Some(mut without) = without_rays() {
+        return without.build_called();
+    }
     the_list_goes_on_with_the_builder(list);
     called(|Live { rays, base, memory, .. }| rays.build_called(&mut **base, &**memory, ListOfTheGame(list), descriptions, count));
 }
 
 fn rehydrate(list: u64, count: u32, descriptions: u64) {
+    if let Some(mut without) = without_rays() {
+        return without.rehydrate_called();
+    }
     the_list_goes_on_with_the_builder(list);
     called(|Live { rays, base, memory, .. }| rays.rehydrate_called(&mut **base, &**memory, ListOfTheGame(list), descriptions, count));
 }
 
 fn copy(list: u64, target: u64, source: u64, mode: u32) {
+    if let Some(mut without) = without_rays() {
+        return without.copy_called();
+    }
     the_list_goes_on_with_the_builder(list);
     called(|Live { rays, base, .. }| rays.copy_called(&mut **base, ListOfTheGame(list), target, source, CopyMode::of_word(mode)));
 }
@@ -287,8 +312,11 @@ fn counts_in_words(counts: &RayCounts, structures: usize) -> Vec<(&'static str, 
     rows
 }
 
-/// Nothing while the layer has no ray structures.
+/// Nothing before the start has said whether there are ray structures.
 pub fn report() -> Option<StageReport> {
+    if let Some(without) = without_rays() {
+        return Some(without.report());
+    }
     let live = live();
     let Live { rays, .. } = live.as_ref()?;
     Some(StageReport {

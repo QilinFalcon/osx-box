@@ -24,11 +24,15 @@ fn threads() -> Vec<(u32, String)> {
     std::iter::once(first).chain(threads_of_the_game::known()).collect()
 }
 
-fn write(file: &mut File, frame: u64, late: Duration) {
-    let text: String = threads()
+pub fn where_the_threads_stand() -> String {
+    threads()
         .into_iter()
         .filter_map(|(number, name)| Some(format!("{name} {number:04x}\n{}", the_stop::short_stack(number)?)))
-        .collect();
+        .collect()
+}
+
+fn write(file: &mut File, frame: u64, late: Duration) {
+    let text = where_the_threads_stand();
     let _ = writeln!(file, "== frame {frame}, {} ms after the one before\n{text}", late.as_millis());
 }
 

@@ -18,6 +18,8 @@ pub mod mouse;
 pub mod places;
 pub mod player;
 pub mod printed;
+#[cfg(windows)]
+pub mod scripted;
 pub mod steering;
 pub mod vehicles;
 #[cfg(windows)]

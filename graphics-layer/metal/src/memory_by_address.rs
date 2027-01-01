@@ -35,6 +35,8 @@ pub struct ProgramsReadMemory {
     pub blocks_beside_the_null_block: u32,
     /// The bitmap of written pages has at least this many bytes.
     pub written_pages_byte_count: usize,
+    /// The buffer the locks lie in has at least this many bytes.
+    pub locks_byte_count: usize,
 }
 
 impl ProgramsReadMemory {
@@ -74,6 +76,8 @@ pub struct Named {
 pub struct MemoryByAddress {
     table: HeapMemory,
     written_pages: HeapMemory,
+    /// Zeros: every lock is free, and a program frees each it took.
+    locks: HeapMemory,
     programs: ProgramsReadMemory,
     /// The slot that shows a buffer of no bytes for reading; the next shows one for writing.
     pair_of_nothing: u32,
@@ -90,6 +94,7 @@ impl MemoryByAddress {
         let made = Self {
             table: maker.memory(programs.word_count() * WORD_BYTE_COUNT).ok_or(NotMade::NoMemory)?,
             written_pages: maker.memory(programs.written_pages_byte_count.max(1)).ok_or(NotMade::NoMemory)?,
+            locks: maker.memory(programs.locks_byte_count.max(1)).ok_or(NotMade::NoMemory)?,
             programs,
             pair_of_nothing,
             blocks_given: Mutex::new(0),
@@ -106,6 +111,11 @@ impl MemoryByAddress {
 
     pub fn written_pages(&self) -> GpuAddress {
         self.written_pages.gpu_address
+    }
+
+    /// Where programs lock a texel for a 64-bit atomic operation the GPU has not.
+    pub fn locks(&self) -> GpuAddress {
+        self.locks.gpu_address
     }
 
     fn word(&self, index: usize) -> *mut u32 {
@@ -248,6 +258,7 @@ mod tests {
         region_count: 8,
         blocks_beside_the_null_block: 2,
         written_pages_byte_count: 2,
+        locks_byte_count: 4,
     };
     const NOTHING: u32 = 90;
 

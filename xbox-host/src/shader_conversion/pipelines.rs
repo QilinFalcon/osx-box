@@ -230,7 +230,7 @@ impl Steps {
                 PartInWork::Converted(programs)
             } else {
                 next = Step::Convert;
-                PartInWork::Translated(asked.clone(), asked.translated()?)
+                PartInWork::Translated(asked.clone(), asked.translated(self.target)?)
             };
         }
         Ok(next)

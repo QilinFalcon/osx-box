@@ -25,7 +25,8 @@ if [[ -f $prepared/src/fsr41x/fsr411_runtime.h ]]; then
 fi
 xcrun clang -arch arm64 -mmacosx-version-min=27.0 -O2 -fobjc-arc -fvisibility=hidden -Wall -Wextra -Werror \
     -dynamiclib -install_name @rpath/graphics_layer_metal.so -o $native_half.new $sources $fsr4 \
-    -framework Metal -framework MetalFX -framework QuartzCore -framework AppKit -framework Foundation
+    -framework Metal -framework MetalFX -framework QuartzCore -framework AppKit -framework Foundation \
+    -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework IOSurface
 codesign -s ${WINE_SIGNING_IDENTITY:--} -f $native_half.new
 mv -f $native_half.new $native_half
 

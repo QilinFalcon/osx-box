@@ -113,5 +113,6 @@ The full reading, with header lines, traps and open questions: [`docs/graphics-l
 Not what the layer is built for; it starts there since 27 Dec 2026. An M1 Max says (asked on the Mac itself):
 Metal 4 and `supportsRaytracing` yes, Apple8 and Apple9 no, 64-bit atomics no. So the layer makes no ray
 structures there and the programs that trace do not run (`rays = false` in the settings does the same
-on any Mac), and mesh draws whose size the GPU writes are left out and counted as skipped.
-Open: what the light looks like without the rays, and those draws by an object stage that reads the size.
+on any Mac). Mesh draws whose size the GPU writes work there, although Apple's tables give them from Apple9:
+leaving them out took the roads, the car bodies and most buildings away (28 Dec 2026). Apple8 was not asked.
+Open: what the light looks like without the rays.

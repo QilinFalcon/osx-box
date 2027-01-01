@@ -44,6 +44,7 @@ const NATIVE_SOURCES: &[&str] = &[
     "native/test_host_target_textures.m",
     "native/metal4_present.m",
     "native/metal4_screen.m",
+    "native/metal4_film.m",
     "native/test_host_present.m",
     "native/metal4_encoder.m",
     "native/metal4_ray_structures.m",
@@ -77,6 +78,7 @@ const NATIVE_HEADERS: &[&str] = &[
     "native/test_host_work.h",
     "native/metal4_queue.h",
     "native/metal4_screen.h",
+    "native/metal4_film.h",
     "native/metal4_stalls.h",
     "native/test_host_queue.h",
     "native/metal4_depth_stencil.h",
@@ -169,4 +171,8 @@ fn main() {
     println!("cargo:rustc-link-lib=framework=AppKit");
     // The trial of Metal's temporal scaler.
     println!("cargo:rustc-link-lib=framework=MetalFX");
+    // The film of what the layer shows.
+    for framework in ["AVFoundation", "CoreMedia", "CoreVideo", "IOSurface"] {
+        println!("cargo:rustc-link-lib=framework={framework}");
+    }
 }

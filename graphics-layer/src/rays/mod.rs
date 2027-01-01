@@ -58,5 +58,6 @@ pub mod structures;
 pub mod top_levels;
 pub mod triangle_copy;
 pub mod vertex_formats;
+pub mod without_rays;
 #[cfg(test)]
 mod written_down;

@@ -62,6 +62,9 @@ unsafe extern "system" fn see_a_fault(fault: *mut EXCEPTION_POINTERS) -> i32 {
         if let Err(why) = the_stop::write_with_registers(&stops(folder).join(format!("{at:x}.txt")), &what, context) {
             eprintln!("host: its record cannot be written: {why}");
         }
+        the_stop::the_game_is_lost();
+        #[cfg(not(feature = "without-the-layer"))]
+        let _ = std::fs::write(stops(folder).join(format!("{at:x} all threads.txt")), super::movies::now_waited_for());
         const A_WRITE: usize = 1;
         if (kind, address) == (A_WRITE, 0) {
             the_game_stopped_itself();

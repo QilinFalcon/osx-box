@@ -43,6 +43,11 @@ pub fn cars() -> f32 {
     share("HOST_CARS")
 }
 
+/// How far the world's detail is drawn, as a part of the game's own distance: 1 leaves the game's.
+pub fn draw_distance() -> f32 {
+    share("HOST_DRAW_DISTANCE")
+}
+
 /// The anisotropy the ground's textures are read with at least: 1 is the game's own.
 pub fn least_anisotropy() -> u8 {
     std::env::var("HOST_LEAST_ANISOTROPY").ok().and_then(|text| text.parse().ok()).unwrap_or(1)

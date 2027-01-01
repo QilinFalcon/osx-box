@@ -2,6 +2,7 @@
 #import "metal4_screen.h"
 #import "metal4_picture_program.h"
 #import "metal4_stalls.h"
+#import "metal4_film.h"
 #import <CoreGraphics/CoreGraphics.h>
 
 // One is on its way to the screen, one is drawn by the GPU, one is asked for.
@@ -207,6 +208,7 @@ static double inStepsOfTheDisplay(double seconds) {
     pictures.lastRead = [_queue commit:open];
     [_queue.metalQueue signalDrawable:drawable];
     seamsSayWhenItIsOnTheScreen(drawable, commit, texture == pictures.made);
+    seamsFilmWhenItIsOnTheScreen(drawable);
     if (atomic_load(&_wantedBetweenThePair) > 0) {
         const bool isMade = texture == pictures.made;
         __weak SeamsScreen *weak = self;

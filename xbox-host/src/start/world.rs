@@ -87,5 +87,46 @@ pub fn change() -> Result<(), String> {
             .and_then(|place| unsafe { leave(code_at.add(place), what.moved_byte_count, what.distance_at, share) });
         left.ok_or_else(|| format!("the world: a density ({}) is not as expected", what.begins))?;
     }
+    if settings::draw_distance() != 1.0 {
+        let store = Pattern::new(DETAIL_IS_STORED).only_place(code).ok_or("the world: the store of the detail distance is not found")?;
+        let after = store + DETAIL_STORE_BYTE_COUNT;
+        let distance = i32::from_le_bytes(code[after - 4..after].try_into().expect("four bytes"));
+        // SAFETY: inside the image, by the instruction that writes there.
+        let scale = unsafe { code_at.add(after).offset(distance as isize) } as usize;
+        hold_the_detail(scale, settings::draw_distance());
+    }
     Ok(())
+}
+
+/// Where the game's start stores the scale of the distance its world's detail is drawn to, and again later in a run:
+/// `sub rsp, 28h ; vbroadcastss xmm0, [rip+..] ; vmovups [rip+..], xmm0`, the scale first of the four.
+const DETAIL_IS_STORED: &str = "48 83 EC 28 C4 E2 79 18 05 8B 1E 1D 04 C5 F8 11 05 AB 91 36 08";
+const DETAIL_STORE_BYTE_COUNT: usize = 21;
+
+/// The game's own scale times `share`, put there again whenever the game has stored its own (as WinMac and
+/// HybridMac hold it, whose benchmark settings this is for). No code of the game is changed.
+fn hold_the_detail(at: usize, share: f32) {
+    std::thread::spawn(move || {
+        let (mut own, mut wrote, mut said) = (None::<f32>, None::<f32>, 0);
+        loop {
+            // SAFETY: four bytes of the game's image, which stays; read and written as the bits the game stores.
+            let found = f32::from_bits(unsafe { (at as *const u32).read_volatile() });
+            let is_ours = wrote.is_some_and(|wrote| wrote.to_bits() == found.to_bits());
+            if !is_ours && found.is_finite() && found > 0.0 {
+                own = Some(found);
+            }
+            if let Some(want) = own.map(|own| own * share) {
+                wrote = Some(want);
+                if want.to_bits() != found.to_bits() {
+                    // SAFETY: as above.
+                    unsafe { (at as *mut u32).write_volatile(want.to_bits()) };
+                    if said < 8 {
+                        said += 1;
+                        eprintln!("host: the world's detail distance is {want} (the game had stored {found})");
+                    }
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(16));
+        }
+    });
 }

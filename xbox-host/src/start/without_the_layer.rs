@@ -24,10 +24,10 @@ fn section_freed(handle: u64) {
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn ConvertAProgram(container: *const u8, byte_count: usize) -> usize {
     use crate::shader_conversion::{converter::Target, part::Part};
+    const APPLE_9: Target = Target { converter: 0, gpu_family: 1009 };
     // SAFETY: as the caller says.
     let part = Part::Alone(unsafe { std::slice::from_raw_parts(container, byte_count) }.into());
-    let programs =
-        part.translated().map_err(Into::into).and_then(|stages| part.converted(stages, Target { converter: 0, gpu_family: 1009 }));
+    let programs = part.translated(APPLE_9).map_err(Into::into).and_then(|stages| part.converted(stages, APPLE_9));
     match programs {
         Ok(programs) => programs.iter().map(|program| program.library_byte_count()).sum(),
         Err(why) => {

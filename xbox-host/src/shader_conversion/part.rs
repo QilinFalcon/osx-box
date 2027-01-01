@@ -150,8 +150,8 @@ impl Part {
         if let Self::Rectangles { elements, .. } = self { elements } else { &[] }
     }
 
-    fn translation(&self) -> Translation {
-        profile::translation_of(self.containers()[0].map_or(&[], |container| container))
+    fn translation(&self, target: Target) -> Translation {
+        profile::translation_of(self.containers()[0].map_or(&[], |container| container), target)
     }
 
     /// Our own program in place of the translation's, where one is written and asked for
@@ -182,15 +182,15 @@ impl Part {
     /// What it is kept by: another translator, option, converter or GPU makes it anew.
     pub fn key(&self, target: Target) -> blake3::Hash {
         let optimizer = self.way_through_the_toolchain().map_or(String::new(), |way| format!(" toolchain {way:?}"));
-        let made_by = format!("{FORM} {} {target:?} {:?}{optimizer}", hayt_shader::SOURCE_HASH, self.translation());
+        let made_by = format!("{FORM} {} {target:?} {:?}{optimizer}", hayt_shader::SOURCE_HASH, self.translation(target));
         let own = self.own_program().map_or(&[][..], |own| own.library);
         blake3::Hasher::new().update(self.identity().as_bytes()).update(made_by.as_bytes()).update(own).finalize()
     }
 
     /// The first step: for any thread.
-    pub fn translated(&self) -> Result<Vec<TranslatedStage>, NotTranslated> {
+    pub fn translated(&self, target: Target) -> Result<Vec<TranslatedStage>, NotTranslated> {
         let has_a_second_source = self.has_a_second_source();
-        self.translation().with_its_fixes(|options| match (self, hayt_shader::emit::Options { dual_source: has_a_second_source, ..options }) {
+        self.translation(target).with_its_fixes(|options| match (self, hayt_shader::emit::Options { dual_source: has_a_second_source, ..options }) {
             (Self::Alone(program) | Self::Pixel { program, .. } | Self::Rectangles { vertex: program, .. }, options) => {
                 Ok(vec![stage::translated(program, options)?])
             }

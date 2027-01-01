@@ -39,6 +39,7 @@ const MEMORY: ProgramsReadMemory = ProgramsReadMemory {
     region_count: 64,
     blocks_beside_the_null_block: 2,
     written_pages_byte_count: 64,
+    locks_byte_count: 64,
 };
 
 const SLOT_NOBODY_NAMED: u32 = 3;

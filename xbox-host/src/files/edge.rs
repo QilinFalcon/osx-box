@@ -8,8 +8,10 @@ use crate::memory::Bytes;
 use crate::memory::edge::places_in_pages;
 use crate::refusals::{NOT_THERE, give_up, refuse};
 use std::ffi::{c_char, c_void};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 use windows_core::{AsImpl, GUID, HRESULT, IUnknown, IUnknown_Vtbl, Interface, PCWSTR, implement, interface};
 
 const DONE: HRESULT = HRESULT(0);
@@ -50,6 +52,22 @@ unsafe trait Requests: IUnknown {
 unsafe trait Statuses: IUnknown {
     fn is_complete(&self, index: u32) -> bool;
     fn code(&self, index: u32) -> HRESULT;
+}
+
+/// Reads the game put into a queue, by whether it has submitted them; and those submitted whose
+/// bytes are not there yet.
+static PUT: AtomicU64 = AtomicU64::new(0);
+static SUBMITTED: AtomicU64 = AtomicU64::new(0);
+static UNDER_WAY: Mutex<BTreeMap<u64, (String, Instant)>> = Mutex::new(BTreeMap::new());
+
+pub fn under_way() -> String {
+    let (submitted, put) = (SUBMITTED.load(Ordering::Relaxed), PUT.load(Ordering::Relaxed));
+    let reads = lock(&UNDER_WAY);
+    let mut text = format!("reads: put {put}, submitted {submitted}, under way {}\n", reads.len());
+    for (what, since) in reads.values().take(20) {
+        text += &format!("  for {} ms: {what}\n", since.elapsed().as_millis());
+    }
+    text
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -213,6 +231,7 @@ impl Requests_Impl for AQueue_Impl {
         let turn = lock(&self.order).request();
         // SAFETY: the game's record.
         lock(&self.not_submitted).push((turn, unsafe { *record }));
+        PUT.fetch_add(1, Ordering::Relaxed);
     }
 
     unsafe fn tell(&self, statuses: *mut c_void, index: u32) {
@@ -232,9 +251,12 @@ impl Requests_Impl for AQueue_Impl {
             // SAFETY: the game's record, with all that it names in its place now.
             let piece = unsafe { piece(&record) }.unwrap_or_else(|why| give_up("a read", format_args!("{record}: {why}")));
             let (order, source) = (Arc::clone(&self.order), piece.source.to_string());
+            let number = SUBMITTED.fetch_add(1, Ordering::Relaxed);
+            lock(&UNDER_WAY).insert(number, (source.clone(), Instant::now()));
             piece.bring_later(crate::memory::edge::about_to_bring, move |brought| match brought {
                 Ok(Brought { targets, lies }) => {
                     targets.into_iter().for_each(|target| crate::memory::edge::brought(target, lies));
+                    lock(&UNDER_WAY).remove(&number);
                     tell(lock(&order).ended(turn));
                 }
                 Err(why) => give_up("a read", format_args!("{source}, {record}: {why}")),

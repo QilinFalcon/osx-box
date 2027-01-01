@@ -29,6 +29,7 @@ pub fn memory() -> ProgramsReadMemory {
         region_count: 4096,
         blocks_beside_the_null_block: BLOCK_COUNT,
         written_pages_byte_count: (bits_of_written_pages / u8::BITS).next_multiple_of(1 << PAGE_BYTE_COUNT_LOG2) as usize,
+        locks_byte_count: emit::VIEW_WRITES_BYTES as usize,
     }
 }
 

@@ -146,6 +146,13 @@ static id<MTLTexture> textureThatTakesTurns(id<MTLDevice> device, MTLTextureDesc
     }
 }
 
+// 64-bit texture atomics are from Apple9 (the M3) on, and Metal ends the process where a texture asks for
+// them on an older GPU. The programs converted for one take locks instead (`Target::has_wide_atomics`).
+static MTLTextureUsage usageTheDeviceHas(id<MTLDevice> device, MTLPixelFormat format, MTLTextureUsage usage) {
+    BOOL lacksAtomics = format == MTLPixelFormatRG32Uint && ![device supportsFamily:MTLGPUFamilyApple9];
+    return lacksAtomics ? usage & ~MTLTextureUsageShaderAtomic : usage;
+}
+
 id<MTLTexture> seamsMakeTargetTexture(id<MTLDevice> device, const uint64_t words[GRAPHICS_LAYER_TARGET_TEXTURE_WORD_COUNT],
                                       SeamsTargetTextureStatus *status) {
     MTLTextureType type = (MTLTextureType)words[GRAPHICS_LAYER_TARGET_TEXTURE_TYPE];
@@ -188,7 +195,7 @@ id<MTLTexture> seamsMakeTargetTexture(id<MTLDevice> device, const uint64_t words
     descriptor.arrayLength = layerCount;
     descriptor.mipmapLevelCount = mipCount;
     descriptor.sampleCount = sampleCount;
-    descriptor.usage = usage;
+    descriptor.usage = usageTheDeviceHas(device, descriptor.pixelFormat, usage);
     descriptor.storageMode = buffer ? buffer.storageMode : MTLStorageModePrivate;
     // The order of the work on a texture is said by whoever records it (barriers of the
     // lists), as for every texture a Metal 4 list names; Metal is not asked to track it.

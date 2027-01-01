@@ -90,7 +90,7 @@ impl Work {
         if self.only_count {
             return Outcome::Missing;
         }
-        let converted = part.translated().map_err(Into::into).and_then(|stages| part.converted(stages, self.target));
+        let converted = part.translated(self.target).map_err(Into::into).and_then(|stages| part.converted(stages, self.target));
         match converted {
             Ok(programs) => {
                 self.kept.keep(key, &programs);

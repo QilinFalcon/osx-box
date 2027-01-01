@@ -27,6 +27,13 @@ impl Target {
         const APPLE_10: u32 = 1010;
         self.gpu_family < APPLE_10
     }
+
+    /// Whether the GPU has 64-bit atomic operations on textures: from `MTLGPUFamilyApple9` on
+    /// (the M3). For an older one the programs do them under locks.
+    pub fn has_wide_atomics(self) -> bool {
+        const APPLE_9: u32 = 1009;
+        self.gpu_family >= APPLE_9
+    }
 }
 
 /// As what a program is converted (`Program::stage`).

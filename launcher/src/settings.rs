@@ -155,6 +155,9 @@ pub struct Settings {
     /// How many of the people and of the cars the game wants are there, 0 to 1.
     pub people: f32,
     pub cars: f32,
+    /// How far the world's detail is drawn, as a part of the game's own distance: 1 is the game's, and what is
+    /// played with. Less only to measure with another port's settings (HybridMac's benchmark has 0.7).
+    pub draw_distance: f32,
     /// The least anisotropic filtering of the ground, 1 to 16: road and pavement stay sharp
     /// further away for some GPU time. 1 is the game's own.
     pub least_anisotropy: u8,
@@ -200,6 +203,7 @@ impl Default for Settings {
             streaming_pool_mib: streaming_pool_with(memory),
             people: 0.5,
             cars: 0.5,
+            draw_distance: 1.0,
             least_anisotropy: 1,
             rays: true,
             everything_ahead: true,
@@ -227,6 +231,9 @@ impl Settings {
         }
         if [self.people, self.cars].iter().any(|share| !(0.0..=1.0).contains(share)) {
             return Err("people and cars: from 0 to 1".into());
+        }
+        if !(0.2..=1.0).contains(&self.draw_distance) {
+            return Err("draw_distance: from 0.2 to 1".into());
         }
         if !(1..=16).contains(&self.least_anisotropy) {
             return Err("least_anisotropy: from 1 to 16".into());

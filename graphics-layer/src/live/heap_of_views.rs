@@ -358,6 +358,7 @@ pub fn heaps_for_lists() -> HeapsOfTheLayer {
             read_as_numbers: book.heap.read_as_numbers(),
             memory_by_address: book.memory_by_address.table(),
             written_pages: book.memory_by_address.written_pages(),
+            locks: book.memory_by_address.locks(),
         },
         table,
         root_buffer,

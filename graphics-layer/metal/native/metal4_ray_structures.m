@@ -174,13 +174,40 @@ static MTL4IndirectInstanceAccelerationStructureDescriptor *topLevel(MTLGPUAddre
     return descriptor;
 }
 
+// Before Apple9 the device answers the Metal 4 descriptors without looking at their counts (an M1 Max,
+// macOS 27: 1536 bytes for 10,000 triangles); it does look at those of Metal 3.
+static MTLAccelerationStructureDescriptor *bottomLevelOfMetal3(const SeamsRayGeometries *geometries) {
+    NSMutableArray<MTLAccelerationStructureGeometryDescriptor *> *descriptors = [NSMutableArray arrayWithCapacity:geometries->count];
+    for (uint32_t index = 0; index < geometries->count; index++) {
+        MTLAccelerationStructureTriangleGeometryDescriptor *geometry = [MTLAccelerationStructureTriangleGeometryDescriptor new];
+        geometry.vertexFormat = MTLAttributeFormatFloat3;
+        geometry.vertexStride = GRAPHICS_LAYER_RAY_TRIANGLE_BYTE_COUNT / 3;
+        geometry.triangleCount = geometries->of[index].triangleCount;
+        [descriptors addObject:geometry];
+    }
+    MTLPrimitiveAccelerationStructureDescriptor *descriptor = [MTLPrimitiveAccelerationStructureDescriptor new];
+    descriptor.geometryDescriptors = descriptors;
+    return descriptor;
+}
+
+static MTLAccelerationStructureDescriptor *topLevelOfMetal3(uint64_t mostInstances) {
+    MTLInstanceAccelerationStructureDescriptor *descriptor = [MTLInstanceAccelerationStructureDescriptor new];
+    descriptor.instanceCount = mostInstances;
+    return descriptor;
+}
+
 bool graphics_layer_metal4_ray_structure_sizes(id<MTLDevice> device, const uint64_t *words, size_t wordCount, uint64_t sizes[3]) {
-    if (wordCount < 3 || words[0] > 1 || !isUsage(words[1]) || !graphics_layer_metal4_device_builds_ray_structures(device)) return false;
+    // Also asked of GPUs before Apple9, which build none of these: the game is told sizes all the same.
+    bool answers = device.supportsRaytracing && [device supportsFamily:MTLGPUFamilyMetal4];
+    if (wordCount < 3 || words[0] > 1 || !isUsage(words[1]) || !answers) return false;
+    bool readsMetal4 = graphics_layer_metal4_device_builds_ray_structures(device);
+    // Whether to prefer a fast trace is an option of Apple9; the counts and refits give the size.
+    MTLAccelerationStructureUsage usageBefore9 = words[1] & ~(uint64_t)MTLAccelerationStructureUsagePreferFastIntersection;
     MTLAccelerationStructureDescriptor *descriptor;
     if (words[0] == 0) {
         if (wordCount != 3 || words[2] == 0 || words[2] > GRAPHICS_LAYER_RAY_MOST_INSTANCES) return false;
         // Sizes depend on the counts alone; the addresses are those of no buffer.
-        descriptor = topLevel(0, 0, words[2], (MTLAccelerationStructureUsage)words[1]);
+        descriptor = readsMetal4 ? topLevel(0, 0, words[2], (MTLAccelerationStructureUsage)words[1]) : topLevelOfMetal3(words[2]);
     } else {
         size_t count = wordCount - 2;
         if (count > GRAPHICS_LAYER_RAY_MOST_GEOMETRIES) return false;
@@ -189,8 +216,9 @@ bool graphics_layer_metal4_ray_structure_sizes(id<MTLDevice> device, const uint6
             if (words[2 + index] == 0 || words[2 + index] > UINT32_MAX) return false;
             geometries.of[index].triangleCount = (uint32_t)words[2 + index];
         }
-        descriptor = bottomLevel(&geometries, 0, (MTLAccelerationStructureUsage)words[1]);
+        descriptor = readsMetal4 ? bottomLevel(&geometries, 0, (MTLAccelerationStructureUsage)words[1]) : bottomLevelOfMetal3(&geometries);
     }
+    if (!readsMetal4) descriptor.usage = usageBefore9;
     MTLAccelerationStructureSizes metal = [device accelerationStructureSizesWithDescriptor:descriptor];
     sizes[0] = metal.accelerationStructureSize;
     sizes[1] = metal.buildScratchBufferSize;

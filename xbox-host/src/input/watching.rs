@@ -54,7 +54,7 @@ fn camera() -> MutexGuard<'static, Camera> {
 
 impl Seen {
     fn write_down(&mut self) {
-        self.history.see(now(), together(&self.controllers, self.steering.controller()));
+        self.history.see(now(), super::scripted::over(together(&self.controllers, self.steering.controller())));
     }
 }
 

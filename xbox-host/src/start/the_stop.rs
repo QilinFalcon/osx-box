@@ -41,7 +41,7 @@ const MOST_FRAMES: usize = 96;
 const STACK_WORDS: usize = 2048;
 
 /// `COUNT` bytes at an address that may be none.
-fn bytes_at<const COUNT: usize>(at: u64) -> Option<[u8; COUNT]> {
+pub fn bytes_at<const COUNT: usize>(at: u64) -> Option<[u8; COUNT]> {
     let mut bytes = [0; COUNT];
     let mut read = 0;
     // SAFETY: Windows reads and says where it cannot.
@@ -49,7 +49,7 @@ fn bytes_at<const COUNT: usize>(at: u64) -> Option<[u8; COUNT]> {
     (is_read != 0 && read == COUNT).then_some(bytes)
 }
 
-fn word_at(at: u64) -> Option<u64> {
+pub fn word_at(at: u64) -> Option<u64> {
     bytes_at(at).map(u64::from_le_bytes)
 }
 
@@ -289,8 +289,28 @@ pub fn write_with_registers(file: &Path, what: &str, context: &CONTEXT) -> std::
     write_of(file, what, context, thread, number)
 }
 
+/// Whether other threads may be stopped to see where they stand: only where the player asks (`HOST_STOP_THREADS`).
+/// A thread stopped inside a call to Wine's server was twice seen never to go on (1 January 2027: a thread of the
+/// pipelines on the M1 Max, and a thread of the game on the M6 right after the start screen, where `slow_frames`
+/// stopped some eighty threads at each late frame of the loading): both stood in `wait_suspend`, stopped by nobody
+/// any more. So what is only a look at a game that runs does not stop threads by itself.
+pub fn may_stop_threads() -> bool {
+    static MAY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    THE_GAME_IS_LOST.load(std::sync::atomic::Ordering::Relaxed) || *MAY.get_or_init(|| std::env::var_os("HOST_STOP_THREADS").is_some())
+}
+
+static THE_GAME_IS_LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The game has faulted: nothing is lost any more by stopping its threads to see where they stand.
+pub fn the_game_is_lost() {
+    THE_GAME_IS_LOST.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Where the thread `number`, another one than this, stands now.
 pub fn write_of_a_thread(file: &Path, what: &str, number: u32) -> std::io::Result<()> {
+    if !may_stop_threads() {
+        return Err(std::io::Error::other("threads are not stopped without HOST_STOP_THREADS"));
+    }
     #[repr(align(16))]
     struct Aligned(CONTEXT);
     let mut context = Aligned(CONTEXT { ContextFlags: CONTEXT_FULL_AMD64, ..CONTEXT::default() });
@@ -317,6 +337,9 @@ pub fn write_of_a_thread(file: &Path, what: &str, number: u32) -> std::io::Resul
 pub fn short_stack(number: u32) -> Option<String> {
     const MOST_CALLS: usize = 14;
     const STACK_BYTES: usize = 4096;
+    if !may_stop_threads() {
+        return None;
+    }
     #[repr(align(16))]
     struct Aligned(CONTEXT);
     let mut context = Aligned(CONTEXT { ContextFlags: CONTEXT_FULL_AMD64, ..CONTEXT::default() });

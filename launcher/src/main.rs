@@ -155,6 +155,7 @@ impl Start {
             .env("HOST_SHOWN_SIZE", settings.shown.to_string())
             .env("HOST_PEOPLE", settings.people.to_string())
             .env("HOST_CARS", settings.cars.to_string())
+            .env("HOST_DRAW_DISTANCE", settings.draw_distance.to_string())
             .env("HOST_LEAST_ANISOTROPY", settings.least_anisotropy.to_string())
             .env("HOST_CONSOLE", if settings.console == Console::S { "s" } else { "x" })
             .env(
@@ -170,6 +171,10 @@ impl Start {
             .env("HOST_PANEL", u8::from(settings.panel).to_string())
             .env("HOST_SETTINGS_FILE", format!("Z:{}", self.run.join("settings.toml").display()))
             .env("WINEMSYNC", "1")
+            // Our Wine's sound driver (WinMac's patches): the milliseconds it holds in reserve, so that a
+            // late wake does not run the stream dry; and it says where one did.
+            .env("WINMAC_AUDIO_CUSHION_MS", "20")
+            .env("WINMAC_AUDIO_DIAG", "1")
             .env("FEX_MULTIBLOCK", "1")
             .env("FEX_DISKCACHE", "1")
             .env("FEX_DISKCACHEMAXFILESIZE", (4_u64 << 30).to_string())

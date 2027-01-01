@@ -64,38 +64,45 @@ fn usage(options: BuildOptions, fast_trace_unless_said: bool) -> StructureUsage 
     refit.with(preference)
 }
 
+/// What the inputs at `inputs_address` would be built as.
+pub(super) fn shape_asked(memory: &(impl GameMemory + ?Sized), inputs_address: u64) -> Result<StructureShape, Refusal> {
+    let inputs = Inputs::read(memory, inputs_address)?;
+    let usage = usage_of(inputs.options);
+    match inputs.level {
+        Level::Top => Ok(StructureShape::Top {
+            usage: usage_of_a_top_level(inputs.options),
+            most_instance_count: TopLevelLayout::holding(inputs.count).capacity,
+        }),
+        Level::Bottom => {
+            let described = geometries(memory, &inputs)?;
+            if described.is_empty() {
+                return Err(Refusal::NoGeometry);
+            }
+            let copy = TriangleCopy::of(described.iter().map(|geometry| (geometry.triangle_count(), geometry.is_opaque)));
+            let triangle_counts = copy.geometries.iter().map(|geometry| geometry.triangle_count).collect();
+            Ok(StructureShape::Bottom { usage, triangle_counts })
+        }
+    }
+}
+
+/// The device's sizes as the game is told them.
+pub(super) fn sizes_told(sizes: StructureSizes) -> [u64; 3] {
+    [
+        sizes.structure_byte_count.next_multiple_of(STRUCTURE_STEP_BYTE_COUNT),
+        sizes.build_scratch_byte_count.max(SCRATCH_STEP_BYTE_COUNT),
+        sizes.refit_scratch_byte_count,
+    ]
+}
+
 impl Rays {
     /// The sizes the game is told for the inputs at `inputs_address`: the structure's bytes
     /// in the game's steps, scratch for a build, scratch for an update. Zeros for inputs the
     /// layer builds nothing of, which the game takes as no structure.
     pub fn sizes_asked(&mut self, base: &mut (impl Base + ?Sized), memory: &(impl GameMemory + ?Sized), inputs_address: u64) -> [u64; 3] {
         self.counts.size_questions += 1;
-        let sizes = Inputs::read(memory, inputs_address).and_then(|inputs| {
-            let shape = match inputs.level {
-                Level::Top => StructureShape::Top {
-                    usage: usage_of_a_top_level(inputs.options),
-                    most_instance_count: TopLevelLayout::holding(inputs.count).capacity,
-                },
-                Level::Bottom => {
-                    let described = geometries(memory, &inputs)?;
-                    if described.is_empty() {
-                        return Err(Refusal::NoGeometry);
-                    }
-                    let copy = TriangleCopy::of(described.iter().map(|geometry| (geometry.triangle_count(), geometry.is_opaque)));
-                    StructureShape::Bottom {
-                        usage: usage_of(inputs.options),
-                        triangle_counts: copy.geometries.iter().map(|geometry| geometry.triangle_count).collect(),
-                    }
-                }
-            };
-            self.sizes_of(base, &shape)
-        });
+        let sizes = shape_asked(memory, inputs_address).and_then(|shape| self.sizes_of(base, &shape));
         match sizes {
-            Ok(sizes) => [
-                sizes.structure_byte_count.next_multiple_of(STRUCTURE_STEP_BYTE_COUNT),
-                sizes.build_scratch_byte_count.max(SCRATCH_STEP_BYTE_COUNT),
-                sizes.refit_scratch_byte_count,
-            ],
+            Ok(sizes) => sizes_told(sizes),
             Err(refusal) => {
                 self.counts.refused[refusal.index()] += 1;
                 [0; 3]

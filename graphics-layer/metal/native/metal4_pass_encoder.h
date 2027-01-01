@@ -149,7 +149,9 @@ typedef struct SeamsPassHost {
 // Whether the GPU of `device` has the depth bounds test. Apple's feature tables give it from GPU
 // family Apple10; the device has no query of its own for it, so the family is asked for.
 bool graphics_layer_metal4_gpu_has_depth_bounds_test(id<MTLDevice> device);
-// "Indirect mesh draw arguments" in the same tables: from Apple9 (M3).
+// "Indirect mesh draw arguments": the same tables give them from Apple9 (M3), but an M1 Max (Apple7)
+// draws by them all the same, with and without an object stage and with Metal's validation on
+// (macOS 27, asked on the Mac itself on 28 Dec 2026). Apple8 (M2) was not asked.
 bool graphics_layer_metal4_gpu_has_mesh_draws_by_a_buffer(id<MTLDevice> device);
 
 // A pass list that was checked. Only `graphics_layer_metal4_check_pass_list` fills one in, and what

@@ -13,6 +13,8 @@ mod import_slots;
 mod interface_plane;
 #[cfg_attr(feature = "without-the-layer", allow(dead_code))]
 mod menus;
+#[cfg(not(feature = "without-the-layer"))]
+mod movies;
 mod picture;
 mod prompts;
 #[cfg(not(feature = "without-the-layer"))]
@@ -216,11 +218,23 @@ pub extern "system" fn StartTheGame() -> u32 {
     prompts::change();
     building::watch();
     #[cfg(not(feature = "without-the-layer"))]
-    if let Err(why) = slow_frames::watch(&folder) {
-        eprintln!("host: slow frames are not written down: {why}");
+    // Only where asked: the watch stops every thread each few seconds to see where it stands, and a thread of the
+    // host's pipelines stopped inside a call to Wine's server did not go on (M1 Max, 1 Jan 2027: the pipelines
+    // built ahead stood at 2018 of 10066).
+    if std::env::var_os("HOST_WATCH_MOVIES").is_none() {
+    } else if movies::stand_in().is_some() {
+        movies::watch(&folder);
+    } else {
+        eprintln!("host: the game's movies are not told");
     }
+    // Both stop threads to see where they stand: only where asked (`the_stop::may_stop_threads`).
     #[cfg(not(feature = "without-the-layer"))]
-    where_threads_stand::watch(&folder);
+    if the_stop::may_stop_threads() {
+        if let Err(why) = slow_frames::watch(&folder) {
+            eprintln!("host: slow frames are not written down: {why}");
+        }
+        where_threads_stand::watch(&folder);
+    }
     // SAFETY: the entry takes no words.
     if !unsafe { crate::native::enter(host_native::Entry::ShowIcon, &mut ()) } {
         eprintln!("host: the game has no icon: the launcher names no picture");

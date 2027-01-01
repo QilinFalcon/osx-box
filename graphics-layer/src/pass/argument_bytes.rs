@@ -39,14 +39,12 @@ pub enum NotStaged {
     ViewsByNumberWhileASlotHasNoKnownShape,
     /// The program reads a root buffer at its address, without a length: no program met.
     ARootBufferByItsAddress,
-    /// The program notes its writes through views in a table: no program met.
-    WritesNotedByView,
     /// A word or an address of ray tracing.
     OfRayTracing,
 }
 
 impl NotStaged {
-    pub const ALL: [NotStaged; 10] = [
+    pub const ALL: [NotStaged; 9] = [
         Self::NoLayout,
         Self::NoHeapOfViews,
         Self::NoHeapOfSamplers,
@@ -55,7 +53,6 @@ impl NotStaged {
         Self::ATableInNoHeap,
         Self::ViewsByNumberWhileASlotHasNoKnownShape,
         Self::ARootBufferByItsAddress,
-        Self::WritesNotedByView,
         Self::OfRayTracing,
     ];
 
@@ -70,8 +67,7 @@ impl NotStaged {
             Self::ATableInNoHeap => 5,
             Self::ViewsByNumberWhileASlotHasNoKnownShape => 6,
             Self::ARootBufferByItsAddress => 7,
-            Self::WritesNotedByView => 8,
-            Self::OfRayTracing => 9,
+            Self::OfRayTracing => 8,
         }
     }
 
@@ -85,7 +81,6 @@ impl NotStaged {
             Self::ATableInNoHeap => "a table in no heap whose start is known",
             Self::ViewsByNumberWhileASlotHasNoKnownShape => "views taken by number while a view's own slot holds nothing of a known shape",
             Self::ARootBufferByItsAddress => "a root buffer read at its address",
-            Self::WritesNotedByView => "writes noted by view",
             Self::OfRayTracing => "a word or an address of ray tracing",
         }
     }
@@ -124,6 +119,8 @@ pub struct HeapOfViews {
     /// The table a program finds the game's memory by when it computes an address.
     pub memory_by_address: GpuAddress,
     pub written_pages: GpuAddress,
+    /// The locks of 64-bit atomic operations, for a GPU that has none of its own.
+    pub locks: GpuAddress,
 }
 
 /// Where a program finds a root buffer in the layer's heap of views: the slots that show
@@ -283,7 +280,10 @@ impl Writing<'_> {
             AddressSource::WrittenPages => heap.written_pages,
             AddressSource::ViewAddressesBySlot => heap.read_as_numbers,
             AddressSource::RootBuffer { .. } => return Err(NotStaged::ARootBufferByItsAddress),
-            AddressSource::MarksBySlot | AddressSource::Writes => return Err(NotStaged::WritesNotedByView),
+            AddressSource::Writes => heap.locks,
+            // Declared beside the locks by every program that takes them. None reads it: no program is
+            // translated to note its writes (`Options::view_marks`).
+            AddressSource::MarksBySlot => GpuAddress(0),
             AddressSource::Rays(address) => self.ray_address(address).ok_or(NotStaged::OfRayTracing)?,
         })
     }
@@ -382,6 +382,7 @@ pub mod made_up {
         read_as_numbers: GpuAddress(0x6200_0000),
         memory_by_address: GpuAddress(0x6300_0000),
         written_pages: GpuAddress(0x6400_0000),
+        locks: GpuAddress(0x6500_0000),
     };
     pub const HEAP_OF_SAMPLERS: GpuAddress = GpuAddress(0x7000_0000);
     pub const TABLE_OF_FIXED_SAMPLERS: GpuAddress = GpuAddress(0x7000_0018);
@@ -538,6 +539,8 @@ mod tests {
                 AddressSource::WrittenPages,
                 AddressSource::ViewAddressesBySlot,
                 AddressSource::Zero,
+                AddressSource::MarksBySlot,
+                AddressSource::Writes,
             ],
         );
         let bytes = written(&stage).unwrap();
@@ -553,7 +556,9 @@ mod tests {
                 heap.memory_by_address.0,
                 heap.written_pages.0,
                 heap.read_as_numbers.0,
-                0
+                0,
+                0,
+                heap.locks.0
             ]
         );
     }
@@ -674,8 +679,6 @@ mod tests {
             ),
             NotStaged::ARootBufferByItsAddress
         );
-        assert_eq!(refused(Vec::new(), vec![AddressSource::MarksBySlot]), NotStaged::WritesNotedByView);
-        assert_eq!(refused(Vec::new(), vec![AddressSource::Writes]), NotStaged::WritesNotedByView);
         for (place, reason) in NotStaged::ALL.into_iter().enumerate() {
             assert_eq!(reason.index(), place);
         }

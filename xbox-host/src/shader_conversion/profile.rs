@@ -1,5 +1,6 @@
 //! How the game's programs are translated: one set of options for all, and the table
 //! `profiles/gta6_programs.txt` of the few that need another.
+use super::converter::Target;
 use hayt_shader::emit::{self, Options};
 
 const TABLE: &str = include_str!("../../profiles/gta6_programs.txt");
@@ -108,12 +109,14 @@ fn apply(exception: Exception<'_>, options: &mut Options) -> bool {
     true
 }
 
-pub fn translation_of(container: &[u8]) -> Translation {
+pub fn translation_of(container: &[u8], target: Target) -> Translation {
     let hash = blake3::hash(container).to_hex();
     let mut options = for_all();
     for exception in exceptions(TABLE).filter(|exception| hash.starts_with(exception.first_digits)) {
         apply(exception, &mut options);
     }
+    // A GPU before Apple9 has no 64-bit atomics on textures: its programs take the locks.
+    options.native_atomics &= target.has_wide_atomics();
     // The translator names the programs it has fixes for by this many digits.
     let name = &hash[..16];
     Translation { options, is_mended: emit::water_fixes_for(name) || emit::fog_fix_for(name) }
@@ -122,6 +125,13 @@ pub fn translation_of(container: &[u8]) -> Translation {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_gpu_without_wide_atomics_does_them_under_locks() {
+        let native = |gpu_family| translation_of(&[], Target { converter: 1, gpu_family }).options.native_atomics;
+        assert_eq!([1007, 1008, 1009, 1010].map(native), [false, false, true, true]);
+        assert!(for_all().atomic_locks);
+    }
 
     #[test]
     fn every_line_of_the_table_is_understood() {

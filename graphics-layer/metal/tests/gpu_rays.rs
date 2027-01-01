@@ -501,3 +501,18 @@ fn triangles_are_made_and_structures_built_traced_compacted_and_refitted() {
     .assert_ran_to_the_end();
     assert_eq!(scene.traced(), [MISS, MISS, triangle_met, MISS, quad_met]);
 }
+
+/// Also on GPUs before Apple9, which build none of the layer's structures: without rays the game
+/// is still told how large they would be.
+#[test]
+fn sizes_are_told_on_every_gpu_that_traces_and_grow_with_what_is_built() {
+    let host = TestHost::new();
+    let bottom = |triangle_count| StructureShape::Bottom { usage: StructureUsage::REFIT, triangle_counts: vec![triangle_count] };
+    let top = |most_instance_count| StructureShape::Top { usage: StructureUsage::NONE, most_instance_count };
+    for [small, large] in [[bottom(1), bottom(10_000)], [top(1), top(10_000)]] {
+        let [small, large] = [sizes_of(&host, &small), sizes_of(&host, &large)];
+        assert!(small.structure_byte_count > 0 && small.build_scratch_byte_count > 0);
+        assert!(large.structure_byte_count > 100 * 256, "{large:?}");
+        assert!(large.structure_byte_count > small.structure_byte_count);
+    }
+}

@@ -168,7 +168,7 @@ static SeamsListStatus checkScissor(const SeamsCommand *command, SeamsPassExtent
 }
 
 bool graphics_layer_metal4_gpu_has_depth_bounds_test(id<MTLDevice> device) { return [device supportsFamily:MTLGPUFamilyApple10]; }
-bool graphics_layer_metal4_gpu_has_mesh_draws_by_a_buffer(id<MTLDevice> device) { return [device supportsFamily:MTLGPUFamilyApple9]; }
+bool graphics_layer_metal4_gpu_has_mesh_draws_by_a_buffer(id<MTLDevice> device) { return [device supportsFamily:MTLGPUFamilyApple7]; }
 
 static SeamsListStatus checkDepthBounds(const SeamsCommand *command, const SeamsPassHost *host) {
     if (command->operandCount != 2) return GRAPHICS_LAYER_LIST_WRONG_OPERAND_COUNT;
