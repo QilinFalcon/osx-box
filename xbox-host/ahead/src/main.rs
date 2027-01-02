@@ -61,6 +61,7 @@ struct Work {
     seen: Mutex<HashSet<[u8; 32]>>,
     done: AtomicUsize,
     refused: Mutex<BTreeMap<String, usize>>,
+    begin: Instant,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -103,7 +104,18 @@ impl Work {
     /// The same, and says how far the work is.
     fn run(&self, part: PackedPart<'_>, all: usize) -> Outcome {
         const BETWEEN_TWO_LINES: usize = 50;
+        const SLOW_SECONDS: f32 = 2.0;
+        let begin = Instant::now();
         let outcome = self.convert(part);
+        let took = begin.elapsed().as_secs_f32();
+        if took > SLOW_SECONDS {
+            let kind = match part {
+                PackedPart::Alone(_) => "alone",
+                PackedPart::Pixel(..) => "pixel",
+                PackedPart::Mesh(..) => "mesh",
+            };
+            println!("a slow part: {took:.1} s, {kind}, done at {:.0} s", self.begin.elapsed().as_secs_f32());
+        }
         let done = self.done.fetch_add(1, Ordering::Relaxed) + 1;
         if done.is_multiple_of(BETWEEN_TWO_LINES) || done == all {
             println!("{done} of {all}");
@@ -136,9 +148,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         seen: Mutex::default(),
         done: AtomicUsize::new(0),
         refused: Mutex::default(),
+        begin,
     };
     let threads = rayon::ThreadPoolBuilder::new().num_threads(asked.threads).stack_size(STACK_BYTE_COUNT).build()?;
-    let outcomes: Vec<_> = threads.install(|| parts.par_iter().map(|part| work.run(*part, parts.len())).collect());
+    // One part a piece of work: the heavy parts lie together in the archive, and a longer piece of them is one
+    // thread's alone while the others have nothing left (150 of 260 s, 2 Jan 2027).
+    let outcomes: Vec<_> = threads.install(|| parts.par_iter().with_max_len(1).map(|part| work.run(*part, parts.len())).collect());
 
     let count = |wanted| outcomes.iter().filter(|outcome| **outcome == wanted).count();
     let seen = work.seen.into_inner().unwrap_or_else(PoisonError::into_inner);

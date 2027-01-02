@@ -3,6 +3,7 @@
 //! Makes the light pack of every texture pack and archive of the game, or of those with that part
 //! in their names. `make` only reads the game's files. What stands already is not made again, so it
 //! may be stopped and started at any time; but not while the game runs, which adds to the same files.
+//! Between its lines about each file it says how far it is (`progress`).
 //!
 //! `free` then gives back the disk under every packed piece of the game's files whose light form
 //! gives the same bytes, and leaves all others (`freeing`).
@@ -15,13 +16,15 @@ mod converting;
 mod freeing;
 mod in_rows;
 mod in_tiles;
+mod progress;
 mod restoring;
 mod texture_index;
 mod texture_pack;
 mod unpacking;
 
-use archive::{for_each_stretch, not_read_as_they_lie};
+use archive::{STRETCH_BYTE_COUNT, for_each_stretch, not_read_as_they_lie};
 use freeing::Freeing;
+use progress::Said;
 use light_packs::{IN_TILES, Lies, LightPack, SourceFile, beginning_of, name_for, packed};
 use std::error::Error;
 use std::ffi::OsStr;
@@ -48,11 +51,22 @@ fn packed_files_in(folder: &Path, found: &mut Vec<PathBuf>) -> std::io::Result<(
     Ok(())
 }
 
-/// More than any file of the game took so far: LZ4 made at most 1.39 bytes of one.
+/// What a texture pack may still take, more than any took so far: LZ4 made at most 1.39 bytes of one. An
+/// archive is not asked about ahead: what it takes is between nothing (sound, films) and 1.6 bytes of one, and
+/// 40 GB kept for the 28 GB of sound stopped a conversion that had room (2 Jan 2027). It is watched instead
+/// while it is written (`LEAST_FREE_BYTE_COUNT`).
 fn still_needed(path: &Path, into: &Path, name: &str) -> std::io::Result<u64> {
+    if !is_texture_pack(path) {
+        return Ok(0);
+    }
     let stands = std::fs::metadata(into.join(format!("{name}.pieces"))).map_or(0, |file| file.len());
     Ok((std::fs::metadata(path)?.len() * 14 / 10).saturating_sub(stands))
 }
+
+/// Under this an archive that is being written stops: what stands stays, and the rest is made at the next start.
+const LEAST_FREE_BYTE_COUNT: u64 = 10_000_000_000;
+/// Written between two looks at the disk.
+const BETWEEN_LOOKS_BYTE_COUNT: u64 = 1_000_000_000;
 
 fn free_byte_count(folder: &Path) -> Result<u64, Box<dyn Error>> {
     let said = Command::new("df").arg("-k").arg(folder).output()?.stdout;
@@ -71,9 +85,11 @@ fn packed_and_tried(bytes: &[u8]) -> Result<Vec<u8>, NotMade> {
 }
 
 /// How many pieces were made.
-fn convert_archive(path: &Path, light: &LightPack) -> Result<usize, NotMade> {
+fn convert_archive(path: &Path, into: &Path, light: &LightPack, said: &Said) -> Result<usize, NotMade> {
     let written = Mutex::new(0);
+    let since_the_look = Mutex::new(0);
     for_each_stretch(path, |found| {
+        said.add(STRETCH_BYTE_COUNT);
         let made: Vec<_> = found
             .iter()
             .filter(|(piece, _)| !light.holds(*piece))
@@ -85,6 +101,14 @@ fn convert_archive(path: &Path, light: &LightPack) -> Result<usize, NotMade> {
             light.keep_packed(*piece, packed, Lies::AsInTheFile)?;
         }
         *written += made.len();
+        let mut since_the_look = since_the_look.lock().unwrap_or_else(PoisonError::into_inner);
+        *since_the_look += made.iter().map(|(_, packed)| packed.len() as u64).sum::<u64>();
+        if *since_the_look >= BETWEEN_LOOKS_BYTE_COUNT {
+            *since_the_look = 0;
+            if free_byte_count(into).map_err(|why| why.to_string())? < LEAST_FREE_BYTE_COUNT {
+                return Err("the disk is nearly full".into());
+            }
+        }
         Ok::<_, NotMade>(())
     })?;
     Ok(written.into_inner().unwrap_or_else(PoisonError::into_inner))
@@ -94,15 +118,20 @@ fn is_texture_pack(path: &Path) -> bool {
     path.extension() == Some(OsStr::new(TEXTURE_PACK))
 }
 
+/// A texture pack whose light pack is whole. An archive is gone through each time.
+fn is_made_before(path: &Path, name: &str, into: &Path) -> bool {
+    is_texture_pack(path) && beginning_of(into, name).exists()
+}
+
 /// Says what was made.
-fn convert_texture_pack(path: &Path, name: &str, into: &Path, light: &LightPack, unpacker: &Unpacker) -> Result<String, NotMade> {
+fn convert_texture_pack(path: &Path, name: &str, into: &Path, light: &LightPack, unpacker: &Unpacker, said: &Said) -> Result<String, NotMade> {
     let beginning = beginning_of(into, name);
     if beginning.exists() {
         return Ok("made before".to_string());
     }
     let as_in_the_file = into.parent().filter(|folder| folder.join(format!("{name}.records")).exists());
     let before = as_in_the_file.map(|folder| LightPack::open(folder, name, SourceFile::of(&std::fs::metadata(path)?)?)).transpose()?;
-    let (bytes, counts) = converting::convert(path, before.as_ref(), light, unpacker)?;
+    let (bytes, counts) = converting::convert(path, before.as_ref(), light, unpacker, said)?;
     light.is_on_the_disk()?;
     let unfinished = beginning.with_extension("unfinished");
     std::fs::write(&unfinished, bytes)?;
@@ -110,10 +139,13 @@ fn convert_texture_pack(path: &Path, name: &str, into: &Path, light: &LightPack,
     Ok(format!("pieces in tiles {}, in rows {}, as in the file {}", counts.in_tiles, counts.in_rows, counts.as_in_the_file))
 }
 
-fn convert(path: &Path, name: &str, into: &Path, unpacker: &Unpacker) -> Result<(), NotMade> {
+fn convert(path: &Path, name: &str, into: &Path, unpacker: &Unpacker, said: &Said) -> Result<(), NotMade> {
     let started = Instant::now();
     let light = LightPack::open(into, name, SourceFile::of(&std::fs::metadata(path)?)?)?;
-    let made = if is_texture_pack(path) { convert_texture_pack(path, name, into, &light, unpacker)? } else { format!("{} pieces", convert_archive(path, &light)?) };
+    let made = match is_texture_pack(path) {
+        true => convert_texture_pack(path, name, into, &light, unpacker, said)?,
+        false => format!("{} pieces", convert_archive(path, into, &light, said)?),
+    };
     let gigabytes = |byte_count: u64| byte_count as f64 / 1e9;
     let (was, is, seconds) = (std::fs::metadata(path)?.len(), light.byte_count(), started.elapsed().as_secs_f64());
     println!("{name}: {made}, {:.2} GB to {:.2} GB in {seconds:.1} s", gigabytes(was), gigabytes(is));
@@ -168,24 +200,41 @@ fn main() -> Result<(), Box<dyn Error>> {
     packed_files_in(game, &mut paths)?;
     paths.sort();
     std::fs::create_dir_all(into.join(IN_TILES))?;
-    for path in &paths {
+    let mut asked = Vec::new();
+    for path in paths {
         let name = name_for(path.strip_prefix(game)?.to_str().ok_or("a name that is no text")?);
-        if part.first().is_some_and(|part| !name.contains(part.as_str())) {
-            continue;
+        if part.first().is_none_or(|part| name.contains(part.as_str())) {
+            let into = if is_texture_pack(&path) { into.join(IN_TILES) } else { into.to_path_buf() };
+            let byte_count = std::fs::metadata(&path)?.len();
+            asked.push((path, name, into, byte_count));
         }
-        let into = if is_texture_pack(path) { &into.join(IN_TILES) } else { into };
+    }
+    let mut said = (what == "make").then(|| {
+        let made_before = asked.iter().filter(|(path, name, into, _)| is_made_before(path, name, into)).map(|asked| asked.3).sum();
+        Said::new(asked.iter().map(|asked| asked.3).sum(), made_before)
+    });
+    for (path, name, into, byte_count) in &asked {
+        let (path, into) = (path.as_path(), into.as_path());
         if what == "free" {
-            free(path, &name, into, &unpacker).map_err(|why| format!("{name}: {why}"))?;
+            free(path, name, into, &unpacker).map_err(|why| format!("{name}: {why}"))?;
             continue;
         }
         if what == "restore" {
-            restore(path, &name, into).map_err(|why| format!("{name}: {why}"))?;
+            restore(path, name, into).map_err(|why| format!("{name}: {why}"))?;
             continue;
         }
-        if free_byte_count(into)? < FREE_BYTE_COUNT + still_needed(path, into, &name)? {
+        let Some(said) = &mut said else { continue };
+        if free_byte_count(into)? < FREE_BYTE_COUNT + still_needed(path, into, name)? {
             return Err(format!("stopped before {name}: the disk would get too full").into());
         }
-        convert(path, &name, into, &unpacker).map_err(|why| format!("{name}: {why}"))?;
+        // One made before is counted from the first line on.
+        if !is_made_before(path, name, into) {
+            said.next_file(*byte_count);
+        }
+        convert(path, name, into, &unpacker, said).map_err(|why| format!("{name}: {why}"))?;
+    }
+    if let Some(said) = &mut said {
+        said.next_file(0);
     }
     Ok(())
 }

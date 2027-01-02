@@ -32,7 +32,7 @@ impl Progress {
     }
 
     /// `since` is when the work began.
-    fn in_words(self, since: Duration) -> String {
+    pub fn in_words(self, since: Duration) -> String {
         let left = since.as_secs_f64() * (self.all - self.done) as f64 / self.done.max(1) as f64;
         let left = match left {
             left if left < 60.0 => "less than a minute left".to_owned(),

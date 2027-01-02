@@ -101,3 +101,42 @@ the host's own reports in `local/play/run/own`, the player's settings in `local/
 Apple's shader converter, the light packs and the game. Build into the name that is not being played.
 
 A script of `reverse-engineering/<folder>` is run from `local/<folder>`, where its data lies.
+
+## The app
+
+The same start as one app to double-click, for a Mac that has none of the above. It carries the host, Wine and the
+converter of the game's data, and never a file of the game: the user shows it their own copy.
+
+    zsh launcher/scripts/bundle.sh host-next local/app-out    # makes local/app-out/osx-box.app from local/play/host-next
+
+![The first screen](docs/onboarding/1-welcome.png)
+
+| | | |
+| :---: | :---: | :---: |
+| ![Where is your game?](docs/onboarding/2-game.png) | ![Setting up](docs/onboarding/3-setting-up.png) | ![Something is missing](docs/onboarding/4-missing.png) |
+
+It opens full screen with screens of its own (`launcher/screen`, a program in SwiftUI beside the launcher; keys, mouse
+or a controller), each a title, a sentence and the buttons, and goes through what "Set up a new Mac" does by hand:
+
+1. Looks at the Mac: Apple silicon, macOS 27, memory (under 32 GB is a warning), Apple's shader converter. A Mac
+   with nothing to say about sees no screen of it. The converter is not in the bundle unless it is made with
+   `SHIP_SHADER_CONVERTER=1`; else the app says where to get it.
+2. Asks for the folder with `game_scarlett_master.exe`. Another version than 1.0.2.1 is untried, not refused.
+3. Says how much disk the converted data needs (about 299 GB, 30 GB stay free), how much is free, and asks. With too
+   little room it offers only another disk. The game's own files are only read; `light-packs free` is not part of it.
+4. Converts the data and, beside it, the shaders, with one bar of progress. It may be paused: it goes on at the next
+   start. On an M6 with the game on its own disk: about 5 minutes for the data (from 30 GB of it, not a whole run),
+   2 minutes for the shaders.
+5. Starts the game, unless over 5 GB are wired, and closes it before the memory runs out (the rules of `play.sh` and
+   `guard.sh`, inside the launcher). It asks for no password: the two `sudo` lines of `play.sh` are left out. At
+   its title the game builds the shaders for this Mac, once (about 3 minutes on the M6).
+
+All it writes is in `~/Library/Application Support/osx-box`: `run` as above, with the game's output in `run/out.txt`,
+and `places.txt` with what was chosen. The name is said once, `NAME` in `launcher/src/app.rs`.
+
+    osx-box.app/Contents/MacOS/screen --preview --windowed    # the screens with made-up numbers: no game, nothing changed
+
+The picture behind the screens is `local/app-art/backdrop.jpg` where the Mac that makes the bundle has one; without
+it, the loading picture of the user's own game. Tried on 2 January 2027 from an empty `~/Library/Application Support`
+to the game's world, with data that was converted before and buttons that chose themselves
+(`OSX_BOX_SCREEN_WORDS`, `launcher/screen/Main.swift`): a whole conversion through the app has not been run.

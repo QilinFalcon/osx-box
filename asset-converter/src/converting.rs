@@ -8,6 +8,7 @@
 use crate::freeing::Freeing;
 use crate::in_rows::{Part, parts, pieces_in_rows};
 use crate::in_tiles::in_tiles;
+use crate::progress::Said;
 use crate::texture_index::{PAGE_IT_BEGINS_AT, TextureOfAPack};
 use crate::texture_pack::{PieceWord, TexturePack, pieces_of};
 use crate::unpacking::Unpacker;
@@ -133,9 +134,11 @@ pub struct Counts {
 }
 
 /// Puts every texture of the pack into `light`, and gives what the pack begins with from now on.
-pub fn convert(path: &Path, before: Option<&LightPack>, light: &LightPack, unpacker: &Unpacker) -> Result<(Vec<u8>, Counts), NotMade> {
+pub fn convert(path: &Path, before: Option<&LightPack>, light: &LightPack, unpacker: &Unpacker, said: &Said) -> Result<(Vec<u8>, Counts), NotMade> {
     let source = TexturePack::open(path)?;
     let textures = textures(&source)?;
+    let unpacked = |textures: &[Texture]| textures.iter().map(|texture| source.begins[texture.pieces.end] - source.begins[texture.pieces.start]).sum();
+    let whole: u64 = unpacked(&textures);
     let mut words = Words { source: &source, words: Vec::new(), textures: Vec::new(), page: source.begins[0] >> 12 };
     let mut counts = Counts::default();
     let mut rest = &textures[..];
@@ -160,6 +163,7 @@ pub fn convert(path: &Path, before: Option<&LightPack>, light: &LightPack, unpac
                 Lies::AsInTheFile => counts.as_in_the_file += 1,
             }
         }
+        said.add_share(unpacked(these), whole);
         rest = behind;
     }
     let end = source.words.last().ok_or("a pack without pieces")?.beginning_at(words.page);

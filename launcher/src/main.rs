@@ -2,6 +2,10 @@
 //!
 //! Nothing is written into the program's folder: Wine runs a copy from the run folder, with
 //! the program's folder as the current one, where the game's own libraries are found.
+//!
+//! Started without a word from inside an app's bundle it is the app (`app`), which asks the user for
+//! all that the words say otherwise.
+mod app;
 mod guard;
 mod icon;
 mod program_copy;
@@ -51,6 +55,28 @@ struct Start {
     program: PathBuf,
     /// The program's own.
     words: Vec<OsString>,
+    /// What the app tells the game besides: the scripts set it before they call.
+    told_besides: Vec<(&'static str, PathBuf)>,
+    /// Where the game's output goes when nobody reads ours: the app has no terminal.
+    output: Option<std::fs::File>,
+}
+
+/// What the user sees of a start before the game has a window.
+trait Shown {
+    /// The shaders converted ahead, until the sender of `progress` is gone.
+    fn shaders(&mut self, progress: &mpsc::Receiver<Progress>, game: &Path, icon: Option<&Path>);
+
+    /// Only Wine's own start is left, and then the game's window.
+    fn the_game_is_next(&mut self) {}
+}
+
+/// The window with the game's splash, for a start by words.
+struct Splash;
+
+impl Shown for Splash {
+    fn shaders(&mut self, progress: &mpsc::Receiver<Progress>, game: &Path, icon: Option<&Path>) {
+        progress_window::show_until_the_end(progress, game, icon);
+    }
 }
 
 fn asked() -> Result<Start, Box<dyn Error>> {
@@ -89,6 +115,8 @@ fn asked() -> Result<Start, Box<dyn Error>> {
                 saves_from,
                 program: program?,
                 words: own_words,
+                told_besides: Vec::new(),
+                output: None,
             })
         }
         _ => Err(USAGE.into()),
@@ -243,12 +271,15 @@ impl Start {
         if std::env::var_os("WINEDEBUG").is_none() {
             wine.env("WINEDEBUG", "-all");
         }
+        for (name, value) in &self.told_besides {
+            wine.env(name, value);
+        }
         wine
     }
 
     /// Converts what the game's own files say of its programs, before the game waits for them. What
     /// is there already costs under a second.
-    fn convert_ahead(&self, guard: &Guard, icon: Option<&Path>) -> Result<(), Box<dyn Error>> {
+    fn convert_ahead(&self, guard: &Guard, icon: Option<&Path>, shown: &mut dyn Shown) -> Result<(), Box<dyn Error>> {
         let (Some(converter), Some(light_packs)) = (&self.converter, &self.light_packs) else { return Ok(()) };
         let mut ahead = guard.around(&self.host.join("host-ahead"));
         ahead.env("HOST_CONVERTER_PROGRAM", self.host.join("host-converter")).env("WINMAC_MSC_LIB", converter);
@@ -265,7 +296,7 @@ impl Start {
                 }
             }
         });
-        progress_window::show_until_the_end(&progress, self.game_folder(), icon);
+        shown.shaders(&progress, self.game_folder(), icon);
         reader.join().map_err(|_| "the thread that reads the progress has failed")?;
         ahead.wait()?.success().then_some(()).ok_or("the programs were not converted ahead".into())
     }
@@ -292,8 +323,8 @@ impl Start {
     }
 }
 
-fn main() -> Result<ExitCode, Box<dyn Error>> {
-    let start = asked()?;
+/// Runs the program until it ends.
+fn play(start: &Start, shown: &mut dyn Shown) -> Result<ExitCode, Box<dyn Error>> {
     let settings = settings::read(&start.run.join("settings.toml"))?;
     let guard = Guard::new(start.game_folder(), &start.run, start.light_packs.as_deref())?;
     std::fs::create_dir_all(start.local_folder())?;
@@ -302,13 +333,25 @@ fn main() -> Result<ExitCode, Box<dyn Error>> {
     let copy = start.run.join(start.program.file_name().ok_or(USAGE)?);
     program_copy::make(&start.program, &copy)?;
     let icon = icon::make(start.game_folder(), &start.own_folder());
-    start.convert_ahead(&guard, icon.as_deref())?;
+    start.convert_ahead(&guard, icon.as_deref(), shown)?;
     let refusals = guard.listen()?;
     let trainer = settings.trainer.as_deref().map(|built| Trainer::copy(built, &start.run)).transpose()?;
     let wine = || start.wine(&guard, &settings, trainer.as_ref(), icon.as_deref());
     start.make_prefix(wine())?;
-    let end = wine().arg(copy).args(&start.words).current_dir(start.game_folder()).status()?;
+    let mut game = wine();
+    if let Some(output) = &start.output {
+        game.stdout(output.try_clone()?).stderr(output.try_clone()?);
+    }
+    shown.the_game_is_next();
+    let end = game.arg(copy).args(&start.words).current_dir(start.game_folder()).status()?;
     std::fs::write(start.own_folder().join("refused_writes.txt"), refusals.end()?)?;
     // A program that a signal ended has no code of its own.
     Ok(end.code().and_then(|code| u8::try_from(code).ok()).map_or(ExitCode::FAILURE, ExitCode::from))
+}
+
+fn main() -> Result<ExitCode, Box<dyn Error>> {
+    match app::asked_for() {
+        Some(app) => Ok(app.run()),
+        None => play(&asked()?, &mut Splash),
+    }
 }

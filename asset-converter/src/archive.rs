@@ -12,7 +12,7 @@ use std::path::Path;
 
 const BOUNDARY: usize = 16;
 /// The archive is gone through in stretches of this size, side by side.
-const STRETCH_BYTE_COUNT: u64 = 32 << 20;
+pub const STRETCH_BYTE_COUNT: u64 = 32 << 20;
 /// Read behind a stretch for the piece that begins in it. The largest one the game was seen
 /// to ask for is 18 MB packed.
 const MOST_PACKED_BYTES: u64 = 64 << 20;
