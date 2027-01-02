@@ -22,11 +22,17 @@ prepares the game's data and shaders once, and starts the game. The next time it
 shaders, with one bar of progress, then about three more at the game's title while it builds the shaders for this
 Mac. Setup may be paused: it goes on where it stopped. Your game's own files are only read.
 
-**Get the app.** There is no download yet: the app is built from this repository, which needs Wine and the
-compilers once ([docs/setup.md](docs/setup.md), steps 1 and 2). Then:
+**Get the app.** Download the zip from [Releases](https://github.com/QilinFalcon/osx-box/releases), unpack it and
+move `osx-box.app` to Applications. It is not signed with a developer's name, so macOS will not open a downloaded
+copy until you say, once, in Terminal:
+
+    xattr -dr com.apple.quarantine /Applications/osx-box.app
+
+Or build it yourself, which needs Wine and the compilers once ([docs/setup.md](docs/setup.md), steps 1 and 2):
 
     zsh launcher/scripts/build.sh host
     zsh launcher/scripts/bundle.sh host local/app-out      # makes local/app-out/osx-box.app
+    zsh launcher/scripts/release.sh local/app-out local/release    # the copy that is given on, and its zip
 
 The app carries the host, Wine and the converter of the game's data, and never a file of the game. All it writes
 is in `~/Library/Application Support/osx-box`: your saves, your settings, and the game's output in `run/out.txt`.
