@@ -1,7 +1,8 @@
 //! light-packs make|free|restore <game's folder> <folder of the light packs> <file of BCPack's tables> [part of a name]
 //!
-//! Makes the light pack of every texture pack and archive of the game, or of those with that part
-//! in their names. `make` only reads the game's files. What stands already is not made again, so it
+//! Makes the light pack of every texture pack of the game, or of those with that part in their names. The
+//! archives are left as they came since 2 Jan 2027: converted they took 138 GB more, and the game drives as
+//! well without. `make` only reads the game's files. What stands already is not made again, so it
 //! may be stopped and started at any time; but not while the game runs, which adds to the same files.
 //! Between its lines about each file it says how far it is (`progress`).
 //!
@@ -11,12 +12,18 @@
 //! They are made from the light pack of the same name in `<folder>` where there is one, which holds
 //! them as the file did.
 //! `restore` writes them into an archive again (`restoring`).
+//!
+//! light-packs repack <folder of the light packs> <new folder> [part of a name]
+//!
+//! Makes every light pack anew in another folder, packed as packs are now (`repacking`): for packs from before
+//! the second packer, without the game's files.
 mod archive;
 mod converting;
 mod freeing;
 mod in_rows;
 mod in_tiles;
 mod progress;
+mod repacking;
 mod restoring;
 mod texture_index;
 mod texture_pack;
@@ -25,7 +32,7 @@ mod unpacking;
 use archive::{STRETCH_BYTE_COUNT, for_each_stretch, not_read_as_they_lie};
 use freeing::Freeing;
 use progress::Said;
-use light_packs::{IN_TILES, Lies, LightPack, SourceFile, beginning_of, name_for, packed};
+use light_packs::{IN_TILES, Lies, LightPack, Packed, SourceFile, beginning_of, name_for, packed};
 use std::error::Error;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -78,10 +85,11 @@ fn free_byte_count(folder: &Path) -> Result<u64, Box<dyn Error>> {
 pub(crate) type NotMade = Box<dyn Error + Send + Sync>;
 
 /// `bytes` as they are kept, made sure of.
-fn packed_and_tried(bytes: &[u8]) -> Result<Vec<u8>, NotMade> {
+fn packed_and_tried(bytes: &[u8]) -> Result<Packed, NotMade> {
     let light = packed(bytes);
-    let is_same = light.len() == bytes.len() || lz4_flex::block::decompress(&light, bytes.len())? == bytes;
-    if is_same { Ok(light) } else { Err("LZ4 did not give the bytes back".into()) }
+    let mut back = vec![0; bytes.len()];
+    let is_same = light.len() == bytes.len() || (light_packs::packers::unpack(light.packer, &light.bytes, &mut back) && back == bytes);
+    if is_same { Ok(light) } else { Err(format!("{:?} did not give the bytes back", light.packer).into()) }
 }
 
 /// How many pieces were made.
@@ -188,6 +196,11 @@ fn restore(path: &Path, name: &str, into: &Path) -> Result<(), NotMade> {
 
 fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if let [what, from, into, part @ ..] = &arguments[..]
+        && what == "repack"
+    {
+        return repacking::repack_all(Path::new(from), Path::new(into), part.first().map(String::as_str)).map_err(|why| why.to_string().into());
+    }
     let [what, game, into, tables, part @ ..] = &arguments[..] else {
         return Err("usage: light-packs make|free|restore <game's folder> <folder of the light packs> <BCPack's tables> [part of a name]".into());
     };
@@ -203,6 +216,12 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut asked = Vec::new();
     for path in paths {
         let name = name_for(path.strip_prefix(game)?.to_str().ok_or("a name that is no text")?);
+        // Only the texture packs are made: the console unpacks them in hardware, and no Mac does it fast enough
+        // while the game runs. An archive is read as it came, which a Mac does at over 1 GB a second and core;
+        // light packs of archives that were made before are still read, and still freed and restored.
+        if what == "make" && !is_texture_pack(&path) {
+            continue;
+        }
         if part.first().is_none_or(|part| name.contains(part.as_str())) {
             let into = if is_texture_pack(&path) { into.join(IN_TILES) } else { into.to_path_buf() };
             let byte_count = std::fs::metadata(&path)?.len();

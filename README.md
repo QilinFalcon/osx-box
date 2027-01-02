@@ -7,14 +7,15 @@ For personal use. No game file, picture or decompiled code is in this repository
 ## Play
 
 One app, `osx-box.app`. Open it, show it the folder with your game, and it does the rest: it checks the Mac,
-prepares the game's data and shaders once, and starts the game. The next time it starts the game at once.
+prepares the game's textures and shaders once, and starts the game. The next time it starts the game at once.
 
 **You need**
 - A Mac with Apple silicon and macOS 27. Only an M6 with 32 GB has been tried; with less memory the game may
   close itself.
 - Your own copy of the game, unpacked: the folder with `game_scarlett_master.exe` and its `.rpf` files. Version
   1.0.2.1 is the one this was made for. This repository has no game file and does not say where to get one.
-- About 330 GB of free disk for the prepared data (299 GB, and 30 GB that stay free). It may be another disk.
+- About 110 GB of free disk: 80 GB for the game's textures, which are prepared once, and 30 GB that stay
+  free. It may be another disk. The rest of the game is read as it is.
 - Apple's free [Metal Shader Converter](https://developer.apple.com/metal/shader-converter), installed. The app
   says so if it is missing.
 

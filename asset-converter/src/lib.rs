@@ -2,7 +2,7 @@
 //!
 //! The console unpacks zlib and BCPack in hardware; a Mac does it on the cores the game needs.
 //! A light pack holds, for one file of the game, pieces of it unpacked and packed again with
-//! LZ4. A piece is named by what the game asks for: where it lies in its file, its two sizes
+//! LZ4 or with Apple's LZBITMAP (`packers`: each piece says which). A piece is named by what the game asks for: where it lies in its file, its two sizes
 //! and how it is packed there. So nothing of the file's own order need be known, and a piece
 //! that is not held yet is read as before and may be kept then.
 //!
@@ -11,11 +11,13 @@
 //! changed by it; the converter can give back the disk under what is held (`originals`).
 #[cfg(feature = "originals")]
 pub mod originals;
+pub mod packers;
 mod pieces;
 
 use std::path::{Path, PathBuf};
 
-pub use pieces::{Lies, LightPack, NotGiven, Piece, SourceFile, packed};
+pub use packers::{Packed, Packer, packed};
+pub use pieces::{Lies, LightPack, NotGiven, Piece, SourceFile};
 
 /// The folder, inside that of the light packs, of the texture packs' own.
 pub const IN_TILES: &str = "in-tiles";

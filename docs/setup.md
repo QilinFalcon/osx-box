@@ -13,7 +13,7 @@ Nobody has walked through all of it on a second Mac yet: steps 2 and 4 are put t
 
 **1. The Mac.** Apple silicon with macOS 27 and Xcode 27. Only an M6 with 32 GB has been tried; the game takes about
 22 GB that cannot be swapped out, so less memory will most likely not do. For step 2 about 20 GB of free disk; for
-step 4 about 300 GB beside the game, and 30 GB that stay free.
+step 4 about 80 GB beside the game, and 30 GB that stay free.
 
     brew install rustup lld
     export PATH=/opt/homebrew/opt/rustup/bin:$PATH
@@ -43,8 +43,7 @@ From here the app can be built: `zsh launcher/scripts/build.sh host && zsh launc
 `GAME="<path>"` into `local/places.sh`, which is not in git; the other names of `launcher/scripts/places.sh` go
 there too.
 
-**4. The light packs.** The game's data as LZ4, which a Mac unpacks fast enough, and its textures in rows, as Metal
-copies them. `make` only reads the game's files and may be stopped and started again, but never while the game runs.
+**4. The light packs.** The game's textures as Metal copies them, about 80 GB; its archives are read as they came. `make` only reads the game's files and may be stopped and started again, but never while the game runs.
 
     source launcher/scripts/places.sh
     cargo run --release -p asset-converter --bin light-packs -- make "${GAME:h}" "$LIGHT_PACKS" "$BCPACK_TABLES"
@@ -88,10 +87,10 @@ or a controller), each a title, a sentence and the buttons:
    with nothing to say about sees no screen of it. The converter is not in the bundle unless it is made with
    `SHIP_SHADER_CONVERTER=1`; else the app says where to get it.
 2. Asks for the folder with `game_scarlett_master.exe`. Another version than 1.0.2.1 is untried, not refused.
-3. Says how much disk the converted data needs (about 299 GB, 30 GB stay free), how much is free, and asks. With too
+3. Says how much disk the converted textures need (about 80 GB, 30 GB stay free), how much is free, and asks. With too
    little room it offers only another disk. The game's own files are only read; `light-packs free` is not part of it.
 4. Converts the data and, beside it, the shaders, with one bar of progress. It may be paused: it goes on at the next
-   start. On an M6 with the game on its own disk: about 5 minutes for the data (from 30 GB of it, not a whole run),
+   start. On an M6 with the game on its own disk: about a minute and a half for the textures (from samples, not a whole run),
    2 minutes for the shaders.
 5. Starts the game, unless over 5 GB are wired, and closes it before the memory runs out (the rules of `play.sh` and
    `guard.sh`, inside the launcher). It asks for no password: the two `sudo` lines of `play.sh` are left out. At

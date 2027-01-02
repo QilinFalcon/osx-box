@@ -29,6 +29,18 @@ pub struct GameFile {
 /// One for all who open the file: its records are many.
 static OPENED: Mutex<Option<HashMap<PathBuf, Arc<Light>>>> = Mutex::new(None);
 
+/// The second packer of the light packs is Apple's, and this is a Windows program: the macOS half unpacks.
+fn unpacked_by_the_macos_half(packed: &[u8], bytes: &mut [u8]) -> bool {
+    let mut words = host_native::UnpackLzBitmap {
+        packed: packed.as_ptr(),
+        packed_byte_count: packed.len() as u64,
+        out: bytes.as_mut_ptr(),
+        out_byte_count: bytes.len() as u64,
+    };
+    // SAFETY: the words of the entry, and both slices live through the call.
+    unsafe { crate::native::enter(host_native::Entry::UnpackLzBitmap, &mut words) }
+}
+
 /// Nothing where there is none. Nothing is written: a pack that would have to be begun or
 /// mended is not opened, since `LightPack::open` does both.
 fn light(folder: &Path, name: &str, file: &File, has_a_beginning: bool) -> io::Result<Option<Arc<Light>>> {
@@ -44,6 +56,7 @@ fn light(folder: &Path, name: &str, file: &File, has_a_beginning: bool) -> io::R
     if records < HEADER_BYTE_COUNT || !(records - HEADER_BYTE_COUNT).is_multiple_of(RECORD_BYTE_COUNT) {
         return Err(io::Error::other("the records of its light pack end in the middle of one"));
     }
+    light_packs::packers::unpack_lzbitmap_with(unpacked_by_the_macos_half);
     let pack = LightPack::open(folder, name, SourceFile::of(&file.metadata()?)?)?;
     // Without it the game would ask for pieces by the words of its own file, which are not held.
     let beginning = if has_a_beginning { std::fs::read(beginning_of(folder, name))? } else { Vec::new() };

@@ -20,6 +20,8 @@ mod name;
 #[cfg(target_os = "macos")]
 mod pages;
 #[cfg(target_os = "macos")]
+mod unpacking;
+#[cfg(target_os = "macos")]
 pub mod with_the_converter;
 
 use std::ffi::c_void;
@@ -52,6 +54,17 @@ pub enum Entry {
     /// Before the first window: the Dock takes the name as it takes the process. No words.
     GiveName = 13,
     ReadHeadroom = 14,
+    UnpackLzBitmap = 15,
+}
+
+/// `packed` is unpacked by Apple's LZBITMAP into `out`, all of it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct UnpackLzBitmap {
+    pub packed: *const u8,
+    pub packed_byte_count: u64,
+    pub out: *mut u8,
+    pub out_byte_count: u64,
 }
 
 /// The pages at `source` are shown at `at` as well, in place of what `at` showed.
@@ -178,7 +191,7 @@ pub type RunEntry = unsafe extern "C" fn(*mut c_void) -> i32;
 /// The table Wine finds the entries of a module's native half in (its `unixlib.h`).
 #[cfg(target_os = "macos")]
 #[unsafe(no_mangle)]
-pub static __wine_unix_call_funcs: [RunEntry; 15] = [
+pub static __wine_unix_call_funcs: [RunEntry; 16] = [
     pages::show_pages,
     pages::show_nothing,
     controllers::read_controllers,
@@ -194,4 +207,5 @@ pub static __wine_unix_call_funcs: [RunEntry; 15] = [
     building::show_building,
     name::give_name,
     headroom::read_headroom,
+    unpacking::unpack_lzbitmap,
 ];

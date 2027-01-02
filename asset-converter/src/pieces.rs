@@ -1,4 +1,5 @@
 //! One light pack: its pieces, found by what the game asks for, read by many and added to by one.
+use crate::packers::{self, Packed, Packer, packed};
 use std::collections::{HashMap, HashSet};
 use std::fs::{File, Metadata, OpenOptions};
 use std::io::{self, Read, Write};
@@ -56,6 +57,8 @@ struct Kept {
     byte_count: u32,
     hash: u64,
     lies: Lies,
+    /// Of no meaning for a piece kept as it is.
+    packer: Packer,
 }
 
 const MARK: [u8; 8] = *b"LIGHTPK1";
@@ -75,11 +78,16 @@ fn header(source: SourceFile) -> [u8; HEADER_BYTE_COUNT] {
 /// Beside the game's word for the packing, which has four bits.
 const LIES: [(u32, Lies); 2] = [(1 << 31, Lies::InRows), (1 << 30, Lies::InTiles)];
 const PACKING: u32 = 0xf;
+/// The piece was packed by the second packer (`packers`). A record without the bit is of the first, as every
+/// record was before there were two: so an older pack reads as it did.
+const SECOND_PACKER: u32 = 1 << 29;
 
 fn record(piece: Piece, kept: Kept) -> [u8; RECORD_BYTE_COUNT] {
     let mut record = [0; RECORD_BYTE_COUNT];
     record[..8].copy_from_slice(&piece.offset.to_le_bytes());
-    let packing = piece.packing | LIES.iter().find(|(_, lies)| *lies == kept.lies).map_or(0, |(bit, _)| *bit);
+    let is_packed = kept.byte_count < piece.byte_count;
+    let packer = if is_packed && kept.packer == Packer::LzBitmap { SECOND_PACKER } else { 0 };
+    let packing = piece.packing | packer | LIES.iter().find(|(_, lies)| *lies == kept.lies).map_or(0, |(bit, _)| *bit);
     for (place, word) in [(8, piece.packed_byte_count), (12, piece.byte_count), (16, packing), (20, kept.byte_count)] {
         record[place..place + 4].copy_from_slice(&word.to_le_bytes());
     }
@@ -93,7 +101,8 @@ fn read_record(record: &[u8]) -> (Piece, Kept) {
     let long = |place: usize| u64::from_le_bytes(record[place..place + 8].try_into().expect("eight bytes"));
     let piece = Piece { offset: long(0), packed_byte_count: word(8), byte_count: word(12), packing: word(16) & PACKING };
     let lies = LIES.iter().find(|(bit, _)| word(16) & bit != 0).map_or(Lies::AsInTheFile, |(_, lies)| *lies);
-    (piece, Kept { at: long(24), byte_count: word(20), hash: long(32), lies })
+    let packer = if word(16) & SECOND_PACKER != 0 { Packer::LzBitmap } else { Packer::Lz4 };
+    (piece, Kept { at: long(24), byte_count: word(20), hash: long(32), lies, packer })
 }
 
 #[cfg(unix)]
@@ -184,8 +193,15 @@ impl LightPack {
         self.kept(piece).map(|kept| kept.lies)
     }
 
-    #[cfg(feature = "originals")]
-    pub(crate) fn pieces(&self) -> Vec<Piece> {
+    /// The file of the game the light pack `name` in `folder` was made from, by what its records begin with.
+    pub fn source_of(folder: &Path, name: &str) -> io::Result<Option<SourceFile>> {
+        let mut header = [0; HEADER_BYTE_COUNT];
+        File::open(folder.join(format!("{name}.records")))?.read_exact(&mut header)?;
+        let long = |place: usize| u64::from_le_bytes(header[place..place + 8].try_into().expect("eight bytes"));
+        Ok((header[..8] == MARK).then(|| SourceFile { byte_count: long(8), changed_at: long(16) }))
+    }
+
+    pub fn pieces(&self) -> Vec<Piece> {
         self.held.read().unwrap_or_else(PoisonError::into_inner).keys().copied().collect()
     }
 
@@ -198,6 +214,10 @@ impl LightPack {
     pub fn give(&self, piece: Piece, bytes: &mut [u8], room: &mut Vec<u8>) -> Result<Lies, NotGiven> {
         let kept = self.kept(piece).filter(|_| bytes.len() == piece.byte_count as usize).ok_or(NotGiven::NotHeld)?;
         let is_packed = kept.byte_count < piece.byte_count;
+        // Packed in a way this reader has no unpacker for: not held by it, and not damaged.
+        if is_packed && !packers::can_unpack(kept.packer) {
+            return Err(NotGiven::NotHeld);
+        }
         let reader = &self.readers[self.next_reader.fetch_add(1, Ordering::Relaxed) % READER_COUNT];
         let count = kept.byte_count as usize;
         if is_packed && room.len() < count {
@@ -205,7 +225,7 @@ impl LightPack {
         }
         let on_the_disk = if is_packed { &mut room[..count] } else { &mut *bytes };
         let is_whole = read_at(reader, on_the_disk, kept.at).is_ok() && xxh3_64(on_the_disk) == kept.hash;
-        if is_whole && (!is_packed || lz4_flex::block::decompress_into(&room[..count], bytes).is_ok_and(|made| made == bytes.len())) {
+        if is_whole && (!is_packed || packers::unpack(kept.packer, &room[..count], bytes)) {
             return Ok(kept.lies);
         }
         self.held.write().unwrap_or_else(PoisonError::into_inner).remove(&piece);
@@ -226,12 +246,13 @@ impl LightPack {
 
     /// Keeps what `packed` made of the bytes of `piece`. One held already is kept anew only where
     /// it lies otherwise: the later record counts.
-    pub fn keep_packed(&self, piece: Piece, packed: &[u8], lies: Lies) -> io::Result<()> {
+    pub fn keep_packed(&self, piece: Piece, packed: &Packed, lies: Lies) -> io::Result<()> {
         let mut end = self.end.lock().unwrap_or_else(PoisonError::into_inner);
         if self.kept(piece).is_some_and(|kept| kept.lies == lies) {
             return Ok(());
         }
-        let kept = Kept { at: end.at, byte_count: packed.len() as u32, hash: xxh3_64(packed), lies };
+        let Packed { bytes: packed, packer } = packed;
+        let kept = Kept { at: end.at, byte_count: packed.len() as u32, hash: xxh3_64(packed), lies, packer: *packer };
         if let Err(why) = end.pieces.write_all(packed) {
             // What did arrive stays, of no use to anyone.
             end.at = end.pieces.metadata()?.len();
@@ -244,11 +265,6 @@ impl LightPack {
     }
 }
 
-/// `bytes` as a light pack keeps them: as they are where LZ4 makes them no smaller.
-pub fn packed(bytes: &[u8]) -> Vec<u8> {
-    let packed = lz4_flex::block::compress(bytes);
-    if packed.len() < bytes.len() { packed } else { bytes.to_vec() }
-}
 
 #[cfg(test)]
 mod tests {
@@ -286,6 +302,29 @@ mod tests {
         pack.give(piece, &mut bytes, &mut Vec::new()).map(|_| bytes)
     }
 
+    #[test]
+    fn a_pack_holds_pieces_of_both_packers_and_a_record_from_before_the_second_is_of_the_first() {
+        let folder = Folder::new("both-packers");
+        let [even, _] = two_kinds();
+        let (first, second) = (piece(0, &even), piece(100, &even));
+        let pack = folder.open(SOURCE);
+        for (piece, packer) in [(first, Packer::Lz4), (second, Packer::LzBitmap)] {
+            pack.keep_packed(piece, &packers::packed_by(packer, &even), Lies::AsInTheFile).unwrap();
+        }
+        drop(pack);
+        let pack = folder.open(SOURCE);
+        assert_eq!(given(&pack, first), Ok(even.clone()));
+        assert_eq!(given(&pack, second), Ok(even.clone()));
+        let kept = |piece| pack.kept(piece).unwrap();
+        // As every record was written before there were two packers: no bit, and read as LZ4.
+        assert_eq!(record(first, kept(first))[16..20], first.packing.to_le_bytes());
+        assert_eq!(read_record(&record(first, kept(first))).1.packer, Packer::Lz4);
+        if cfg!(target_os = "macos") {
+            assert_eq!(read_record(&record(second, kept(second))).1.packer, Packer::LzBitmap);
+            assert_ne!(record(second, kept(second))[16..20], second.packing.to_le_bytes());
+        }
+    }
+
     /// Bytes that LZ4 packs, and bytes it does not.
     fn two_kinds() -> [Vec<u8>; 2] {
         let mut word = 1_u32;
@@ -305,7 +344,7 @@ mod tests {
         pack.keep(piece(0, &soft), &soft).unwrap();
         pack.keep(piece(64, &hard), &hard).unwrap();
         let byte_count = pack.byte_count();
-        assert!(byte_count < 10_000, "the soft one is packed: {byte_count}");
+        assert!(byte_count < 20_000, "the soft one is packed: {byte_count}");
         pack.keep(piece(0, &soft), &soft).unwrap();
         assert_eq!(pack.byte_count(), byte_count, "a piece is kept once");
         for pack in [pack, folder.open(SOURCE)] {

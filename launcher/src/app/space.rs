@@ -1,6 +1,6 @@
 //! The disk the converted data needs, worked out before anything is written, and the words the user
-//! is asked with. The game's textures and archives are converted once ahead of time (`asset-converter`),
-//! into a folder that takes more room than the game itself.
+//! is asked with. The game's textures are converted once ahead of time (`asset-converter`), into a folder
+//! beside the game; its archives are read as they came.
 use crate::app::game::Game;
 use crate::app::machine::said;
 use crate::app::state::{QUIT, Tile};
@@ -11,12 +11,13 @@ use std::path::Path;
 const GB: u64 = 1_000_000_000;
 /// The tried version: its folder, and its data converted.
 const TRIED_GAME: u64 = 209 * GB;
-const TRIED_CONVERTED: u64 = 299 * GB;
+const TRIED_CONVERTED: u64 = 80 * GB;
 /// Left free on the disk, whatever else: the converter stops there too.
 pub const KEPT_FREE: u64 = 30 * GB;
-/// Bytes of the game's files converted in a second: 30 GB of them took 40 s on an M6's own disk (2 Jan 2027),
-/// and the shaders are converted beside them. Half of that, for a Mac or a disk that is slower.
-const GUESSED_PACE: u64 = 350_000_000;
+/// Bytes of the whole game's folder for each second of setup: its 58 GB of textures take about a minute and a
+/// half on an M6's own disk, the shaders beside them two to three (2 Jan 2027). Half of that pace, for a Mac or
+/// a disk that is slower: five minutes for the tried version.
+const GUESSED_PACE: u64 = 700_000_000;
 
 pub const CONVERT: Tile = Tile { action: "convert", label: "Set Up" };
 pub const ANOTHER_DISK: Tile = Tile { action: "choose-disk", label: "Use Another Disk" };
@@ -177,22 +178,22 @@ mod tests {
 
     #[test]
     fn the_tried_version_has_its_known_size_and_another_one_scales_with_its_folder() {
-        assert_eq!(converted_whole(Game::Tried, 123), 299 * GB);
-        assert_eq!(converted_whole(Game::Untried, 209 * GB), 299 * GB);
-        assert_eq!(converted_whole(Game::Untried, 418 * GB), 598 * GB);
+        assert_eq!(converted_whole(Game::Tried, 123), 80 * GB);
+        assert_eq!(converted_whole(Game::Untried, 209 * GB), 80 * GB);
+        assert_eq!(converted_whole(Game::Untried, 418 * GB), 160 * GB);
     }
 
     #[test]
     fn what_is_there_is_taken_off_and_30_gb_stay_free() {
-        assert_eq!(space(400, 0).takes(), 299 * GB);
+        assert_eq!(space(400, 0).takes(), 80 * GB);
         assert_eq!(space(400, 0).missing(), 0);
-        assert_eq!(space(329, 0).missing(), 0);
-        assert_eq!(space(328, 0).missing(), GB);
-        assert_eq!(space(100, 0).missing(), 229 * GB);
-        assert_eq!(space(100, 250).takes(), 49 * GB);
-        assert_eq!(space(100, 250).missing(), 0);
-        assert_eq!(space(10, 320).takes(), 0);
-        assert_eq!(space(10, 320).missing(), 20 * GB, "what is kept free is missing even with all converted");
+        assert_eq!(space(110, 0).missing(), 0);
+        assert_eq!(space(109, 0).missing(), GB);
+        assert_eq!(space(100, 0).missing(), 10 * GB);
+        assert_eq!(space(100, 50).takes(), 30 * GB);
+        assert_eq!(space(100, 50).missing(), 0);
+        assert_eq!(space(10, 90).takes(), 0);
+        assert_eq!(space(10, 90).missing(), 20 * GB, "what is kept free is missing even with all converted");
     }
 
     #[test]
@@ -200,24 +201,24 @@ mod tests {
         let shown = space(812, 0).shown();
         assert_eq!(
             shown.says,
-            ["Your Mac prepares the game once, so that it loads fast. This takes about 10 minutes and 299 GB of space. You have 812 GB free on this Mac's disk."]
+            ["Your Mac prepares the game once, so that it loads fast. This takes about 5 minutes and 80 GB of space. You have 812 GB free on this Mac's disk."]
         );
         assert_eq!(shown.tiles, [CONVERT, ANOTHER_DISK]);
         assert_eq!(shown.missing_gb, 0);
-        let resumed = space(600, 200).shown();
+        let resumed = space(600, 40).shown();
         assert_eq!(
             resumed.says,
-            ["Your Mac prepares the game once, so that it loads fast. Part of it is done. The rest takes about 5 minutes and 99 GB of space. You have 600 GB free on this Mac's disk."]
+            ["Your Mac prepares the game once, so that it loads fast. Part of it is done. The rest takes about 5 minutes and 40 GB of space. You have 600 GB free on this Mac's disk."]
         );
     }
 
     #[test]
     fn too_little_room_says_how_much_is_missing_and_offers_no_conversion() {
-        let shown = space(180, 0).shown();
-        assert_eq!(shown.says[0], "Setup needs 299 GB and keeps 30 GB free, and this Mac's disk has 180 GB free.");
-        assert_eq!(shown.says[1], "Free up 149 GB, or keep the game\u{2019}s setup files on another disk.");
+        let shown = space(80, 0).shown();
+        assert_eq!(shown.says[0], "Setup needs 80 GB and keeps 30 GB free, and this Mac's disk has 80 GB free.");
+        assert_eq!(shown.says[1], "Free up 30 GB, or keep the game\u{2019}s setup files on another disk.");
         assert_eq!(shown.tiles, [ANOTHER_DISK, QUIT]);
-        assert_eq!(shown.missing_gb, 149);
+        assert_eq!(shown.missing_gb, 30);
     }
 
     #[test]

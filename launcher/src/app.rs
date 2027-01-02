@@ -2,6 +2,7 @@
 //! it leads through its own screens (`flow`, drawn by the program in `screen`), converts the game's data
 //! and starts the game. All it needs is in the bundle, all it writes in the user's library (`places`).
 //! The user brings their own copy of the game: no file of it is in the app.
+mod console;
 mod data;
 mod flow;
 mod game;

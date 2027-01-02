@@ -7,7 +7,7 @@ use crate::app::places::{self, Bundle, Kept, Remembered};
 use crate::app::screen::Screen;
 use crate::app::space::{self, Space};
 use crate::app::state::{CHECK_AGAIN, CONTINUE, Mark, QUIT, Row, State, Tile};
-use crate::app::{machine, memory};
+use crate::app::{console, machine, memory};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -208,6 +208,24 @@ fn the_memory_is_free(screen: &Screen) -> Option<()> {
     }
 }
 
+/// Asked at every start: which console the game plays as. Written into the run's settings.
+fn the_console(screen: &Screen, kept: &Kept) -> io::Result<Option<()>> {
+    let file = kept.run().join("settings.toml");
+    let settings = std::fs::read_to_string(&file).unwrap_or_default();
+    let (tiles, says) = console::asked(&settings, machine::memory_byte_count());
+    screen.show(&State::Message { title: "Play as", says, tiles: tiles.clone() });
+    loop {
+        let action = screen.wait();
+        if action == "quit" {
+            return Ok(None);
+        }
+        if tiles.iter().any(|tile| tile.action == action) {
+            std::fs::write(&file, console::with_the_console(&settings, &action))?;
+            return Ok(Some(()));
+        }
+    }
+}
+
 /// Through all the screens before the start.
 pub fn through(screen: &Screen, bundle: &Bundle, kept: &Kept) -> io::Result<Option<Chosen>> {
     screen.show(&State::Boot);
@@ -222,6 +240,9 @@ pub fn through(screen: &Screen, bundle: &Bundle, kept: &Kept) -> io::Result<Opti
     let remembered = Remembered::read(&std::fs::read_to_string(kept.remembered()).unwrap_or_default());
     let Some((game, version)) = the_game(screen, &remembered) else { return Ok(None) };
     let Some(light_packs) = the_data(screen, bundle, kept, &remembered, &game, version, &shader_converter)? else { return Ok(None) };
+    if the_console(screen, kept)?.is_none() {
+        return Ok(None);
+    }
     screen.show(&State::Ready { says: "Starting\u{2026}" });
     Ok(the_memory_is_free(screen).map(|()| Chosen { game, light_packs, shader_converter }))
 }

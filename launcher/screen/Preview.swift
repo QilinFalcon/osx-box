@@ -29,12 +29,12 @@ final class Preview {
         case "storage" where short:
             return page(
                 "Not enough space",
-                ["Setup needs 299 GB, and this disk has 180 GB free.", "Free up 149 GB, or keep the game\u{2019}s setup files on another disk."],
+                ["Setup needs 80 GB, and this disk has 60 GB free.", "Free up 50 GB, or keep the game\u{2019}s setup files on another disk."],
                 [("choose-disk", "Use Another Disk"), ("quit", "Quit")])
         case "storage":
             return page(
                 "Ready to set up",
-                ["Your Mac prepares the game once, so that it loads fast. This takes about 10 minutes and 299 GB of space. You have 812 GB free."],
+                ["Your Mac prepares the game once, so that it loads fast. This takes about 5 minutes and 80 GB of space. You have 812 GB free."],
                 [("convert", "Set Up"), ("choose-disk", "Use Another Disk")])
         case "data", "shaders":
             return page("Setting up", ["You can quit at any time. Setup continues where it stopped."], [("stop", "Pause")], screen: "converting")

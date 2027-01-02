@@ -102,10 +102,6 @@ fn pixels_across_the_main_display() -> Option<usize> {
     }
 }
 
-fn console_of(memory: Option<u64>) -> Console {
-    if memory.is_some_and(|bytes| bytes < 24 << 30) { Console::S } else { Console::X }
-}
-
 /// What the layer keeps of the ray structures it built, in MiB, where the Mac has memory to spare beside the
 /// game: 32 GB or more. 2 GiB held every structure that was asked for again in a flight of the Series X
 /// (xrays41, 31 Dec), and is the most the layer takes.
@@ -140,7 +136,7 @@ pub struct Settings {
     /// FSR 4 upscales in place of Apple's upscaler: on the GPU alone, for a Mac whose Neural Engine fails under the
     /// game (M5). Costs about 2 ms a frame more. Needs `graphics-layer/metal/fsr4-prepare.sh` run once.
     pub fsr4: bool,
-    /// Which console the game is told it runs on. Left out: by the Mac's memory.
+    /// Which console the game is told it runs on. Left out: the Series S, on every Mac.
     pub console: Console,
     /// With the Series X: the game keeps the Series S sizes of memory (its pool of pages 3,977 MiB in place of
     /// 6,236) and is the Series X in all else, about 3 GB less. Nothing with the Series S, which has them.
@@ -197,7 +193,7 @@ impl Default for Settings {
             drawn,
             upscaler: true,
             fsr4: false,
-            console: console_of(memory),
+            console: Console::S,
             small_memory: false,
             ray_structures_kept_mib: ray_structures_kept_with(memory),
             streaming_pool_mib: streaming_pool_with(memory),
@@ -308,11 +304,10 @@ mod tests {
             assert_eq!(Settings { lucia_as: Some(model.into()), ..Settings::default() }.checked().is_ok(), is_one, "{model}");
         }
         const GIB: u64 = 1 << 30;
-        for (memory, console, kept, pool) in
-            [(Some(16 * GIB), Console::S, 0, 6236), (Some(24 * GIB), Console::X, 0, 6236), (Some(32 * GIB), Console::X, 0, 9354), (None, Console::X, 0, 6236)]
-        {
-            assert_eq!((console_of(memory), ray_structures_kept_with(memory), streaming_pool_with(memory)), (console, kept, pool), "{memory:?}");
+        for (memory, kept, pool) in [(Some(16 * GIB), 0, 6236), (Some(24 * GIB), 0, 6236), (Some(32 * GIB), 0, 9354), (None, 0, 6236)] {
+            assert_eq!((ray_structures_kept_with(memory), streaming_pool_with(memory)), (kept, pool), "{memory:?}");
         }
+        assert_eq!(Settings::default().console, Console::S);
         for (streaming_pool_mib, is_one) in [(6235, false), (6236, true), (9354, true), (12472, true), (12473, false)] {
             assert_eq!(Settings { streaming_pool_mib, ..Settings::default() }.checked().is_ok(), is_one, "{streaming_pool_mib}");
         }
