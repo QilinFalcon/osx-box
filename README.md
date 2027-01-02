@@ -1,4 +1,4 @@
-# GTA VI (Xbox Series) on a Mac
+# Xbox Series on a Mac
 
 Runs your own copy of the Xbox build on Apple silicon: our own replacement for the Xbox's system, and a
 graphics layer that goes from the game's own graphics interface (`rage::sga`) straight to Metal 4.
