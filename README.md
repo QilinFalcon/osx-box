@@ -1,7 +1,5 @@
 # GTA VI (Xbox Series) on a Mac
 
-![The app's first screen](docs/onboarding/1-welcome.png)
-
 Runs your own copy of the Xbox build on Apple silicon: our own replacement for the Xbox's system, and a
 graphics layer that goes from the game's own graphics interface (`rage::sga`) straight to Metal 4.
 For personal use. No game file, picture or decompiled code is in this repository.
