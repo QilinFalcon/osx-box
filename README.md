@@ -1,5 +1,7 @@
 # GTA VI (Xbox Series) on a Mac
 
+![The app's first screen](docs/onboarding/1-welcome.png)
+
 Runs your own copy of the Xbox build on Apple silicon: our own replacement for the Xbox's system, and a
 graphics layer that goes from the game's own graphics interface (`rage::sga`) straight to Metal 4.
 For personal use. No game file, picture or decompiled code is in this repository.
@@ -108,12 +110,6 @@ The same start as one app to double-click, for a Mac that has none of the above.
 converter of the game's data, and never a file of the game: the user shows it their own copy.
 
     zsh launcher/scripts/bundle.sh host-next local/app-out    # makes local/app-out/osx-box.app from local/play/host-next
-
-![The first screen](docs/onboarding/1-welcome.png)
-
-| | | |
-| :---: | :---: | :---: |
-| ![Where is your game?](docs/onboarding/2-game.png) | ![Setting up](docs/onboarding/3-setting-up.png) | ![Something is missing](docs/onboarding/4-missing.png) |
 
 It opens full screen with screens of its own (`launcher/screen`, a program in SwiftUI beside the launcher; keys, mouse
 or a controller), each a title, a sentence and the buttons, and goes through what "Set up a new Mac" does by hand:
