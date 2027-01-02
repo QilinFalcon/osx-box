@@ -1,5 +1,5 @@
 #!/bin/zsh
-# check.sh: whether all that README.md's "Set up a new Mac" asks for is there. Changes nothing; exits with 1
+# check.sh: whether all that docs/setup.md asks for is there. Changes nothing; exits with 1
 # where something is missing.
 source ${0:A:h}/places.sh
 missing=0

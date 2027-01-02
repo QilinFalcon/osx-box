@@ -31,6 +31,15 @@ compilers once ([docs/setup.md](docs/setup.md), steps 1 and 2). Then:
 The app carries the host, Wine and the converter of the game's data, and never a file of the game. All it writes
 is in `~/Library/Application Support/osx-box`: your saves, your settings, and the game's output in `run/out.txt`.
 
+## Benchmark it
+
+    zsh launcher/scripts/metalwatch/bench.sh
+
+The game starts with [MetalWatch VI](https://metalwatch-vi.github.io)'s settings. Drive through the city for 6
+minutes, close the game, and the report for their board is made: `bench.sh send` files it under your GitHub name
+after asking you, or their form opens with the text filled in. For an agent, "benchmark this and send it to
+MetalWatch" is [docs/benchmark.md](docs/benchmark.md).
+
 ## How it works
 
     game (Wine + FEX) -> xbox-host        files, memory, sound, input, saves
@@ -57,6 +66,3 @@ Mac alive, and how the app is tried. In short:
     zsh launcher/scripts/build.sh host-next     # into local/play/host-next
     zsh launcher/scripts/play.sh <name of the run>
     cargo test --release                        # everything that needs neither Wine nor the GPU
-
-`zsh launcher/scripts/metalwatch/bench.sh <name>` runs MetalWatch VI's standard benchmark with their settings and
-writes the report their form asks for.
